@@ -585,15 +585,12 @@ fn refresh_nav_cu_launch_size() {
     // The binding limit is the transaction's account-lock limit, not CU:
     // 64 on mainnet (increase_tx_account_lock_limit is inactive). The keys
     // are the instruction accounts + fee payer + this program + the compute
-    // budget program. At the live-series cap (32) the launch configuration
-    // uses 60.
-    for sym in symbols {
+    // budget program. At the live-series cap (24) the launch configuration
+    // uses 52.
+    for sym in &symbols[..4] {
         new_series(&mut env, sym, t0 + 2 * DAY);
     }
-    for sym in ["SOL", "BTC"] {
-        new_series(&mut env, sym, t0 + 3 * DAY);
-    }
-    let ix = create_series_ix(&env, "ETH", t0 + 3 * DAY);
+    let ix = create_series_ix(&env, "TSLA", t0 + 3 * DAY);
     expect_code(send(&mut env, vec![ix]), UnwickedError::SeriesNotOpen);
     let ups: Vec<Instruction> = nav_accounts(&env)
         .2
@@ -614,11 +611,24 @@ fn refresh_nav_cu_launch_size() {
     let keys = ix.accounts.len() + 3;
     assert_eq!(
         (nav_accounts(&env).2.len(), keys),
-        (MAX_TOTAL_LIVE_SERIES as usize, 60)
+        (MAX_TOTAL_LIVE_SERIES as usize, 52)
     );
-    let meta = send_ok(&mut env, vec![ix], "refresh_nav 32 series");
+    // the real LP transaction: compute budget + refresh_nav + deposit/withdraw
+    // (the LP is the fee payer); unique keys must stay under the 64 lock limit
+    let admin = env.admin;
+    let lp = new_lp(&mut env, admin, 2_000 * USDC);
+    let mut keys_set: std::collections::HashSet<Pubkey> = std::collections::HashSet::new();
+    keys_set.insert(lp.key);
+    keys_set.insert("ComputeBudget111111111111111111111111111111".parse().unwrap());
+    for ix2 in [&ix, &deposit_ix(&lp, 1, 0), &withdraw_ix(&lp, 1, 0)] {
+        keys_set.insert(ix2.program_id);
+        keys_set.extend(ix2.accounts.iter().map(|a| a.pubkey));
+    }
+    eprintln!("refresh_nav + deposit + withdraw unique keys: {}", keys_set.len());
+    assert!(keys_set.len() <= 64 - 4, "LP tx keys {}", keys_set.len());
+    let meta = send_ok(&mut env, vec![ix], "refresh_nav 24 series");
     eprintln!(
-        "refresh_nav: 32 series (live-series cap), {keys} tx keys, {} CU",
+        "refresh_nav: 24 series (live-series cap), {keys} tx keys, {} CU",
         meta.compute_units_consumed
     );
     assert!(meta.compute_units_consumed < 1_400_000);
@@ -627,8 +637,8 @@ fn refresh_nav_cu_launch_size() {
 #[test]
 fn total_live_series_capped() {
     let (mut env, t0) = setup_now();
-    add_mapped_markets(&mut env, &["AA", "BB", "CC", "DD", "EE", "FF", "GG"]);
-    let symbols = ["SOL", "BTC", "AA", "BB", "CC", "DD", "EE", "FF"];
+    add_mapped_markets(&mut env, &["AA", "BB", "CC", "DD", "EE"]);
+    let symbols = ["SOL", "BTC", "AA", "BB", "CC", "DD"];
     for sym in symbols {
         let ixs: Vec<Instruction> = (1..=MAX_LIVE_SERIES as i64)
             .map(|d| create_series_ix(&env, sym, t0 + d * DAY))
@@ -637,8 +647,8 @@ fn total_live_series_capped() {
     }
     let cfg: Config = load_acct(&env, &pda(&[CONFIG_SEED]));
     assert_eq!(cfg.total_live_series, MAX_TOTAL_LIVE_SERIES);
-    // GG has free slots, the protocol does not
-    let ix = create_series_ix(&env, "GG", t0 + DAY);
+    // EE has free slots, the protocol does not
+    let ix = create_series_ix(&env, "EE", t0 + DAY);
     expect_code(send(&mut env, vec![ix]), UnwickedError::SeriesNotOpen);
 }
 

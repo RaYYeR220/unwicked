@@ -25,7 +25,7 @@ but sends nothing (signatures are fake), which is the way to watch a new deploym
 
 | Variable | Default | Meaning |
 | - | - | - |
-| `KEEPER_RPC_URL` | mainnet public RPC | Use a paid endpoint: update_series alone is ~1.6 tx/s at 32 series. |
+| `KEEPER_RPC_URL` | mainnet public RPC | Use a paid endpoint: update_series alone is ~1.2 tx/s at 24 series. |
 | `KEEPER_WS_URL` | RPC URL with `ws` scheme | Logs subscription for the indexer. |
 | `KEEPER_KEYPAIR_PATH` | `~/.config/solana/unwicked/keeper.json` | Config `keeper`: pays fees, creates series, cranks, owns the lookup table. Required. |
 | `RISK_AUTHORITY_KEYPAIR_PATH` | `~/.config/solana/unwicked/risk-authority.json` | Config `risk_authority`: signs `set_risk_params`. If missing, the oracle job is off. |
@@ -58,7 +58,7 @@ counted (see `GET /health`), never fatal.
 | Job | Every | What it does |
 | - | - | - |
 | `oracle` | 15 min | Per market: 30 days of hourly Phoenix candles, realised vol = stdev of log returns x sqrt(24*365), blended 50/50 with the Deribit ATM IV for BTC/ETH (`currency=BTC/ETH`) and SOL (`currency=USDC`, `SOL_USDC` instruments; expiry nearest 30 days, at least 7 out; strike nearest spot, call/put average). Skews from the class table, funding from the mean of the last 24 hourly Phoenix funding rows (floored at 0, capped at 500 ppm/h). Clamps sigma to the market bounds and every value to the program's +-25% step, then `set_risk_params`. Skips a market whose params are under an hour old and unchanged within 1%. Also skips (keeping the on-chain params, valid up to 3 h) when BTC/ETH/SOL has no Deribit IV this cycle, or when fewer than 500 hourly candles (~21 days) came back; it never degrades to realised-only for those three. Reasons are visible at `GET /oracle`. Keeps the stored `spread_bps` / `min_fee_bps`. |
-| `scheduler` | 60 s | Creates missing series (calendar below) within 4 live per market and 32 total; new series PDAs go into the lookup table straight away. Retires nothing. |
+| `scheduler` | 60 s | Creates missing series (calendar below) within 4 live per market and 24 total; new series PDAs go into the lookup table straight away. Retires nothing. |
 | `update_series` | 20 s | One `update_series` tx per live series (400k CU, four in flight). |
 | `refresh_nav` | 45 s | Makes sure the lookup table holds every live series (extends it if not, then waits a slot), then v0 `refresh_nav`. |
 | `hedge` | 20 s | `hedge` per market with a live series or an open hedge. A gap inside the band is `HedgeBandNotExceeded`: skipped quietly. A gate allows at most one send per market per 1.5 s (the program takes one order per market per slot). |

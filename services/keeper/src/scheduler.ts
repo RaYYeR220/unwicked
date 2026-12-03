@@ -24,7 +24,7 @@ export type SeriesTag = "daily" | "weekly" | "event" | "weekend";
 export const TAG_PRIORITY: Record<SeriesTag, number> = { daily: 0, weekly: 1, event: 2, weekend: 3 };
 
 export const MAX_LIVE_PER_MARKET = 4;
-export const MAX_LIVE_TOTAL = 32;
+export const MAX_LIVE_TOTAL = 24;
 const MIN_EXPIRY_SECS = 3_600;
 const MAX_EXPIRY_SECS = 14 * 86_400;
 /** Margin over the program minimum so a tx landing a few seconds late still passes. */
@@ -156,7 +156,7 @@ function candidates(m: MarketState, now: number, events: EventDef[], earnings: E
 /**
  * Series to create now. Per market: candidates minus those already live (same
  * expiry), one per expiry (highest priority wins), limited by that market's free
- * slots. Then globally by priority until the 32-series cap.
+ * slots. Then globally by priority until the 24-series cap.
  */
 export function planSeries(p: PlanInput): PlannedSeries[] {
   const maxMarket = p.maxPerMarket ?? MAX_LIVE_PER_MARKET;

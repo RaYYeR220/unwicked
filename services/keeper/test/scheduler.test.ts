@@ -73,12 +73,12 @@ describe("scheduler", () => {
     expect(plan2.filter((p) => p.symbol === "BTC").map((p) => p.tag)).toEqual(["weekly"]);
   });
 
-  it("respects the 32 total cap, dailies first", () => {
-    const plan = planSeries({ now: ts("2026-12-03T10:00:00Z"), markets: markets(), events: events.events, earnings: [], totalLive: 20 });
+  it("respects the 24 total cap, dailies first", () => {
+    const plan = planSeries({ now: ts("2026-12-03T10:00:00Z"), markets: markets(), events: events.events, earnings: [], totalLive: 12 });
     expect(plan).toHaveLength(12);
     expect(plan.slice(0, 10).every((p) => p.tag === "daily")).toBe(true);
     expect(plan.slice(10).every((p) => p.tag === "weekly")).toBe(true);
-    expect(planSeries({ now: ts("2026-12-03T10:00:00Z"), markets: markets(), events: [], earnings: [], totalLive: 32 })).toHaveLength(0);
+    expect(planSeries({ now: ts("2026-12-03T10:00:00Z"), markets: markets(), events: [], earnings: [], totalLive: 24 })).toHaveLength(0);
   });
 
   it("leaves out events more than 14 days away", () => {
