@@ -218,6 +218,11 @@ export const rpcChain: ChainSource = {
     return { err: value.err, logs: value.logs ?? [] };
   },
 
+  async feePayerOf(sig) {
+    const tx = await rpc.getTransaction(toSignature(sig), { maxSupportedTransactionVersion: 0, encoding: "json", commitment: "confirmed" }).send();
+    return tx?.transaction.message.accountKeys[0] ?? null;
+  },
+
   async confirm(sig, lastValidBlockHeight) {
     const s = toSignature(sig);
     for (let i = 0; i < 90; i++) {

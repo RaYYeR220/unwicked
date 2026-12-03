@@ -2,8 +2,7 @@ import type { Metadata, Viewport } from "next";
 import { GeistMono } from "geist/font/mono";
 import { GeistSans } from "geist/font/sans";
 import { Providers } from "@/components/shell/Providers";
-import { Header, PreviewBanner } from "@/components/shell/Header";
-import s from "@/components/shell/shell.module.css";
+import { Chrome } from "@/components/shell/Chrome";
 import "./globals.css";
 
 export const metadata: Metadata = {
@@ -24,11 +23,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
     <html lang="en" className={`${GeistSans.variable} ${GeistMono.variable}`}>
       <body>
         <Providers>
-          <PreviewBanner />
-          <Header />
-          <main className={s.main} id="main">
-            {children}
-          </main>
+          <Chrome>{children}</Chrome>
         </Providers>
       </body>
     </html>

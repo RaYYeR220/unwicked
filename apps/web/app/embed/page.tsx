@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { EmbedDemo } from "./EmbedDemo";
 import s from "./embed.module.css";
 
 export const metadata: Metadata = { title: "Embed" };
@@ -9,24 +10,11 @@ export default function EmbedPage() {
       <header className={s.head}>
         <h1>Embed</h1>
         <p>
-          The protected ticket as a component a wallet or an app can drop in: the same quote, floor and max loss as the
-          trade page, signed by the host&apos;s own wallet connection.
+          The protected ticket inside someone else&apos;s app. Below is a demo host, a stand-in for a wallet&apos;s perps tab, with the ticket framed next to the
+          host&apos;s own plain perp ticket. The host keeps the keys: the frame builds the transaction and asks the host to sign it.
         </p>
       </header>
-      <div className={s.host} aria-label="Sample wallet host">
-        <div className={s.hostBar}>
-          <span className={s.hostDot} aria-hidden="true" />
-          <span>Sample wallet</span>
-        </div>
-        <div className={s.hostBody}>
-          <div className={s.slot} data-testid="embed-slot">
-            <p>The embeddable ticket mounts here.</p>
-            <p className={s.faint}>
-              <span className="num">&lt;ProtectedTicket market=&quot;SOL&quot; side=&quot;long&quot; /&gt;</span>
-            </p>
-          </div>
-        </div>
-      </div>
+      <EmbedDemo />
     </div>
   );
 }
