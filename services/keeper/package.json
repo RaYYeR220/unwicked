@@ -1,5 +1,27 @@
 {
   "name": "@unwicked/keeper",
   "version": "0.1.0",
-  "private": true
+  "description": "Off-chain keeper for Unwicked: risk oracle, series scheduler, cranks, event indexer, HTTP API and a capped demo signer.",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "scripts": {
+    "start": "tsx src/main.ts",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run",
+    "derive-event-var": "tsx scripts/derive-event-var.ts"
+  },
+  "dependencies": {
+    "@hono/node-server": "^1.13.0",
+    "@solana/kit": "^8.4.0",
+    "@unwicked/sdk": "workspace:*",
+    "hono": "^4.6.0"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "tsx": "^4.19.0",
+    "typescript": "^5.9.0",
+    "vitest": "^3.2.0"
+  },
+  "engines": { "node": ">=22.13.0" }
 }

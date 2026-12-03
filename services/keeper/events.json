@@ -1,0 +1,581 @@
+{
+  "version": 1,
+  "events": [
+    {
+      "id": "fomc-2026-12-09",
+      "name": "FOMC rate decision",
+      "tsUtc": "2026-12-09T19:00:00Z",
+      "expiryOffsetSecs": 3600,
+      "confirmed": true,
+      "source": "federalreserve.gov FOMC calendar: Dec 8-9 2026 meeting, statement 14:00 ET (19:00 UTC, EST)",
+      "appliesTo": [
+        "BTC",
+        "ETH",
+        "SOL",
+        "NVDA",
+        "TSLA",
+        "SPY",
+        "QQQ",
+        "GOLD",
+        "WTIOIL",
+        "EURUSD"
+      ],
+      "eventVarPpm": {
+        "QQQ": 29,
+        "GOLD": 40,
+        "WTIOIL": 40,
+        "EURUSD": 5,
+        "BTC": 87,
+        "ETH": 150,
+        "SOL": 442,
+        "NVDA": 7,
+        "TSLA": 60,
+        "SPY": 20
+      },
+      "assumedSymbols": {
+        "QQQ": "no FOMC-hour history; SPY value x1.44 (beta 1.2)",
+        "GOLD": "no history in the data dir; assumed 0.63% excess move",
+        "WTIOIL": "no history; assumed 0.63% excess move",
+        "EURUSD": "no history; assumed 0.22% excess move"
+      }
+    }
+  ],
+  "cpi": {
+    "status": "omitted",
+    "reason": "bls.gov/schedule/news_release/cpi.htm returns 403 Access Denied to automated clients, so the November-2026 CPI release date could not be verified. Not guessed; add an entry to events[] once the date is confirmed."
+  },
+  "earnings": {
+    "source": "Phoenix market metadata earningsDatesV2 (NVDA, TSLA), read at runtime",
+    "eventVarPpm": {
+      "NVDA": 4900,
+      "TSLA": 6400
+    },
+    "expiryOffsetHoursAmc": 19,
+    "expiryOffsetHoursBmo": 8,
+    "eventVarPpmNote": "assumed from typical average earnings-day moves (NVDA ~7%, TSLA ~8%); the Phoenix hourly files only cover a handful of releases, not enough to derive"
+  },
+  "derivation": {
+    "generatedBy": "scripts/derive-event-var.ts",
+    "units": "event_var_ppm = (excess return^2 of the FOMC announcement hour) * 1e6; adds to sigma^2*T in total_variance",
+    "assets": {
+      "BTC": {
+        "source": "BTCUSDT_1h.csv",
+        "n": 31,
+        "rmsMovePct": 1.038,
+        "baselineHourRmsPct": 0.46,
+        "eventVarPpm": 87,
+        "sample": [
+          {
+            "date": "2023-02-01",
+            "absReturnPct": 1.336
+          },
+          {
+            "date": "2023-03-22",
+            "absReturnPct": 1.727
+          },
+          {
+            "date": "2023-05-03",
+            "absReturnPct": 0.464
+          },
+          {
+            "date": "2023-06-14",
+            "absReturnPct": 0.431
+          },
+          {
+            "date": "2023-07-26",
+            "absReturnPct": 0.37
+          },
+          {
+            "date": "2023-09-20",
+            "absReturnPct": 0.111
+          },
+          {
+            "date": "2023-11-01",
+            "absReturnPct": 0.197
+          },
+          {
+            "date": "2023-12-13",
+            "absReturnPct": 1.43
+          },
+          {
+            "date": "2024-01-31",
+            "absReturnPct": 0.412
+          },
+          {
+            "date": "2024-03-20",
+            "absReturnPct": 2.019
+          },
+          {
+            "date": "2024-05-01",
+            "absReturnPct": 2.561
+          },
+          {
+            "date": "2024-06-12",
+            "absReturnPct": 1.402
+          },
+          {
+            "date": "2024-07-31",
+            "absReturnPct": 0.237
+          },
+          {
+            "date": "2024-09-18",
+            "absReturnPct": 1.022
+          },
+          {
+            "date": "2024-11-07",
+            "absReturnPct": 0.096
+          },
+          {
+            "date": "2024-12-18",
+            "absReturnPct": 1.915
+          },
+          {
+            "date": "2025-01-29",
+            "absReturnPct": 0.707
+          },
+          {
+            "date": "2025-03-19",
+            "absReturnPct": 1.627
+          },
+          {
+            "date": "2025-05-07",
+            "absReturnPct": 0.297
+          },
+          {
+            "date": "2025-06-18",
+            "absReturnPct": 0.682
+          },
+          {
+            "date": "2025-07-30",
+            "absReturnPct": 1.092
+          },
+          {
+            "date": "2025-09-17",
+            "absReturnPct": 0.241
+          },
+          {
+            "date": "2025-10-29",
+            "absReturnPct": 0.967
+          },
+          {
+            "date": "2025-12-10",
+            "absReturnPct": 0.49
+          },
+          {
+            "date": "2026-01-28",
+            "absReturnPct": 0.158
+          },
+          {
+            "date": "2026-03-18",
+            "absReturnPct": 0.699
+          },
+          {
+            "date": "2026-04-29",
+            "absReturnPct": 0.883
+          },
+          {
+            "date": "2026-06-17",
+            "absReturnPct": 0.9
+          },
+          {
+            "date": "2026-07-29",
+            "absReturnPct": 0.36
+          },
+          {
+            "date": "2026-09-16",
+            "absReturnPct": 0.183
+          },
+          {
+            "date": "2026-10-28",
+            "absReturnPct": 0.187
+          }
+        ]
+      },
+      "ETH": {
+        "source": "ETHUSDT_1h.csv",
+        "n": 31,
+        "rmsMovePct": 1.355,
+        "baselineHourRmsPct": 0.583,
+        "eventVarPpm": 150,
+        "sample": [
+          {
+            "date": "2023-02-01",
+            "absReturnPct": 2.289
+          },
+          {
+            "date": "2023-03-22",
+            "absReturnPct": 0.838
+          },
+          {
+            "date": "2023-05-03",
+            "absReturnPct": 0.531
+          },
+          {
+            "date": "2023-06-14",
+            "absReturnPct": 0.558
+          },
+          {
+            "date": "2023-07-26",
+            "absReturnPct": 0.75
+          },
+          {
+            "date": "2023-09-20",
+            "absReturnPct": 0.207
+          },
+          {
+            "date": "2023-11-01",
+            "absReturnPct": 0.7
+          },
+          {
+            "date": "2023-12-13",
+            "absReturnPct": 1.619
+          },
+          {
+            "date": "2024-01-31",
+            "absReturnPct": 0.526
+          },
+          {
+            "date": "2024-03-20",
+            "absReturnPct": 2.939
+          },
+          {
+            "date": "2024-05-01",
+            "absReturnPct": 2.305
+          },
+          {
+            "date": "2024-06-12",
+            "absReturnPct": 1.559
+          },
+          {
+            "date": "2024-07-31",
+            "absReturnPct": 0.072
+          },
+          {
+            "date": "2024-09-18",
+            "absReturnPct": 1.136
+          },
+          {
+            "date": "2024-11-07",
+            "absReturnPct": 0.203
+          },
+          {
+            "date": "2024-12-18",
+            "absReturnPct": 3.359
+          },
+          {
+            "date": "2025-01-29",
+            "absReturnPct": 0.046
+          },
+          {
+            "date": "2025-03-19",
+            "absReturnPct": 0.893
+          },
+          {
+            "date": "2025-05-07",
+            "absReturnPct": 0.565
+          },
+          {
+            "date": "2025-06-18",
+            "absReturnPct": 0.85
+          },
+          {
+            "date": "2025-07-30",
+            "absReturnPct": 1.771
+          },
+          {
+            "date": "2025-09-17",
+            "absReturnPct": 0.504
+          },
+          {
+            "date": "2025-10-29",
+            "absReturnPct": 2.416
+          },
+          {
+            "date": "2025-12-10",
+            "absReturnPct": 0.271
+          },
+          {
+            "date": "2026-01-28",
+            "absReturnPct": 0.036
+          },
+          {
+            "date": "2026-03-18",
+            "absReturnPct": 1.041
+          },
+          {
+            "date": "2026-04-29",
+            "absReturnPct": 1.933
+          },
+          {
+            "date": "2026-06-17",
+            "absReturnPct": 1.065
+          },
+          {
+            "date": "2026-07-29",
+            "absReturnPct": 0.229
+          },
+          {
+            "date": "2026-09-16",
+            "absReturnPct": 0.304
+          },
+          {
+            "date": "2026-10-28",
+            "absReturnPct": 0.431
+          }
+        ]
+      },
+      "SOL": {
+        "source": "SOLUSDT_1h.csv",
+        "n": 31,
+        "rmsMovePct": 2.202,
+        "baselineHourRmsPct": 0.657,
+        "eventVarPpm": 442,
+        "sample": [
+          {
+            "date": "2023-02-01",
+            "absReturnPct": 4.428
+          },
+          {
+            "date": "2023-03-22",
+            "absReturnPct": 1.068
+          },
+          {
+            "date": "2023-05-03",
+            "absReturnPct": 0.558
+          },
+          {
+            "date": "2023-06-14",
+            "absReturnPct": 1.18
+          },
+          {
+            "date": "2023-07-26",
+            "absReturnPct": 1.607
+          },
+          {
+            "date": "2023-09-20",
+            "absReturnPct": 0.197
+          },
+          {
+            "date": "2023-11-01",
+            "absReturnPct": 1.514
+          },
+          {
+            "date": "2023-12-13",
+            "absReturnPct": 3.442
+          },
+          {
+            "date": "2024-01-31",
+            "absReturnPct": 0.583
+          },
+          {
+            "date": "2024-03-20",
+            "absReturnPct": 6.611
+          },
+          {
+            "date": "2024-05-01",
+            "absReturnPct": 5.454
+          },
+          {
+            "date": "2024-06-12",
+            "absReturnPct": 2.319
+          },
+          {
+            "date": "2024-07-31",
+            "absReturnPct": 0.634
+          },
+          {
+            "date": "2024-09-18",
+            "absReturnPct": 1.635
+          },
+          {
+            "date": "2024-11-07",
+            "absReturnPct": 0.076
+          },
+          {
+            "date": "2024-12-18",
+            "absReturnPct": 2.891
+          },
+          {
+            "date": "2025-01-29",
+            "absReturnPct": 0.303
+          },
+          {
+            "date": "2025-03-19",
+            "absReturnPct": 2.06
+          },
+          {
+            "date": "2025-05-07",
+            "absReturnPct": 0.643
+          },
+          {
+            "date": "2025-06-18",
+            "absReturnPct": 1.098
+          },
+          {
+            "date": "2025-07-30",
+            "absReturnPct": 1.914
+          },
+          {
+            "date": "2025-09-17",
+            "absReturnPct": 0.437
+          },
+          {
+            "date": "2025-10-29",
+            "absReturnPct": 2.536
+          },
+          {
+            "date": "2025-12-10",
+            "absReturnPct": 0.687
+          },
+          {
+            "date": "2026-01-28",
+            "absReturnPct": 0.063
+          },
+          {
+            "date": "2026-03-18",
+            "absReturnPct": 0.401
+          },
+          {
+            "date": "2026-04-29",
+            "absReturnPct": 1.28
+          },
+          {
+            "date": "2026-06-17",
+            "absReturnPct": 0.961
+          },
+          {
+            "date": "2026-07-29",
+            "absReturnPct": 0.391
+          },
+          {
+            "date": "2026-09-16",
+            "absReturnPct": 0.831
+          },
+          {
+            "date": "2026-10-28",
+            "absReturnPct": 0.461
+          }
+        ]
+      },
+      "NVDA": {
+        "source": "NVDA_phoenix_1h.csv",
+        "n": 8,
+        "rmsMovePct": 0.732,
+        "baselineHourRmsPct": 0.685,
+        "eventVarPpm": 7,
+        "sample": [
+          {
+            "date": "2025-12-10",
+            "absReturnPct": 0.887
+          },
+          {
+            "date": "2026-01-28",
+            "absReturnPct": 0.141
+          },
+          {
+            "date": "2026-03-18",
+            "absReturnPct": 0.803
+          },
+          {
+            "date": "2026-04-29",
+            "absReturnPct": 0.033
+          },
+          {
+            "date": "2026-06-17",
+            "absReturnPct": 0.657
+          },
+          {
+            "date": "2026-07-29",
+            "absReturnPct": 1.363
+          },
+          {
+            "date": "2026-09-16",
+            "absReturnPct": 0.624
+          },
+          {
+            "date": "2026-10-28",
+            "absReturnPct": 0.392
+          }
+        ]
+      },
+      "TSLA": {
+        "source": "TSLA_phoenix_1h.csv",
+        "n": 8,
+        "rmsMovePct": 0.934,
+        "baselineHourRmsPct": 0.524,
+        "eventVarPpm": 60,
+        "sample": [
+          {
+            "date": "2025-12-10",
+            "absReturnPct": 1.518
+          },
+          {
+            "date": "2026-01-28",
+            "absReturnPct": 0.064
+          },
+          {
+            "date": "2026-03-18",
+            "absReturnPct": 0.77
+          },
+          {
+            "date": "2026-04-29",
+            "absReturnPct": 0.348
+          },
+          {
+            "date": "2026-06-17",
+            "absReturnPct": 0.966
+          },
+          {
+            "date": "2026-07-29",
+            "absReturnPct": 1.271
+          },
+          {
+            "date": "2026-09-16",
+            "absReturnPct": 1.156
+          },
+          {
+            "date": "2026-10-28",
+            "absReturnPct": 0.276
+          }
+        ]
+      },
+      "SPY": {
+        "source": "SPY_phoenix_1h.csv",
+        "n": 7,
+        "rmsMovePct": 0.481,
+        "baselineHourRmsPct": 0.18,
+        "eventVarPpm": 20,
+        "sample": [
+          {
+            "date": "2026-01-28",
+            "absReturnPct": 0.026
+          },
+          {
+            "date": "2026-03-18",
+            "absReturnPct": 0.349
+          },
+          {
+            "date": "2026-04-29",
+            "absReturnPct": 0.017
+          },
+          {
+            "date": "2026-06-17",
+            "absReturnPct": 0.589
+          },
+          {
+            "date": "2026-07-29",
+            "absReturnPct": 0.734
+          },
+          {
+            "date": "2026-09-16",
+            "absReturnPct": 0.782
+          },
+          {
+            "date": "2026-10-28",
+            "absReturnPct": 0.036
+          }
+        ]
+      }
+    }
+  }
+}
