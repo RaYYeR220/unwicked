@@ -1,0 +1,22 @@
+# Build: anchor build --tools-version v1.52 --arch v0
+# (anchor 1.2 defaults to platform-tools v1.57 / sbpf v3; v1.52 + v0 is the proven combo for the Phoenix crates)
+
+[toolchain]
+package_manager = "pnpm"
+
+[features]
+resolution = true
+skip-lint = false
+
+[programs.localnet]
+unwicked = "uWeaZE11ceKe4bGXEYf8iLDVEWLQsczn3U7mHA7LKyG"
+
+[programs.mainnet]
+unwicked = "uWeaZE11ceKe4bGXEYf8iLDVEWLQsczn3U7mHA7LKyG"
+
+[provider]
+cluster = "localnet"
+wallet = "~/.config/solana/id.json"
+
+[scripts]
+test = "pnpm exec vitest run"

@@ -1,0 +1,27 @@
+[package]
+name = "unwicked"
+version = "0.1.0"
+description = "Protected perp tokens hedged on Phoenix perps"
+edition = "2021"
+license = "MIT"
+
+[lib]
+crate-type = ["cdylib", "lib"]
+name = "unwicked"
+
+[features]
+default = []
+cpi = ["no-entrypoint"]
+no-entrypoint = []
+no-idl = []
+no-log-ix-name = []
+custom-heap = []
+custom-panic = []
+anchor-debug = []
+idl-build = ["anchor-lang/idl-build", "anchor-spl/idl-build"]
+
+[dependencies]
+anchor-lang = "1.2"
+anchor-spl = { version = "1.2", features = ["token_2022", "token_2022_extensions", "metadata"] }
+phoenix-rise = { version = "0.12", default-features = false, features = ["accounts", "ix", "math"] }
+phoenix-rise-ix = { version = "0.12", features = ["solana"] }

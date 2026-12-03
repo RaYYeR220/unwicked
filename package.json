@@ -1,0 +1,8 @@
+{
+  "name": "unwicked",
+  "private": true,
+  "packageManager": "pnpm@9.15.0",
+  "scripts": {
+    "build:program": "anchor build --tools-version v1.52 --arch v0"
+  }
+}
