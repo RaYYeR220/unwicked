@@ -187,17 +187,19 @@ export const collateralJob = (intervalMs: number): Job => ({
     for (const n of decision.notes) ctx.log(`[move_collateral] ${n}`);
     const opts = decision.moves.length ? await sendOptions(ctx, p) : {};
     let done = 0;
+    const sent: TopUp[] = [];
     for (const m of decision.moves) {
       try {
         const ixs = await moveCollateralTx({ signer: ctx.keeper, protocol: p, amount: m.amount, toPhoenix: m.toPhoenix, sub: m.sub });
         const res = await ctx.chain.send(ixs as Instruction[], ctx.keeper, opts);
         done++;
-        if (m.toPhoenix && m.reason === "margin-high") saveTopUps(ctx, [...loadTopUps(ctx), { sub: m.sub, atMs: Date.now(), amount: m.amount }]);
+        if (m.toPhoenix && m.reason === "margin-high") sent.push({ sub: m.sub, atMs: Date.now(), amount: m.amount });
         ctx.log(`[move_collateral] ${m.toPhoenix ? "to" : "from"} Phoenix sub ${m.sub} ${m.amount} (${m.reason}) ${res.signature}`);
       } catch (e) {
         ctx.log(`[move_collateral] ${m.reason} sub ${m.sub} ${m.amount}: ${(e as Error).message}`);
       }
     }
+    saveTopUps(ctx, [...decision.topUps, ...sent]);
     if (done > 0) await ctx.state.refresh(0);
     return `idle ${decision.idleUsdc}/${decision.needIdleUsdc}, moves ${done}/${decision.moves.length}`;
   },
@@ -309,6 +311,7 @@ export const settleJob = (intervalMs: number): Job => ({
               } catch (e) {
                 const code = extractCustomErrorCode(e);
                 if (code !== undefined && errorNameFromCode(code) === "SampleTooSoon") ctx.settle.refund(address, bucket);
+                else ctx.noteFailure?.("settle", `${tag} sample bucket ${bucket}: ${(e as Error).message}`);
                 ctx.log(`[settle] ${tag} sample bucket ${bucket}: ${(e as Error).message}`);
               }
             });

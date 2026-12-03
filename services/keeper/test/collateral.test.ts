@@ -157,8 +157,8 @@ describe("hysteresis", () => {
   const NOW = 10_000_000;
   it("never withdraws from a subaccount topped up in the last 30 minutes, then may", () => {
     const base = input({ vaultUsdc: 0n, intrinsicUsdc: u(500), subs: [sub(0, 2_000, 400)], nowMs: NOW });
-    expect(decideCollateral({ ...base, recentTopUps: [{ sub: 0, atMs: NOW - 29 * 60_000, amount: 0n }] }).moves).toEqual([]);
-    expect(decideCollateral({ ...base, recentTopUps: [{ sub: 0, atMs: NOW - 31 * 60_000, amount: 0n }] }).moves).toHaveLength(1);
+    expect(decideCollateral({ ...base, recentTopUps: [{ sub: 0, atMs: NOW - 29 * 60_000, amount: u(100) }] }).moves).toEqual([]);
+    expect(decideCollateral({ ...base, recentTopUps: [{ sub: 0, atMs: NOW - 31 * 60_000, amount: u(100) }] }).moves).toHaveLength(1);
     // the margin-low excess withdrawal respects the cooldown too
     const low = input({ subs: [sub(0, 1_000, 100)], nowMs: NOW });
     expect(decideCollateral({ ...low, recentTopUps: [{ sub: 0, atMs: NOW - 60_000, amount: 1n }] }).moves).toEqual([]);
@@ -171,13 +171,13 @@ describe("hysteresis", () => {
     expect(d.moves.map((m) => [m.sub, m.toPhoenix])).toEqual([[0, true]]); // sub 3 has headroom but is not drained for the top-up
     // next cycle: the top-up is recorded; idle is still short by exactly what was moved
     const next = decideCollateral(input({
-      vaultUsdc: u(144.444444), intrinsicUsdc: u(200), subs: [sub(0, 1_555.555556, 700), sub(3, 2_000, 800)], nowMs: NOW + 60_000,
+      vaultUsdc: u(144.444444), intrinsicUsdc: u(200), subs: [sub(0, 1_555, 700), sub(3, 2_000, 800)], nowMs: NOW + 60_000,
       recentTopUps: [{ sub: 0, atMs: NOW, amount: 555_555_556n }],
     }));
     expect(next.moves).toEqual([]);
     // a genuine shortfall beyond the recorded top-up is still served: need 220, idle 44, top-up 100 -> 76 to bring home
     const more = decideCollateral(input({
-      vaultUsdc: u(44), intrinsicUsdc: u(200), subs: [sub(0, 1_555.555556, 700), sub(3, 2_000, 800)], nowMs: NOW + 60_000,
+      vaultUsdc: u(44), intrinsicUsdc: u(200), subs: [sub(0, 1_555, 700), sub(3, 2_000, 800)], nowMs: NOW + 60_000,
       recentTopUps: [{ sub: 0, atMs: NOW, amount: u(100) }],
     }));
     expect(more.moves).toEqual([{ toPhoenix: false, sub: 3, amount: u(76), reason: "liquidity" }]);
@@ -210,5 +210,57 @@ describe("hysteresis", () => {
     expect(log.filter((l) => l.endsWith(":in")).length).toBeLessThanOrEqual(2);
     expect(moved).toBeLessThanOrEqual(u(1_000)); // bounded: one top-up of ~0.55 x margin, not 0.55 x margin x cycles
     expect(usageBps({ sub: 0, equityUsdc: equity, marginUsedUsdc: margin })).toBeLessThanOrEqual(6_000n);
+  });
+
+  it("the attribution outlives the cooldown: 120 cycles of a persistent shortfall never pull the top-up back", () => {
+    // need = 20 + 800 intrinsic = 820, vault 700: the first cycle tops up 555.56 (idle 144 < need), so the shortfall
+    // (676) persists for good. Past minute 30 the cooldown is over but the top-up is still attributed.
+    let vault = u(700);
+    let equity = u(1_000);
+    let margin = u(700);
+    let topUps: { sub: number; atMs: number; amount: bigint }[] = [];
+    let inbound = 0n;
+    for (let c = 0; c < 120; c++) {
+      const now = 5_000_000 + c * 60_000;
+      margin += 200_000n; // +$0.20 a cycle
+      const d = decideCollateral({
+        vaultUsdc: vault, pendingPayouts: 0n, intrinsicUsdc: u(800), pendingPhoenixWithdraw: 0n,
+        subs: [{ sub: 0, equityUsdc: equity, marginUsedUsdc: margin }], recentTopUps: topUps, nowMs: now,
+      });
+      const sent: typeof topUps = [];
+      for (const m of d.moves) {
+        expect(m.toPhoenix, `cycle ${c}`).toBe(true);
+        vault -= m.amount;
+        equity += m.amount;
+        inbound += m.amount;
+        sent.push({ sub: m.sub, atMs: now, amount: m.amount });
+      }
+      topUps = [...d.topUps, ...sent];
+      expect(topUps.reduce((a, t) => a + t.amount, 0n), `cycle ${c}`).toBeGreaterThan(0n);
+    }
+    expect(inbound).toBeLessThan(u(600)); // one top-up, not one per cycle
+    expect(topUps.reduce((a, t) => a + t.amount, 0n)).toBe(inbound); // still held, undiminished
+  });
+
+  it("the attribution is released once the shortfall clears (idle recovers) or the margin no longer needs the top-up", () => {
+    const held = [{ sub: 0, atMs: 1_000, amount: u(555) }];
+    const now = 1_000 + 90 * 60_000;
+    const common = { pendingPayouts: 0n, intrinsicUsdc: u(800), pendingPhoenixWithdraw: 0n, nowMs: now };
+    // shortfall 676 -> held in full
+    expect(decideCollateral(input({ ...common, vaultUsdc: u(144), subs: [sub(0, 1_555, 700)], recentTopUps: held })).topUps).toEqual(held);
+    // idle recovers to 780 (shortfall 40): the held amount falls to the shortfall, oldest first
+    const part = decideCollateral(input({ ...common, vaultUsdc: u(780), subs: [sub(0, 1_555, 700)], recentTopUps: held })).topUps;
+    expect(part.map((t) => t.amount)).toEqual([u(40)]);
+    // idle at need or above: nothing held (and, past the cooldown, no entry left)
+    expect(decideCollateral(input({ ...common, vaultUsdc: u(900), subs: [sub(0, 1_555, 700)], recentTopUps: held })).topUps).toEqual([]);
+    // margin usage fell below the target: the top-up is no longer needed for margin, so it may be pulled back
+    const freed = decideCollateral(input({ ...common, vaultUsdc: u(144), subs: [sub(0, 1_555, 500), sub(3, 1_000, 500)], recentTopUps: held }));
+    expect(freed.topUps).toEqual([]);
+    expect(freed.moves.some((m) => !m.toPhoenix && m.sub === 0)).toBe(true);
+    // inside the cooldown a released entry still blocks withdrawals from its subaccount
+    const fresh = [{ sub: 0, atMs: now - 60_000, amount: u(555) }];
+    const cool = decideCollateral(input({ ...common, vaultUsdc: u(144), subs: [sub(0, 1_555, 500)], recentTopUps: fresh }));
+    expect(cool.topUps.map((t) => t.amount)).toEqual([0n]);
+    expect(cool.moves).toEqual([]);
   });
 });

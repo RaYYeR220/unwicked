@@ -50,11 +50,35 @@ export const DEFAULT_POLICY: CollateralPolicy = {
   topUpCooldownMs: 30 * 60_000,
 };
 
-/** A top-up the keeper made (recorded in the store by the job). */
+/**
+ * A margin top-up the keeper made (recorded in the store by the job). `amount` is the part still
+ * outstanding: it stays attributed (never pulled back for liquidity) until it is consumed, see `reconcileTopUps`.
+ */
 export interface TopUp {
   sub: number;
   atMs: number;
   amount: bigint;
+}
+
+/**
+ * Release attribution that is no longer owed. Outstanding top-ups are consumed (oldest first) when idle USDC
+ * has climbed back, by the amount of the recovery: their total never exceeds the current shortfall
+ * (`need - idle`). A subaccount whose usage fell below the target no longer needs its top-up for margin, so
+ * its outstanding amount is dropped too.
+ */
+export function reconcileTopUps(topUps: TopUp[], i: { vaultUsdc: bigint; needIdleUsdc: bigint; subs: SubState[]; nowMs: number; policy?: Partial<CollateralPolicy> }): TopUp[] {
+  const p = { ...DEFAULT_POLICY, ...i.policy };
+  const low = new Set(i.subs.filter((s) => usageBps(s) < p.targetUsageBps).map((s) => s.sub));
+  const kept = topUps.sort((a, b) => a.atMs - b.atMs).map((t) => ({ ...t, amount: low.has(t.sub) ? 0n : t.amount }));
+  let excess = kept.reduce((a, t) => a + t.amount, 0n) - max0(i.needIdleUsdc - i.vaultUsdc);
+  for (const t of kept) {
+    if (excess <= 0n) break;
+    const cut = minB(t.amount, excess);
+    t.amount -= cut;
+    excess -= cut;
+  }
+  // a consumed entry stays (with 0 outstanding) only for the withdrawal cooldown of its subaccount
+  return kept.filter((t) => t.amount > 0n || i.nowMs - t.atMs < p.topUpCooldownMs);
 }
 
 export interface SubState {
@@ -75,7 +99,7 @@ export interface CollateralInput {
   /** `vault.pending_phoenix_withdraw_usdc`. */
   pendingPhoenixWithdraw: bigint;
   subs: SubState[];
-  /** Top-ups made recently (anything older than the cooldown is ignored). */
+  /** Outstanding top-ups from the store (`decision.topUps` of the previous cycles, plus the ones sent since). */
   recentTopUps?: TopUp[];
   /** Defaults to the wall clock. */
   nowMs?: number;
@@ -96,6 +120,8 @@ export interface CollateralDecision {
   idleUsdc: bigint;
   /** What could not be done and why (reported, not an error). */
   notes: string[];
+  /** The outstanding top-ups after this cycle's reconciliation (save them, then append the top-ups just sent). */
+  topUps: TopUp[];
 }
 
 const ceilDiv = (a: bigint, b: bigint) => (a + b - 1n) / b;
@@ -120,9 +146,11 @@ export function decideCollateral(i: CollateralInput): CollateralDecision {
   const touched = new Set<number>();
   const hardFloor = i.pendingPayouts + p.reserveUsdc;
   const nowMs = i.nowMs ?? Date.now();
-  const recent = (i.recentTopUps ?? []).filter((t) => nowMs - t.atMs < p.topUpCooldownMs);
-  const cooling = new Set(recent.map((t) => t.sub));
-  const recentTotal = recent.reduce((a, t) => a + t.amount, 0n);
+  const outstanding = reconcileTopUps(i.recentTopUps ?? [], { vaultUsdc: i.vaultUsdc, needIdleUsdc: need, subs: i.subs, nowMs, policy: i.policy });
+  // withdrawals from a subaccount are blocked for the cooldown after its top-up; the attribution itself does not lapse
+  const cooling = new Set(outstanding.filter((t) => nowMs - t.atMs < p.topUpCooldownMs).map((t) => t.sub));
+  const recentTotal = outstanding.reduce((a, t) => a + t.amount, 0n);
+  const heldBack = (sub: number) => outstanding.filter((t) => t.sub === sub).reduce((a, t) => a + t.amount, 0n);
   let idle = i.vaultUsdc;
   const idleBefore = idle;
 
@@ -158,7 +186,8 @@ export function decideCollateral(i: CollateralInput): CollateralDecision {
     } else {
       for (const s of [...i.subs].sort((a, b) => Number(headroom(b) - headroom(a)))) {
         if (short <= 0n || touched.has(s.sub) || cooling.has(s.sub)) continue;
-        const amount = minB(short, headroom(s));
+        // an attributed top-up is never taken back for liquidity
+        const amount = minB(short, max0(headroom(s) - heldBack(s.sub)));
         if (amount < p.minMoveUsdc) continue;
         moves.push({ toPhoenix: false, sub: s.sub, amount, reason: "liquidity" });
         touched.add(s.sub);
@@ -181,7 +210,7 @@ export function decideCollateral(i: CollateralInput): CollateralDecision {
       idle += amount;
     }
   }
-  return { moves, needIdleUsdc: need, idleUsdc: i.vaultUsdc, notes };
+  return { moves, needIdleUsdc: need, idleUsdc: i.vaultUsdc, notes, topUps: outstanding };
 }
 
 // ----------------------------------------------------- expected payouts

@@ -42,6 +42,7 @@ async function main() {
   const runner = new JobRunner(jobs, {
     cfg, chain, state, store, keeper, riskAuthority: riskAuthority ?? keeper, lut, oracle, events, rest,
     hedgeGate: new HedgeGate(), clock: new ClockSkew(), settle: new SettleTracker(), log,
+    noteFailure: (job, msg) => runner.noteFailure(job, msg),
   });
 
   const indexer = new Indexer(chain.rpc as never, chain.rpcSubscriptions as never, store, log);

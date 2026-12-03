@@ -41,6 +41,8 @@ export interface JobContext {
   /** Cluster-clock offset for the settlement bucket timing. */
   clock: ClockSkew;
   settle: SettleTracker;
+  /** Count a failure that happened after the job's run returned (background sends) in the job's health status. */
+  noteFailure?: (job: string, message: string) => void;
   log: (msg: string) => void;
 }
 
@@ -92,6 +94,15 @@ export class JobRunner {
       s.lastMessage = (e as Error).message;
       this.ctx.log(`[${job.name}] ${(e as Error).message}`);
     }
+  }
+
+  /** Record a failure outside a run (a background send) in `/health`. */
+  noteFailure(name: string, message: string): void {
+    const s = this.stats.get(name);
+    if (!s) return;
+    s.failures++;
+    s.lastOk = false;
+    s.lastMessage = message;
   }
 
   start(): void {
