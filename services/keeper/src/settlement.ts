@@ -157,6 +157,47 @@ export class SettleTracker {
     return true;
   }
 
+  /** Give back an attempt (a refusal for timing, e.g. SampleTooSoon, says nothing about the bucket's retries). */
+  refund(series: string, bucket: number): void {
+    const k = `${series}:${bucket}`;
+    const n = this.attempts.get(k);
+    if (n !== undefined && n > 0) this.attempts.set(k, n - 1);
+  }
+
+  // sends run in the background (the 1 s tick must not wait for confirmation past the accept window)
+  private busy = new Set<string>();
+  private pending = new Set<Promise<void>>();
+  isBusy(series: string): boolean {
+    return this.busy.has(series);
+  }
+  /** Run `fn` in the background, one at a time per series; errors must be handled inside `fn`. */
+  runInBackground(series: string, fn: () => Promise<void>): void {
+    this.busy.add(series);
+    const p: Promise<void> = fn()
+      .catch(() => {})
+      .finally(() => {
+        this.busy.delete(series);
+        this.pending.delete(p);
+      });
+    this.pending.add(p);
+  }
+  /** Wait for every background send (tests, shutdown). */
+  async drain(): Promise<void> {
+    while (this.pending.size) await Promise.all([...this.pending]);
+  }
+
+  // series seen settling: when one leaves the live set or turns settled, the rebuild + hedge runs once
+  private watching = new Map<string, string>();
+  watch(series: string, market: string): void {
+    this.watching.set(series, market);
+  }
+  unwatch(series: string): void {
+    this.watching.delete(series);
+  }
+  watched(): [string, string][] {
+    return [...this.watching];
+  }
+
   /** True the first time per series: the post-finalize rebuild + hedge runs once. */
   takeHousekeeping(series: string): boolean {
     if (this.housekept.has(series)) return false;

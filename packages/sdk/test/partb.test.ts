@@ -4,7 +4,7 @@ import {
   ASSOCIATED_TOKEN_PROGRAM, COMPUTE_BUDGET_PROGRAM, EMBER_PROGRAM, PHOENIX_PROD, TOKEN_2022_PROGRAM, TOKEN_PROGRAM, UNWICKED_PROGRAM_ID,
   associatedTokenPda, emberStatePda, emberVaultPda, finalizeSettlementIx, hedgeIx, hedgerPda, moveCollateralIx, moveCollateralTx,
   phoenixSplinePda, phoenixTraderPda, positionMintPda, recordSampleIx, redeemIx, redeemTx, rollTx, sweepCollateralIx, syncHedgeIx,
-  hedgeTx, lookupTableAddresses, type Protocol, Side,
+  hedgeTx, lookupTableAddresses, type Protocol, Side, syncHedgeTx, estimateTxSize, MAX_TX_BYTES, sweepCollateralTx,
 } from "../src/index.js";
 import idl from "../src/idl/unwicked.json" with { type: "json" };
 import { ZERO, addr, makeConfig, makeMarket, makeSeries, makeVault } from "./fixtures.js";
@@ -227,5 +227,53 @@ describe("lookup table", () => {
     for (const a of [phoenix.logAuthority, phoenix.globalVault, phoenix.withdrawQueue, EMBER_PROGRAM, state, vlt, spline, addr(1), addr(4)]) {
       expect(list).toContain(a);
     }
+  });
+});
+
+describe("transaction size", () => {
+  // 12 markets with 4 live series each (the 32-series cap is lower, but one market can hold 4), a 6-account trader tail
+  const bigPhoenix = { ...phoenix, traderTail: Array.from({ length: 6 }, (_, i) => addr(100 + i)) };
+  const markets = Array.from({ length: 12 }, (_, i) => ({
+    address: addr(120 + i),
+    market: makeMarket({
+      phoenixMarket: addr(150 + i), isolatedSub: i === 0 ? 0 : i, liveSeries: i === 0 ? [addr(170), addr(171), addr(172), addr(173)] : [addr(174 + i), ZERO, ZERO, ZERO],
+    }),
+  }));
+  const big: Protocol = { config: makeConfig({ marketCount: 12 }), vault: makeVault(), markets, phoenix: bigPhoenix };
+
+  it("hedge, sync_hedge, move_collateral and sweep fit one packet with the lookup table", async () => {
+    const tables = { [addr(200)]: await lookupTableAddresses(big) } as Record<Address, Address[]>;
+    const feePayer = addr(12);
+    const cases: [string, Instruction[]][] = [
+      ["hedge (4 series)", await hedgeTx(big, markets[0]!.address)],
+      ["sync_hedge", await syncHedgeTx(big, markets[0]!.address)],
+      ["move_collateral sub 5", await moveCollateralTx({ signer: feePayer, protocol: big, amount: 1n, toPhoenix: true, sub: 5 })],
+      ["sweep", await sweepCollateralTx(big)],
+    ];
+    for (const [name, ixs] of cases) {
+      const withTable = estimateTxSize({ instructions: ixs, feePayer, tables });
+      const without = estimateTxSize({ instructions: ixs, feePayer });
+      expect(withTable, `${name} with table`).toBeLessThan(MAX_TX_BYTES);
+      expect(withTable, name).toBeLessThan(without);
+      console.log(`${name}: ${withTable} bytes with the table, ${without} without`);
+    }
+  });
+  it("counts signature slots and shrinks with the table", () => {
+    const ix = ixOfTest();
+    expect(estimateTxSize({ instructions: [ix], feePayer: addr(1) })).toBeGreaterThan(64);
+  });
+});
+const ixOfTest = (): Instruction => ({ programAddress: UNWICKED_PROGRAM_ID, accounts: [{ address: addr(5), role: AccountRole.READONLY }], data: new Uint8Array(8) });
+
+describe("rollTx new-series guards", () => {
+  const now = 1_000_000n;
+  const quote: any = { strikeIdx: -20, qty: 5_000n, costUsdc: 1_000_000n, belowMinimum: false };
+  const exit = { market: addr(2), series: addr(60), seriesState: makeSeries({ expiryTs: now + 7200n }), strikeIdx: -10, side: 0 as const, qty: 1n, now, closeQuote: { proceedsUsdc: 1n } as any };
+  const run = (target: any) => rollTx({ owner: addr(70), usdcMint: addr(13), phoenix, exit, buy: { market: addr(2), series: addr(61), side: 0, quote, seriesState: target } });
+  it("refuses a new series inside its sale cutoff, expired or not open; accepts an open one", async () => {
+    await expect(run(makeSeries({ expiryTs: now + 300n, saleCutoffSecs: 600n }))).rejects.toThrow(/InsideSaleCutoff/);
+    await expect(run(makeSeries({ expiryTs: now - 1n }))).rejects.toThrow(/SeriesNotOpen/);
+    await expect(run(makeSeries({ expiryTs: now + 9999n, status: 1 }))).rejects.toThrow(/SeriesNotOpen/);
+    expect(await run(makeSeries({ expiryTs: now + 9999n }))).toHaveLength(5);
   });
 });

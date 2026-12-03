@@ -160,11 +160,13 @@ describe("settle job", () => {
     setNow(20.6); // bucket 1, 0.6 s in
     const f = fake({ protocol: protocol([SERIES]), series: [seriesAt({ status: 1, sampleCount: 1, lastSampleBucket: 0n, lastSampleMarkSlot: 1_500n })] });
     await settleJob(1_000).run(f.ctx);
+    await f.ctx.settle.drain();
     expect(f.sent.map((s) => s.name)).toEqual(["record_sample"]);
     // the chain now shows bucket 1 as sampled: the next tick in the same bucket sends nothing
     f.state.series = [{ address: SERIES, series: seriesAt({ status: 1, sampleCount: 2, lastSampleBucket: 1n, lastSampleMarkSlot: 2_000n }) }];
     setNow(21.6);
     await settleJob(1_000).run(f.ctx);
+    await f.ctx.settle.drain();
     expect(f.sent).toHaveLength(1);
   });
 
@@ -173,10 +175,12 @@ describe("settle job", () => {
     const s = seriesAt({ status: 1, sampleCount: 1, lastSampleBucket: 0n, lastSampleMarkSlot: 2_000n });
     const f = fake({ protocol: protocol([SERIES]), series: [s], markSlot: 2_000n });
     expect(await settleJob(1_000).run(f.ctx)).toMatch(/mark not-advanced/);
+    await f.ctx.settle.drain();
     expect(f.send).not.toHaveBeenCalled();
     (f.ctx.chain as any).rpc.getAccountInfo = () => ({ send: async () => ({ value: { data: [Buffer.from(new BigUint64Array([2_005n]).buffer).toString("base64"), "base64"] } }) });
     setNow(22.6);
     await settleJob(1_000).run(f.ctx);
+    await f.ctx.settle.drain();
     expect(f.sent.map((x) => x.name)).toEqual(["record_sample"]);
   });
 
@@ -194,10 +198,12 @@ describe("settle job", () => {
       return { signature: `sig-${f.sent.length}`, ok: true };
     });
     await settleJob(1_000).run(f.ctx);
+    await f.ctx.settle.drain();
     expect(f.sent.map((s) => s.name)).toEqual(["finalize_settlement", "hedge"]);
     // housekeeping ran once: the next tick (series gone from the live set) sends nothing more
     setNow(303);
     await settleJob(1_000).run(f.ctx);
+    await f.ctx.settle.drain();
     expect(f.sent).toHaveLength(2);
   });
 
@@ -211,6 +217,7 @@ describe("settle job", () => {
       return { signature: "s", ok: true };
     });
     await settleJob(1_000).run(f.ctx);
+    await f.ctx.settle.drain();
     expect(f.sent.map((s) => s.name)).toEqual(["finalize_settlement", "hedge"]);
   });
 
@@ -227,7 +234,50 @@ describe("settle job", () => {
     setNow(20.6);
     const f = fake({ protocol: protocol([SERIES]), slot: 2_030n, series: [seriesAt({ status: 1, sampleCount: 1, lastSampleBucket: 0n, lastSampleMarkSlot: 1_500n, cacheSlot: 1_000n })] });
     const msg = await settleJob(1_000).run(f.ctx);
+    await f.ctx.settle.drain();
     expect(f.sent.map((s) => s.name), String(msg)).toEqual(["record_sample", "update_series"]);
     void disc;
+  });
+
+  it("a series that leaves the live set (finalized by someone else) triggers the rebuild + hedge once", async () => {
+    setNow(250);
+    const f = fake({ protocol: protocol([SERIES]), series: [seriesAt({ status: 1, sampleCount: 12, lastSampleBucket: 11n, lastSampleMarkSlot: 1_900n })] });
+    await settleJob(1_000).run(f.ctx);
+    await f.ctx.settle.drain();
+    f.sent.length = 0;
+    // another keeper finalizes: the market's live set is empty on the next snapshot
+    f.state.protocol = protocol([], 7n);
+    f.state.series = [];
+    setNow(251);
+    expect(await settleJob(1_000).run(f.ctx)).toBe("idle");
+    expect(f.sent.map((s) => s.name)).toEqual(["hedge"]);
+    setNow(252);
+    await settleJob(1_000).run(f.ctx);
+    expect(f.sent).toHaveLength(1);
+  });
+
+  it("SampleTooSoon does not use up a bucket attempt, and the sample send does not block the tick", async () => {
+    setNow(20.6);
+    const f = fake({ protocol: protocol([SERIES]), series: [seriesAt({ status: 1, sampleCount: 1, lastSampleBucket: 0n, lastSampleMarkSlot: 1_500n })] });
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    f.send.mockImplementation(async () => {
+      await gate;
+      throw Object.assign(new Error("simulation failed"), { context: { code: 6017 } });
+    });
+    const t0 = await settleJob(1_000).run(f.ctx); // returns while the send is still pending
+    expect(String(t0)).toMatch(/sampling bucket 1/);
+    // the next tick sees it in flight and does not send again
+    setNow(21.6);
+    expect(await settleJob(1_000).run(f.ctx)).toMatch(/still in flight/);
+    release();
+    await f.ctx.settle.drain();
+    // four attempts per bucket are allowed; the refused one was given back, so all four are still available
+    for (let k = 0; k < 4; k++) {
+      setNow(22 + k * 0.1);
+      const m = await settleJob(1_000).run(f.ctx);
+      await f.ctx.settle.drain();
+      expect(String(m), `try ${k}`).toMatch(/sampling bucket 1/);
+    }
   });
 });

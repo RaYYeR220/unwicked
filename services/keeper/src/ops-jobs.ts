@@ -20,7 +20,7 @@ import {
   updateSeriesIx,
 } from "@unwicked/sdk";
 import type { Chain, SendOptions } from "./chain.js";
-import { decideCollateral, expectedPayouts24h } from "./collateral.js";
+import { type TopUp, decideCollateral, expectedPayouts24h } from "./collateral.js";
 import type { Job, JobContext } from "./cranks.js";
 import { markGate, markSlotSlice, parseMarkSlot, planSettlement } from "./settlement.js";
 
@@ -136,6 +136,22 @@ export const syncHedgeJob = (intervalMs: number): Job => ({
 
 // --------------------------------------------------------------- collateral
 
+const KV_TOPUPS = "collateral.topups";
+const TOPUP_KEEP_MS = 24 * 3_600_000;
+
+/** Margin top-ups the keeper made, persisted so the hysteresis survives restarts (amounts as decimal strings). */
+export function loadTopUps(ctx: Pick<JobContext, "store">, nowMs = Date.now()): TopUp[] {
+  try {
+    const raw = JSON.parse(ctx.store.getKv(KV_TOPUPS) ?? "[]") as { sub: number; atMs: number; amount: string }[];
+    return raw.filter((t) => nowMs - t.atMs < TOPUP_KEEP_MS).map((t) => ({ sub: t.sub, atMs: t.atMs, amount: BigInt(t.amount) }));
+  } catch {
+    return [];
+  }
+}
+export function saveTopUps(ctx: Pick<JobContext, "store">, list: TopUp[]): void {
+  ctx.store.setKv(KV_TOPUPS, JSON.stringify(list.map((t) => ({ sub: t.sub, atMs: t.atMs, amount: t.amount.toString() }))));
+}
+
 export const collateralJob = (intervalMs: number): Job => ({
   name: "move_collateral",
   intervalMs,
@@ -166,6 +182,7 @@ export const collateralJob = (intervalMs: number): Job => ({
       intrinsicUsdc: expectedPayouts24h(snap.series, marks, nowSecs),
       pendingPhoenixWithdraw: p.vault.pendingPhoenixWithdrawUsdc,
       subs,
+      recentTopUps: loadTopUps(ctx),
     });
     for (const n of decision.notes) ctx.log(`[move_collateral] ${n}`);
     const opts = decision.moves.length ? await sendOptions(ctx, p) : {};
@@ -175,6 +192,7 @@ export const collateralJob = (intervalMs: number): Job => ({
         const ixs = await moveCollateralTx({ signer: ctx.keeper, protocol: p, amount: m.amount, toPhoenix: m.toPhoenix, sub: m.sub });
         const res = await ctx.chain.send(ixs as Instruction[], ctx.keeper, opts);
         done++;
+        if (m.toPhoenix && m.reason === "margin-high") saveTopUps(ctx, [...loadTopUps(ctx), { sub: m.sub, atMs: Date.now(), amount: m.amount }]);
         ctx.log(`[move_collateral] ${m.toPhoenix ? "to" : "from"} Phoenix sub ${m.sub} ${m.amount} (${m.reason}) ${res.signature}`);
       } catch (e) {
         ctx.log(`[move_collateral] ${m.reason} sub ${m.sub} ${m.amount}: ${(e as Error).message}`);
@@ -234,6 +252,15 @@ export const settleJob = (intervalMs: number): Job => ({
     const snap = await ctx.state.refresh(10_000);
     const soon = Math.floor(local / 1000) + 5;
     const candidates = snap.series.filter((s) => s.series.status !== 2 && Number(s.series.expiryTs) <= soon);
+    // a series we were watching that left the live set (or turned settled) was finalized by someone else, or by us
+    // between ticks: rebuild and hedge once
+    const current = new Set<string>(candidates.map((c) => c.address));
+    for (const [seriesAddr, marketAddr] of ctx.settle.watched()) {
+      if (current.has(seriesAddr)) continue;
+      ctx.settle.unwatch(seriesAddr);
+      if (ctx.settle.takeHousekeeping(seriesAddr)) await afterFinalize(ctx, marketAddr as Address);
+    }
+    for (const c of candidates) ctx.settle.watch(c.address, c.series.market);
     if (candidates.length === 0) return "idle";
     // record_sample is refused while paused (redeem still works); finalize needs the samples, so there is nothing to send
     if (snap.protocol.config.paused) return `paused: ${candidates.length} expired series wait for unpause (sampling is refused)`;
@@ -265,12 +292,27 @@ export const settleJob = (intervalMs: number): Job => ({
           });
           if (!gate.ok) {
             out.push(`${tag} mark ${gate.reason}`);
+          } else if (ctx.settle.isBusy(address)) {
+            out.push(`${tag} previous send still in flight`);
           } else if (!ctx.settle.tryAttempt(address, plan.bucket)) {
             out.push(`${tag} bucket ${plan.bucket} retries used`);
           } else {
-            const ixs = await recordSampleTx({ sampler: ctx.keeper, market: series.market, series: address, phoenix: snap.protocol.phoenix });
-            const res = await ctx.chain.send(ixs as Instruction[], ctx.keeper);
-            out.push(`${tag} sampled bucket ${plan.bucket}${plan.late ? " (late)" : ""} ${res.signature}`);
+            // fire and confirm in the background: the tick stays free for the rest of the accept window
+            const bucket = plan.bucket;
+            const late = plan.late;
+            const phoenix = snap.protocol.phoenix;
+            ctx.settle.runInBackground(address, async () => {
+              try {
+                const ixs = await recordSampleTx({ sampler: ctx.keeper, market: series.market, series: address, phoenix });
+                const res = await ctx.chain.send(ixs as Instruction[], ctx.keeper);
+                ctx.log(`[settle] ${tag} sampled bucket ${bucket}${late ? " (late)" : ""} ${res.signature}`);
+              } catch (e) {
+                const code = extractCustomErrorCode(e);
+                if (code !== undefined && errorNameFromCode(code) === "SampleTooSoon") ctx.settle.refund(address, bucket);
+                ctx.log(`[settle] ${tag} sample bucket ${bucket}: ${(e as Error).message}`);
+              }
+            });
+            out.push(`${tag} sampling bucket ${plan.bucket}${plan.late ? " (late)" : ""}`);
           }
         } else if (plan.kind === "finalize") {
           let finalized = false;

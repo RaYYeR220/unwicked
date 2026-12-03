@@ -50,11 +50,11 @@ describe("collateral policy", () => {
   });
 
   it("brings USDC home when idle is below the next 24 h of payouts + $20", () => {
-    // idle 100, pending 40, intrinsic 300 -> needs 360; short 260; headroom of 1000/450 at 60% = 1000 - 750 = 250
+    // idle 100, pending 40, intrinsic 300 -> needs 360; short 260; headroom of 1000/450 down to 50% usage = 1000 - 900 = 100
     const d = decideCollateral(input({ vaultUsdc: u(100), pendingPayouts: u(40), intrinsicUsdc: u(300) }));
     expect(d.needIdleUsdc).toBe(u(360));
-    expect(d.moves).toEqual([{ toPhoenix: false, sub: 0, amount: u(250), reason: "liquidity" }]);
-    expect(d.notes.join(" ")).toMatch(/liquidity short by 10000000/);
+    expect(d.moves).toEqual([{ toPhoenix: false, sub: 0, amount: u(100), reason: "liquidity" }]);
+    expect(d.notes.join(" ")).toMatch(/liquidity short by 160000000/);
   });
 
   it("never asks Phoenix again while an earlier withdrawal is queued", () => {
@@ -85,11 +85,13 @@ describe("collateral policy", () => {
     expect(new Set(d.moves.map((m) => m.sub)).size).toBe(d.moves.length);
   });
 
-  it("a liquidity withdrawal keeps the subaccount at or under 60%", () => {
-    const d = decideCollateral(input({ vaultUsdc: 0n, intrinsicUsdc: u(10_000), subs: [sub(0, 1_000, 500), sub(2, 200, 0)] }));
+  it("a liquidity withdrawal never leaves a subaccount above 50% usage", () => {
+    const d = decideCollateral(input({ vaultUsdc: 0n, intrinsicUsdc: u(10_000), subs: [sub(0, 1_200, 500), sub(2, 200, 0)] }));
     const w = d.moves.filter((m) => !m.toPhoenix);
-    // sub 0 headroom: 1000 - ceil(500/0.6)= 166.67 ; sub 2 headroom: 200 - 25 = 175
-    expect(w.find((m) => m.sub === 0)!.amount).toBe(1_000_000_000n - 833_333_334n);
+    // sub 0 headroom: 1200 - ceil(500/0.5) = 200 (usage 50% after); sub 2 headroom: 200 - 25 = 175
+    expect(w.find((m) => m.sub === 0)!.amount).toBe(u(200));
+    expect(usageBps(sub(0, 1_000, 500))).toBe(5_000n);
+    expect(decideCollateral(input({ vaultUsdc: 0n, intrinsicUsdc: u(10_000), subs: [sub(0, 1_000, 500)] })).moves).toEqual([]);
     expect(w.find((m) => m.sub === 2)!.amount).toBe(u(175));
   });
 });
@@ -148,5 +150,65 @@ describe("Phoenix REST parsing", () => {
     ]);
     expect(r.errors).toEqual([2]);
     expect(parseTraderState({})).toEqual({ states: [], errors: [] });
+  });
+});
+
+describe("hysteresis", () => {
+  const NOW = 10_000_000;
+  it("never withdraws from a subaccount topped up in the last 30 minutes, then may", () => {
+    const base = input({ vaultUsdc: 0n, intrinsicUsdc: u(500), subs: [sub(0, 2_000, 400)], nowMs: NOW });
+    expect(decideCollateral({ ...base, recentTopUps: [{ sub: 0, atMs: NOW - 29 * 60_000, amount: 0n }] }).moves).toEqual([]);
+    expect(decideCollateral({ ...base, recentTopUps: [{ sub: 0, atMs: NOW - 31 * 60_000, amount: 0n }] }).moves).toHaveLength(1);
+    // the margin-low excess withdrawal respects the cooldown too
+    const low = input({ subs: [sub(0, 1_000, 100)], nowMs: NOW });
+    expect(decideCollateral({ ...low, recentTopUps: [{ sub: 0, atMs: NOW - 60_000, amount: 1n }] }).moves).toEqual([]);
+  });
+
+  it("a shortfall that is only the margin top-up is not pulled back, in the same cycle or the next", () => {
+    // vault 700 (need 20), margin 700/1000 wants +555.56 -> idle 144 >= need 20: fine
+    // make the top-up push idle under the need: need = 20 + 200 intrinsic = 220, idle after = 700 - 555.56 = 144.44 < 220
+    const d = decideCollateral(input({ vaultUsdc: u(700), intrinsicUsdc: u(200), subs: [sub(0, 1_000, 700), sub(3, 2_000, 800)], nowMs: NOW }));
+    expect(d.moves.map((m) => [m.sub, m.toPhoenix])).toEqual([[0, true]]); // sub 3 has headroom but is not drained for the top-up
+    // next cycle: the top-up is recorded; idle is still short by exactly what was moved
+    const next = decideCollateral(input({
+      vaultUsdc: u(144.444444), intrinsicUsdc: u(200), subs: [sub(0, 1_555.555556, 700), sub(3, 2_000, 800)], nowMs: NOW + 60_000,
+      recentTopUps: [{ sub: 0, atMs: NOW, amount: 555_555_556n }],
+    }));
+    expect(next.moves).toEqual([]);
+    // a genuine shortfall beyond the recorded top-up is still served: need 220, idle 44, top-up 100 -> 76 to bring home
+    const more = decideCollateral(input({
+      vaultUsdc: u(44), intrinsicUsdc: u(200), subs: [sub(0, 1_555.555556, 700), sub(3, 2_000, 800)], nowMs: NOW + 60_000,
+      recentTopUps: [{ sub: 0, atMs: NOW, amount: u(100) }],
+    }));
+    expect(more.moves).toEqual([{ toPhoenix: false, sub: 3, amount: u(76), reason: "liquidity" }]);
+  });
+
+  it("10 cycles with small margin drift: no reverse move, bounded total moved", () => {
+    // closed loop: the vault holds 600, Phoenix sub 0 has equity 1000, margin drifts up ~1% a cycle and the next
+    // 24 h of payouts need 580 idle. The pre-fix policy topped up to 45% then withdrew back to 60% every cycle.
+    let vault = u(600);
+    let equity = u(1_000);
+    let margin = u(560);
+    const topUps: { sub: number; atMs: number; amount: bigint }[] = [];
+    const log: string[] = [];
+    let moved = 0n;
+    for (let c = 0; c < 10; c++) {
+      const now = 1_000_000 + c * 60_000;
+      margin += u(c % 3 === 0 ? 8 : -3); // small drift both ways
+      const d = decideCollateral({
+        vaultUsdc: vault, pendingPayouts: u(40), intrinsicUsdc: u(520), pendingPhoenixWithdraw: 0n,
+        subs: [{ sub: 0, equityUsdc: equity, marginUsedUsdc: margin }], recentTopUps: topUps, nowMs: now,
+      });
+      for (const m of d.moves) {
+        log.push(`${c}:${m.toPhoenix ? "in" : "out"}`);
+        moved += m.amount;
+        if (m.toPhoenix) { vault -= m.amount; equity += m.amount; topUps.push({ sub: m.sub, atMs: now, amount: m.amount }); }
+        else { vault += m.amount; equity -= m.amount; }
+      }
+    }
+    expect(log.filter((l) => l.endsWith(":out"))).toEqual([]); // never a reverse move
+    expect(log.filter((l) => l.endsWith(":in")).length).toBeLessThanOrEqual(2);
+    expect(moved).toBeLessThanOrEqual(u(1_000)); // bounded: one top-up of ~0.55 x margin, not 0.55 x margin x cycles
+    expect(usageBps({ sub: 0, equityUsdc: equity, marginUsedUsdc: margin })).toBeLessThanOrEqual(6_000n);
   });
 });

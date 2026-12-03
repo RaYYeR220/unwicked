@@ -25,7 +25,9 @@ import {
   type Rpc,
   type GetAccountInfoApi,
   appendTransactionMessageInstructions,
+  compileTransaction,
   compressTransactionMessageUsingAddressLookupTables,
+  getTransactionEncoder,
   createTransactionMessage,
   fetchEncodedAccount,
   fetchEncodedAccounts,
@@ -793,6 +795,8 @@ export interface RollParams {
     /** Same meaning as `BuyParams.positionMintExists`. */
     positionMintExists?: boolean;
     allowBelowMinimum?: boolean;
+    /** The new series as last read: when given, a series that is not open, expired, or inside its sale cutoff is refused up front. */
+    seriesState?: Series;
   };
   computeUnits?: number;
 }
@@ -809,6 +813,13 @@ export async function rollTx(p: RollParams): Promise<Instruction[]> {
   const owner = addressOf(p.owner);
   const state = settlementState(exit.seriesState, now);
   if (state.kind === "settling") throw new UnwickedError("SettlementNotReady", "the old series has expired but is not settled yet");
+  if (state.kind === "open" && exit.seriesState.status !== 0) throw new UnwickedError("SeriesNotOpen", "the old series is not open");
+  const target = buy.seriesState;
+  if (target) {
+    const t = BigInt(Math.floor(Number(now)));
+    if (target.status !== 0 || t >= target.expiryTs) throw new UnwickedError("SeriesNotOpen", "the new series is not open for sale");
+    if (t >= target.expiryTs - target.saleCutoffSecs) throw new UnwickedError("InsideSaleCutoff", "the new series is inside its sale cutoff");
+  }
   if (buy.quote.belowMinimum && !buy.allowBelowMinimum) {
     throw new UnwickedError("BelowMinNotional", "quote is below the minimum size; the program would refuse it");
   }
@@ -844,6 +855,30 @@ export async function rollTx(p: RollParams): Promise<Instruction[]> {
     }),
   );
   return ixs;
+}
+
+// ------------------------------------------------- transaction size
+
+/** Solana's packet limit for a serialized transaction. */
+export const MAX_TX_BYTES = 1232;
+
+/**
+ * Serialized size in bytes of a v0 transaction built from `instructions` (signature slots included),
+ * with the accounts compressed against `tables` (`{ tableAddress: addresses[] }`) when given.
+ * Compare with `MAX_TX_BYTES` before sending a big transaction.
+ */
+export function estimateTxSize(p: {
+  instructions: Instruction[];
+  feePayer: Address;
+  tables?: Record<Address, Address[]>;
+}): number {
+  const base = toTransactionMessage({
+    instructions: p.instructions,
+    feePayer: p.feePayer,
+    blockhash: { blockhash: "11111111111111111111111111111111" as Blockhash, lastValidBlockHeight: 0n },
+  });
+  const msg = p.tables && Object.keys(p.tables).length > 0 ? compressTransactionMessageUsingAddressLookupTables(base, p.tables) : base;
+  return getTransactionEncoder().encode(compileTransaction(msg)).length;
 }
 
 // ------------------------------------------------- messages, lookup tables
