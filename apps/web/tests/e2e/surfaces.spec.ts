@@ -21,6 +21,8 @@ test("proof_lists_refusals", async ({ page, request }) => {
 
   await expect(page.getByTestId("proof-hedges").getByRole("listitem").first()).toBeVisible();
   await expect(page.getByTestId("proof-settlements")).toContainText("settled at");
+  // an unused series closed at its expiry: labelled, no price shown
+  await expect(page.getByTestId("settled-empty")).toHaveText("no positions — closed without a price");
   await expect(page.getByTestId("oracle-table").getByRole("row")).toHaveCount(11);
   await expect(page.getByRole("link", { name: "uWeaZE11ceKe4bGXEYf8iLDVEWLQsczn3U7mHA7LKyG" })).toBeVisible();
 });

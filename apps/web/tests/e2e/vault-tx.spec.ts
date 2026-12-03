@@ -1,7 +1,7 @@
 import { type Address } from "@solana/kit";
 import { MAX_LIVE_SERIES, VaultBusyError, allLiveSeries, depositTx, isVaultBusy, withdrawTx } from "@unwicked/sdk";
 import { MAX_TX_ACCOUNTS, fitAccountLimit, uniqueAccounts } from "../../lib/fit";
-import { withVaultBusyRetry } from "../../lib/vault-busy";
+import { isCacheStale, withVaultBusyRetry } from "../../lib/vault-busy";
 import { PREVIEW_OWNER, fakeAddress, protocolOf, world } from "../../lib/fixture/world";
 import { expect, test } from "./helpers";
 
@@ -109,4 +109,28 @@ test("the vault form retries once on VaultBusy and tells the user", async () => 
   calls = 0;
   await expect(withVaultBusyRetry(async () => { calls++; throw new Error("other"); }, () => {}, 0, async () => {})).rejects.toThrow("other");
   expect(calls).toBe(1);
+});
+
+test("the vault form re-plans and retries once on CacheStale too", async () => {
+  // a buy into an empty series landed between the read and the send: the simulation names CacheStale
+  // (lib/tx's TxError carries the program error's name)
+  const refused = (name: string) => Object.assign(new Error(`Refused: ${name}`), { errorName: name });
+  let calls = 0;
+  let told = 0;
+  const out = await withVaultBusyRetry(
+    async () => {
+      if (++calls === 1) throw refused("CacheStale");
+      return "sig";
+    },
+    () => told++,
+    0,
+    async () => {},
+  );
+  expect([out, calls, told]).toEqual(["sig", 2, 1]);
+  // a raw program error with the code is recognised as well, and a second one surfaces
+  expect(isCacheStale(Object.assign(new Error("x"), { context: { code: 6012 } }))).toBe(true);
+  expect(isCacheStale(refused("NavStale"))).toBe(false);
+  calls = 0;
+  const err = await withVaultBusyRetry(async () => { calls++; throw refused("CacheStale"); }, () => {}, 0, async () => {}).catch((e) => e);
+  expect([calls, (err as { errorName?: string }).errorName]).toEqual([2, "CacheStale"]);
 });

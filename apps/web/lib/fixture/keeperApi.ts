@@ -161,6 +161,15 @@ async function activity(w: World, now: number): Promise<ActivityRow[]> {
     push({ type: "settle", name: "Settled", signature: fakeSignature(`settled:${sAddr}`), blockTime: t, owner: w.config.keeper, series: sAddr, data: { series: sAddr, settlePrice: (sum / 3n).toString(), samples: 3, totalPayout: String(Math.round(1_000_000 * (300 + rng(sAddr)() * 4_000))) } });
   }
 
+  // an unused series closes at its expiry without sampling (see world.ts: yesterday's SPY daily)
+  {
+    const m = w.markets.find((x) => x.def.symbol === "SPY");
+    if (m) {
+      const [sAddr] = await seriesPda(m.address, exp);
+      push({ type: "settle", name: "Settled", signature: fakeSignature(`settled:${sAddr}`), blockTime: exp + 2, owner: w.config.keeper, series: sAddr, data: { series: sAddr, settlePrice: "0", samples: 0, totalPayout: "0" } });
+    }
+  }
+
   // trades: other holders plus the preview wallet's fills
   for (let k = 0; k < 18; k++) {
     const t = now - 600 - k * 1_390;

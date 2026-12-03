@@ -442,6 +442,15 @@ async function build(now: number, key: string): Promise<World> {
       s.settlePrice = fp(priceAt(d.symbol, exp, now));
       retired.push({ address: sAddr, marketAddress: mAddr, symbol: d.symbol, tag: "settled", series: s });
     }
+    if (d.symbol === "SPY") {
+      // yesterday's SPY daily found no buyer: it closed at its expiry with no samples and no price
+      const exp = lastSettledDaily(now);
+      const p: PlannedSeries = { tag: "settled", kind: 0, expiryTs: exp, eventTs: 0, eventVarPpm: 0, saleCutoffSecs: 600, label: `D-${ymd(exp)}`, createdAt: exp - 25 * HOUR };
+      const [sAddr] = await seriesPda(mAddr, exp);
+      const s = makeSeries(mAddr, p, fp(priceAt(d.symbol, p.createdAt, now)), d.spacingBps);
+      s.status = 2;
+      retired.push({ address: sAddr, marketAddress: mAddr, symbol: d.symbol, tag: "settled", series: s });
+    }
   }
 
   const config: Config = {

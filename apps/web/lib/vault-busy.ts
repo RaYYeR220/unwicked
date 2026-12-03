@@ -1,14 +1,29 @@
-/** A vault transaction that finds too many stale series caches is not built; wait a few seconds and try once more. */
-import { isVaultBusy } from "@unwicked/sdk";
+/**
+ * A vault transaction that finds too many stale series caches is not built (`VaultBusy`), and one whose
+ * plan was overtaken (a buy into an empty series between the read and the landing) is refused with
+ * `CacheStale`; either way wait a few seconds, read again and try once more.
+ */
+import { errorNameFromCode, extractCustomErrorCode, isVaultBusy } from "@unwicked/sdk";
 
 export const VAULT_BUSY_TITLE = "Refreshing prices";
 export const VAULT_BUSY_TEXT = "Refreshing prices \u2014 try again in a few seconds";
 /** About 15 slots: the keeper updates every series every 10 s. */
 export const VAULT_BUSY_RETRY_MS = 6_000;
 
+/** `CacheStale` from the simulation (a `TxError` names it) or from a raw program error. */
+export function isCacheStale(e: unknown): boolean {
+  if ((e as { errorName?: unknown } | null)?.errorName === "CacheStale") return true;
+  const code = extractCustomErrorCode(e);
+  return code !== undefined && errorNameFromCode(code) === "CacheStale";
+}
+
+/** Worth one more try after a re-read: `VaultBusy` or `CacheStale`. */
+export const isRetryableVaultError = (e: unknown): boolean => isVaultBusy(e) || isCacheStale(e);
+
 /**
- * Run `attempt` (read fresh slots, build, send). On `VaultBusy` call `onBusy`, wait and run it once more;
- * a second `VaultBusy` is thrown to the caller. Any other error passes straight through.
+ * Run `attempt` (read fresh slots, plan, build, send). On `VaultBusy` or `CacheStale` call `onBusy`, wait
+ * and run it once more (it re-reads and re-plans); a second failure is thrown to the caller. Any other
+ * error passes straight through.
  */
 export async function withVaultBusyRetry<T>(
   attempt: () => Promise<T>,
@@ -19,7 +34,7 @@ export async function withVaultBusyRetry<T>(
   try {
     return await attempt();
   } catch (e) {
-    if (!isVaultBusy(e)) throw e;
+    if (!isRetryableVaultError(e)) throw e;
     onBusy();
     await sleep(delayMs);
     return attempt();

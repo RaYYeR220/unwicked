@@ -1,7 +1,7 @@
 "use client";
 import { useMemo } from "react";
 import { address } from "@solana/kit";
-import { ERROR_MESSAGES, ERROR_NAMES, UNWICKED_PROGRAM_ID, type UnwickedErrorName, seriesLabel } from "@unwicked/sdk";
+import { ERROR_MESSAGES, ERROR_NAMES, SETTLE_MIN_SAMPLES, UNWICKED_PROGRAM_ID, type UnwickedErrorName, seriesLabel } from "@unwicked/sdk";
 import { CLUSTER_LABEL, FIXTURE, VERIFIED_BUILD_HASH } from "@/lib/config";
 import { useActivity, useChain, useHealth, useMarkets, useNow, useOracle, useVault } from "@/lib/data";
 import { fmtAgo, fmtPrice, fmtUsd, fpToNumber } from "@/lib/format";
@@ -192,7 +192,10 @@ export function ProofView() {
                   <span>
                     {g.symbol ?? <Skeleton w={4} />} <span className={ui.faint}>{g.label ?? ""}</span>
                     <br />
-                    {g.settled ? (
+                    {g.settled && Number(g.settled.data.samples ?? 0) < SETTLE_MIN_SAMPLES ? (
+                      // only a series nobody held settles short of three samples: it owes nothing and has no price
+                      <span data-testid="settled-empty">no positions — closed without a price</span>
+                    ) : g.settled ? (
                       <>
                         settled at <span className="num">{g.symbol ? fmtPrice(fpToNumber(BigInt(String(g.settled.data.settlePrice))), g.symbol) : ""}</span>{" "}
                         from {String(g.settled.data.samples)} samples, paid <span className="num">{fmtUsd(BigInt(String(g.settled.data.totalPayout ?? 0)))}</span>
