@@ -64,3 +64,12 @@ pub const STATUS_SETTLED: u8 = 2;
 pub const SHARE_DECIMALS: u8 = 6;
 pub const SHARE_NAME: &str = "Unwicked Vault Share";
 pub const SHARE_SYMBOL: &str = "UWV";
+
+// Position tokens
+pub const POSITION_DECIMALS: u8 = 8;
+/// Host of the off-chain metadata JSON; the mint address is appended.
+pub const METADATA_URI_BASE: &str = "https://unwicked.app/api/meta/";
+
+// Series creation window
+pub const MIN_EXPIRY_SECS: i64 = 3_600;
+pub const MAX_EXPIRY_SECS: i64 = 14 * 86_400;

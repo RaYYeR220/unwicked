@@ -4,10 +4,8 @@ use crate::events::*;
 use crate::math::bs::VolParams;
 use crate::state::{Config, Market, Vault};
 use anchor_lang::prelude::*;
-use anchor_lang::system_program;
 use anchor_spl::token::{Mint as UsdcMint, Token, TokenAccount};
 use anchor_spl::token_2022::Token2022;
-use anchor_spl::token_2022_extensions::{token_metadata_initialize, TokenMetadataInitialize};
 use anchor_spl::token_interface::Mint;
 
 #[derive(AnchorSerialize, AnchorDeserialize, Clone, Debug)]
@@ -139,40 +137,17 @@ pub fn handle_init_vault(ctx: Context<InitVault>) -> Result<()> {
     v.hedger_bump = Pubkey::find_program_address(&[HEDGER_SEED], &crate::ID).1;
     v.bump = ctx.bumps.vault;
 
-    // Token-2022 needs the mint to hold rent for the metadata TLV before init.
-    let extra = 4 + 32 + 32 + (4 + SHARE_NAME.len()) + (4 + SHARE_SYMBOL.len()) + 4 + 4 + 64;
-    let mint_info = ctx.accounts.share_mint.to_account_info();
-    let need = Rent::get()?
-        .minimum_balance(mint_info.data_len() + extra)
-        .saturating_sub(mint_info.lamports());
-    if need > 0 {
-        system_program::transfer(
-            CpiContext::new(
-                ctx.accounts.system_program.key(),
-                system_program::Transfer {
-                    from: ctx.accounts.admin.to_account_info(),
-                    to: mint_info.clone(),
-                },
-            ),
-            need,
-        )?;
-    }
     let seeds: &[&[u8]] = &[VAULT_SEED, &[v.bump]];
-    token_metadata_initialize(
-        CpiContext::new_with_signer(
-            ctx.accounts.token_2022_program.key(),
-            TokenMetadataInitialize {
-                program_id: ctx.accounts.token_2022_program.to_account_info(),
-                metadata: mint_info.clone(),
-                update_authority: ctx.accounts.vault.to_account_info(),
-                mint: mint_info,
-                mint_authority: ctx.accounts.vault.to_account_info(),
-            },
-            &[seeds],
-        ),
-        SHARE_NAME.to_string(),
-        SHARE_SYMBOL.to_string(),
-        String::new(),
+    crate::ix::mint::init_mint_metadata(
+        &ctx.accounts.token_2022_program,
+        &ctx.accounts.share_mint.to_account_info(),
+        &ctx.accounts.vault.to_account_info(),
+        &ctx.accounts.admin.to_account_info(),
+        &ctx.accounts.system_program,
+        SHARE_NAME,
+        SHARE_SYMBOL,
+        "",
+        seeds,
     )?;
     emit!(VaultInitialized {
         vault: ctx.accounts.vault.key(),

@@ -1,7 +1,7 @@
 use anchor_lang::prelude::*;
 #[cfg(feature = "localnet-debug")]
 use anchor_lang::solana_program::program::set_return_data;
-use math::bs::VolParams;
+use math::bs::{Side, VolParams};
 
 pub mod constants;
 pub mod errors;
@@ -15,7 +15,9 @@ pub use ix::admin::*;
 #[cfg(feature = "localnet-debug")]
 pub use ix::debug::*;
 pub use ix::hedge::*;
+pub use ix::mint::*;
 pub use ix::risk::*;
+pub use ix::series::*;
 
 declare_id!("uWeaZE11ceKe4bGXEYf8iLDVEWLQsczn3U7mHA7LKyG");
 
@@ -156,6 +158,34 @@ pub mod unwicked {
         sub: u8,
     ) -> Result<()> {
         ix::debug::handle_debug_read(ctx, asset, sub)
+    }
+
+    pub fn create_series(
+        ctx: Context<CreateSeries>,
+        expiry_ts: i64,
+        kind: u8,
+        label: [u8; 24],
+        event_ts: i64,
+        event_var_ppm: u64,
+        sale_cutoff_secs: i64,
+    ) -> Result<()> {
+        ix::series::handle_create_series(
+            ctx,
+            expiry_ts,
+            kind,
+            label,
+            event_ts,
+            event_var_ppm,
+            sale_cutoff_secs,
+        )
+    }
+
+    pub fn init_position_mint(
+        ctx: Context<InitPositionMint>,
+        strike_idx: i16,
+        side: Side,
+    ) -> Result<()> {
+        ix::mint::handle_init_position_mint(ctx, strike_idx, side)
     }
 
     pub fn set_risk_params(

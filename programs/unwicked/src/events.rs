@@ -42,3 +42,21 @@ pub struct RiskParamsSet {
     pub min_fee_bps: u16,
     pub params_ts: i64,
 }
+
+#[event]
+pub struct SeriesCreated {
+    pub series: Pubkey,
+    pub market: Pubkey,
+    pub expiry_ts: i64,
+    pub kind: u8,
+    pub ref_price: u128,
+}
+
+#[event]
+pub struct PositionMintInitialized {
+    pub series: Pubkey,
+    pub mint: Pubkey,
+    pub strike_idx: i16,
+    pub side: u8,
+    pub strike: u128,
+}
