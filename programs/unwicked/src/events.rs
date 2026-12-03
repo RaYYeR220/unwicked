@@ -60,3 +60,43 @@ pub struct PositionMintInitialized {
     pub side: u8,
     pub strike: u128,
 }
+
+#[event]
+pub struct SeriesUpdated {
+    pub series: Pubkey,
+    pub mark: u128,
+    pub net_delta_fp: i128,
+    pub liability_usdc: u64,
+    pub stress_up_usdc: u64,
+    pub stress_down_usdc: u64,
+    pub slot: u64,
+}
+
+#[event]
+pub struct NavRefreshed {
+    pub nav_usdc: u64,
+    pub idle_usdc: u64,
+    pub phoenix_equity_usdc: u64,
+    pub liability_usdc: u64,
+    pub pending_payouts: u64,
+    pub stress_loss_usdc: u64,
+    pub slot: u64,
+}
+
+#[event]
+pub struct Deposited {
+    pub user: Pubkey,
+    pub usdc_amount: u64,
+    pub shares: u64,
+    pub nav_usdc: u64,
+    pub total_shares: u64,
+}
+
+#[event]
+pub struct Withdrawn {
+    pub user: Pubkey,
+    pub shares: u64,
+    pub usdc_amount: u64,
+    pub nav_usdc: u64,
+    pub total_shares: u64,
+}

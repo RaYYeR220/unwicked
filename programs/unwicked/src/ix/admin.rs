@@ -134,6 +134,7 @@ pub fn handle_init_vault(ctx: Context<InitVault>) -> Result<()> {
     v.nav_usdc = 0;
     v.nav_slot = 0;
     v.pending_payouts = 0;
+    v.stress_loss_usdc = 0;
     v.hedger_bump = Pubkey::find_program_address(&[HEDGER_SEED], &crate::ID).1;
     v.bump = ctx.bumps.vault;
 
@@ -197,6 +198,8 @@ pub fn handle_add_market(ctx: Context<AddMarket>, a: AddMarketArgs) -> Result<()
     m.hedge_band_usdc = a.hedge_band_usdc;
     m.max_hedge_step_lots = a.max_hedge_step_lots;
     m.slippage_bps = a.slippage_bps;
+    m.hedge_base_lots = 0;
+    m.hedge_slot = 0;
     m.max_lev = a.max_lev;
     m.spacing_bps = a.spacing_bps;
     m.gap_bps = a.gap_bps;

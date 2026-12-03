@@ -5,5 +5,5 @@ pub mod vault;
 
 pub use config::Config;
 pub use market::Market;
-pub use series::{Series, StrikeSlot};
+pub use series::{Series, SeriesCacheView, StrikeSlot};
 pub use vault::Vault;

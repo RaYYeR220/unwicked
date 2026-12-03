@@ -1,5 +1,7 @@
-use crate::constants::MAX_STRIKE_SLOTS;
+use crate::constants::{KIND_EVENT, MAX_STRIKE_SLOTS};
+use anchor_lang::error::ErrorCode;
 use anchor_lang::prelude::*;
+use anchor_lang::Discriminator;
 
 #[derive(
     AnchorSerialize, AnchorDeserialize, Clone, Copy, Debug, Default, PartialEq, Eq, InitSpace,
@@ -38,6 +40,70 @@ pub struct Series {
     pub last_sample_ts: i64,
     pub settle_price: u128,
     pub bump: u8,
+}
+
+impl Series {
+    /// The event variance still applies: an event series whose event has not
+    /// happened yet (`create_series` keeps `event_ts <= expiry_ts`).
+    pub fn event_ahead(&self, now: i64) -> bool {
+        self.kind == KIND_EVENT && now < self.event_ts
+    }
+}
+
+/// Byte offsets (discriminator included) of the fields `SeriesCacheView`
+/// reads; pinned against Borsh by `cache_view_offsets_match_borsh`.
+pub const SERIES_MARKET_OFFSET: usize = 8;
+pub const SERIES_LIABILITY_OFFSET: usize = 434;
+pub const SERIES_STRESS_UP_OFFSET: usize = 442;
+pub const SERIES_STRESS_DOWN_OFFSET: usize = 450;
+pub const SERIES_CACHE_SLOT_OFFSET: usize = 458;
+
+/// The cache fields of a `Series`, read in place. `refresh_nav` walks every
+/// live series in one transaction; deserializing (and boxing) each whole
+/// account would run the 32 KB heap out at ~35 series.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SeriesCacheView {
+    pub market: Pubkey,
+    pub liability_usdc: u64,
+    pub stress_up_usdc: u64,
+    pub stress_down_usdc: u64,
+    pub cache_slot: u64,
+}
+
+impl SeriesCacheView {
+    /// From an account of this program holding a `Series`.
+    pub fn load(info: &AccountInfo) -> Result<Self> {
+        require_keys_eq!(
+            *info.owner,
+            crate::ID,
+            ErrorCode::AccountOwnedByWrongProgram
+        );
+        Self::parse(&info.try_borrow_data()?)
+    }
+
+    /// From raw account bytes (discriminator + Borsh).
+    pub fn parse(d: &[u8]) -> Result<Self> {
+        require!(
+            d.len() >= 8 + Series::INIT_SPACE,
+            ErrorCode::AccountDidNotDeserialize
+        );
+        require!(
+            d.starts_with(Series::DISCRIMINATOR),
+            ErrorCode::AccountDiscriminatorMismatch
+        );
+        let u64_at = |o: usize| u64::from_le_bytes(d[o..o + 8].try_into().unwrap());
+        Ok(Self {
+            market: Pubkey::new_from_array(
+                d[SERIES_MARKET_OFFSET..SERIES_MARKET_OFFSET + 32]
+                    .try_into()
+                    .unwrap(),
+            ),
+            liability_usdc: u64_at(SERIES_LIABILITY_OFFSET),
+            stress_up_usdc: u64_at(SERIES_STRESS_UP_OFFSET),
+            stress_down_usdc: u64_at(SERIES_STRESS_DOWN_OFFSET),
+            cache_slot: u64_at(SERIES_CACHE_SLOT_OFFSET),
+        })
+    }
 }
 
 #[cfg(test)]
@@ -88,5 +154,55 @@ mod tests {
         assert_eq!(back.slots[15].idx, -185);
         assert_eq!(back.net_delta_fp, i128::MIN);
         assert_eq!(back.ref_price, u128::MAX);
+    }
+
+    #[test]
+    fn cache_view_offsets_match_borsh() {
+        let market = Pubkey::new_unique();
+        let s = Series {
+            market,
+            expiry_ts: 1,
+            kind: 1,
+            label: [9; 24],
+            event_ts: 2,
+            event_var_ppm: 3,
+            ref_price: 4,
+            sale_cutoff_secs: 5,
+            status: 1,
+            slots: [StrikeSlot {
+                idx: -1,
+                used: true,
+                long_qty: 6,
+                short_qty: 7,
+            }; MAX_STRIKE_SLOTS],
+            net_delta_fp: -8,
+            liability_usdc: 0x1111_2222_3333_4444,
+            stress_up_usdc: 0x5555_6666_7777_8888,
+            stress_down_usdc: 0x9999_AAAA_BBBB_CCCC,
+            cache_slot: 0xDDDD_EEEE_FFFF_0001,
+            samples_sum: 10,
+            sample_count: 11,
+            last_sample_ts: 12,
+            settle_price: 13,
+            bump: 14,
+        };
+        let mut buf = Vec::new();
+        s.try_serialize(&mut buf).unwrap();
+        let v = SeriesCacheView::parse(&buf).unwrap();
+        assert_eq!(
+            v,
+            SeriesCacheView {
+                market,
+                liability_usdc: s.liability_usdc,
+                stress_up_usdc: s.stress_up_usdc,
+                stress_down_usdc: s.stress_down_usdc,
+                cache_slot: s.cache_slot,
+            }
+        );
+        // another account type, or a short buffer, is refused
+        let mut other = buf.clone();
+        other[0] ^= 1;
+        assert!(SeriesCacheView::parse(&other).is_err());
+        assert!(SeriesCacheView::parse(&buf[..buf.len() - 1]).is_err());
     }
 }

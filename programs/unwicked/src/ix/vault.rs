@@ -1,1 +1,579 @@
+//! Vault NAV (`refresh_nav`) and underwriter shares (`deposit`, `withdraw`).
+//!
+//! NAV = idle vault USDC + Phoenix equity of the hedger's accounts
+//!       - sum of live series liabilities - pending payouts, floored at 0.
+//!
+//! Stress: per market, `loss_up = sum(stress_up - liability) - hedge_up` and
+//! `loss_down = sum(stress_down - liability) + hedge_up`, where `hedge_up`
+//! is the P&L of the market's recorded hedge (`Market.hedge_base_lots`) on
+//! an up move of `gap_bps`; the market contributes `max(loss_up, loss_down,
+//! 0)` and the vault's `stress_loss_usdc` is the sum over markets.
+//!
+//! `refresh_nav` accounts after the named ones (`remaining_accounts`):
+//! 1. every registered market, in Config order;
+//! 2. Phoenix's global trader index group then active trader buffer group;
+//! 3. every live series, market by market in Config order, each market's
+//!    in `live_series` slot order;
+//! 4. the hedger's trader account of every distinct non-zero
+//!    `Market.isolated_sub`, ascending.
+//!
+//! The main (cross) trader account is the named `trader_account`. A trader
+//! account that does not exist yet (the hedger's trader PDA, empty) counts
+//! as 0 equity.
 
+use crate::constants::*;
+use crate::errors::UnwickedError;
+use crate::events::{Deposited, NavRefreshed, Withdrawn};
+use crate::phoenix::read::{
+    hedger_address, phoenix_program_id, read_equity, read_mark_entry, HawkeyeView, PhoenixKeys,
+    TraderTail,
+};
+use crate::state::{Config, Market, SeriesCacheView, Vault};
+use anchor_lang::error::ErrorCode;
+use anchor_lang::prelude::*;
+use anchor_spl::token::{self, Token, TokenAccount};
+use anchor_spl::token_2022::{self, Token2022};
+use anchor_spl::token_interface::{Mint, TokenAccount as ShareAccount};
+
+fn overflow() -> Error {
+    error!(UnwickedError::MathOverflow)
+}
+
+/// idle + equity - liabilities - pending, floored at 0 (and capped at
+/// u64::MAX).
+pub fn nav_usdc(idle: u64, equity: u64, liability: u128, pending: u64) -> u64 {
+    let assets = idle as i128 + equity as i128;
+    let owed = (liability.min(i128::MAX as u128) as i128).saturating_add(pending as i128);
+    assets.saturating_sub(owed).clamp(0, u64::MAX as i128) as u64
+}
+
+/// P&L (micro-USDC) of `base_lots` (long > 0) on an up move of `gap_bps`,
+/// where one base lot is worth `quote_lots_per_base_lot` micro-USDC. The
+/// magnitude floors; a down move is the negation.
+pub fn hedge_shock_usdc(
+    base_lots: i64,
+    quote_lots_per_base_lot: u128,
+    gap_bps: u16,
+) -> Result<i128> {
+    let notional = (base_lots.unsigned_abs() as u128)
+        .checked_mul(quote_lots_per_base_lot)
+        .ok_or_else(overflow)?;
+    let shock = crate::math::quote::mul_div(
+        notional,
+        gap_bps as u128,
+        BPS,
+        crate::math::quote::Rounding::Floor,
+    )?;
+    let shock = i128::try_from(shock).map_err(|_| overflow())?;
+    Ok(if base_lots < 0 { -shock } else { shock })
+}
+
+/// max(sum_up - hedge_up, sum_down + hedge_up, 0).
+pub fn market_stress_loss(sum_up: i128, sum_down: i128, hedge_up: i128) -> u128 {
+    let up = sum_up.saturating_sub(hedge_up);
+    let down = sum_down.saturating_add(hedge_up);
+    up.max(down).max(0) as u128
+}
+
+/// Shares for a deposit: 1:1 when none exist (at least $1, so the first
+/// depositor can't make a share worth more than its rounding), else
+/// floor(amount * total / nav). Minting 0 shares is refused.
+pub fn deposit_shares(usdc_amount: u64, total_shares: u64, nav: u64) -> Result<u64> {
+    if total_shares == 0 {
+        require!(
+            usdc_amount >= MIN_NOTIONAL_USDC,
+            UnwickedError::BelowMinNotional
+        );
+        return Ok(usdc_amount);
+    }
+    // shares outstanding against a wiped-out vault: no price to mint at
+    require!(nav > 0, UnwickedError::MathOverflow);
+    let shares = usdc_amount as u128 * total_shares as u128 / nav as u128;
+    require!(shares > 0, UnwickedError::BelowMinNotional);
+    u64::try_from(shares).map_err(|_| overflow())
+}
+
+/// USDC for burning `shares`: floor(shares * nav / total). Paying 0 is
+/// refused.
+pub fn withdraw_usdc(shares: u64, total_shares: u64, nav: u64) -> Result<u64> {
+    require!(
+        shares > 0 && total_shares > 0,
+        UnwickedError::BelowMinNotional
+    );
+    require!(shares <= total_shares, UnwickedError::MathOverflow);
+    let usdc = (shares as u128 * nav as u128 / total_shares as u128) as u64;
+    require!(usdc > 0, UnwickedError::BelowMinNotional);
+    Ok(usdc)
+}
+
+/// stress_loss <= floor(nav_after * cap_bps / 1e4).
+pub fn stress_within_cap(stress_loss: u64, nav_after: u64, cap_bps: u16) -> bool {
+    stress_loss as u128 <= nav_after as u128 * cap_bps as u128 / BPS as u128
+}
+
+fn require_fresh_nav(vault: &Vault, config: &Config) -> Result<()> {
+    let slot = Clock::get()?.slot;
+    require!(
+        vault.nav_slot > 0 && slot.saturating_sub(vault.nav_slot) <= config.nav_fresh_slots,
+        UnwickedError::NavStale
+    );
+    Ok(())
+}
+
+/// Equity of the hedger's trader account `sub`: Hawkeye's view for an
+/// existing account, 0 for the not-yet-created trader PDA.
+fn trader_equity<'a, 'info>(
+    a: &'a RefreshNav<'info>,
+    tail: &'a [AccountInfo<'info>],
+    trader: &'a AccountInfo<'info>,
+    sub: u8,
+) -> Result<u64> {
+    let program = phoenix_program_id();
+    let bump = a.vault.hedger_bump;
+    if *trader.owner != program && trader.data_is_empty() {
+        let hedger = hedger_address(bump)?;
+        let (pda, _) =
+            Pubkey::find_program_address(&[b"trader", hedger.as_ref(), &[0, sub]], &program);
+        require_keys_eq!(trader.key(), pda, ErrorCode::ConstraintSeeds);
+        return Ok(0);
+    }
+    let (view, _) = HawkeyeView::new(
+        &a.hawkeye_program,
+        &a.phoenix_program,
+        &a.global_config,
+        &a.perp_asset_map,
+        trader,
+        bump,
+        sub,
+        tail,
+    )?;
+    read_equity(&view)
+}
+
+/// Sum of the equity of the cross account and of every isolated sub in
+/// `sub_ids` order (`sub_traders` must match it one to one).
+fn phoenix_equity<'a, 'info>(
+    a: &'a RefreshNav<'info>,
+    tail: &'a [AccountInfo<'info>],
+    sub_traders: &'a [AccountInfo<'info>],
+    sub_ids: &[u8],
+) -> Result<u64> {
+    require!(
+        sub_traders.len() == sub_ids.len(),
+        UnwickedError::InvalidSeriesSet
+    );
+    let mut equity = trader_equity(a, tail, &a.trader_account, 0)? as u128;
+    for (trader, sub) in sub_traders.iter().zip(sub_ids) {
+        equity += trader_equity(a, tail, trader, *sub)? as u128;
+    }
+    Ok(u64::try_from(equity).unwrap_or(u64::MAX))
+}
+
+pub fn handle_refresh_nav<'info>(ctx: Context<'info, RefreshNav<'info>>) -> Result<()> {
+    let a = ctx.accounts;
+    let clock = Clock::get()?;
+    let slot = clock.slot;
+    let cfg = &a.config;
+    let n = cfg.market_count as usize;
+    let rem = ctx.remaining_accounts;
+    require!(rem.len() >= n, UnwickedError::InvalidSeriesSet);
+    let (market_infos, after_markets) = rem.split_at(n);
+    require!(
+        market_infos
+            .iter()
+            .zip(cfg.markets.iter())
+            .all(|(info, key)| info.key() == *key),
+        UnwickedError::InvalidSeriesSet
+    );
+    let keys = PhoenixKeys::load(&a.global_config)?;
+    let (_, after_tail) = TraderTail::load(&keys, after_markets)?;
+
+    let mut liability: u128 = 0;
+    let mut stress: u128 = 0;
+    let mut subs = [false; 256];
+    let mut next = 0usize;
+    for info in market_infos {
+        let m: Account<Market> = Account::try_from(info)?;
+        let (_, entry) = read_mark_entry(
+            &keys,
+            &a.perp_asset_map,
+            &m.phoenix_market,
+            m.asset_index,
+            slot,
+            cfg.mark_fresh_slots,
+        )?;
+        subs[m.isolated_sub as usize] = true;
+        let (mut sum_up, mut sum_down) = (0i128, 0i128);
+        for live in m.live_series.iter().filter(|k| **k != Pubkey::default()) {
+            let info = after_tail
+                .get(next)
+                .ok_or(UnwickedError::InvalidSeriesSet)?;
+            next += 1;
+            require!(info.key() == *live, UnwickedError::InvalidSeriesSet);
+            let s = SeriesCacheView::load(info)?;
+            require!(s.market == m.key(), UnwickedError::InvalidSeriesSet);
+            require!(
+                slot.saturating_sub(s.cache_slot) <= cfg.cache_fresh_slots,
+                UnwickedError::CacheStale
+            );
+            let mid = s.liability_usdc as i128;
+            liability += s.liability_usdc as u128;
+            sum_up += s.stress_up_usdc as i128 - mid;
+            sum_down += s.stress_down_usdc as i128 - mid;
+        }
+        let hedge_up = hedge_shock_usdc(
+            m.hedge_base_lots,
+            entry.quote_lots_per_base_lot()?,
+            m.gap_bps,
+        )?;
+        stress = stress.saturating_add(market_stress_loss(sum_up, sum_down, hedge_up));
+    }
+
+    // isolated subs, ascending, then nothing else
+    let sub_ids: Vec<u8> = (1..=u8::MAX).filter(|s| subs[*s as usize]).collect();
+    let equity = phoenix_equity(a, after_markets, &after_tail[next..], &sub_ids)?;
+
+    let idle = a.vault_usdc.amount;
+    let v = &mut a.vault;
+    let nav = nav_usdc(idle, equity, liability, v.pending_payouts);
+    v.nav_usdc = nav;
+    v.nav_slot = slot;
+    v.stress_loss_usdc = u64::try_from(stress).unwrap_or(u64::MAX);
+    emit!(NavRefreshed {
+        nav_usdc: nav,
+        idle_usdc: idle,
+        phoenix_equity_usdc: equity,
+        liability_usdc: u64::try_from(liability).unwrap_or(u64::MAX),
+        pending_payouts: v.pending_payouts,
+        stress_loss_usdc: v.stress_loss_usdc,
+        slot,
+    });
+    Ok(())
+}
+
+pub fn handle_deposit(ctx: Context<Deposit>, usdc_amount: u64, min_shares: u64) -> Result<()> {
+    let a = ctx.accounts;
+    require_fresh_nav(&a.vault, &a.config)?;
+    let shares = deposit_shares(usdc_amount, a.vault.total_shares, a.vault.nav_usdc)?;
+    require!(shares >= min_shares, UnwickedError::SlippageExceeded);
+
+    token::transfer(
+        CpiContext::new(
+            a.token_program.key(),
+            token::Transfer {
+                from: a.user_usdc.to_account_info(),
+                to: a.vault_usdc.to_account_info(),
+                authority: a.user.to_account_info(),
+            },
+        ),
+        usdc_amount,
+    )?;
+    let bump = [a.vault.bump];
+    let seeds: &[&[u8]] = &[VAULT_SEED, &bump];
+    token_2022::mint_to(
+        CpiContext::new_with_signer(
+            a.token_2022_program.key(),
+            token_2022::MintTo {
+                mint: a.share_mint.to_account_info(),
+                to: a.user_shares.to_account_info(),
+                authority: a.vault.to_account_info(),
+            },
+            &[seeds],
+        ),
+        shares,
+    )?;
+
+    let v = &mut a.vault;
+    v.total_shares = v.total_shares.checked_add(shares).ok_or_else(overflow)?;
+    v.nav_usdc = v.nav_usdc.saturating_add(usdc_amount);
+    emit!(Deposited {
+        user: a.user.key(),
+        usdc_amount,
+        shares,
+        nav_usdc: v.nav_usdc,
+        total_shares: v.total_shares,
+    });
+    Ok(())
+}
+
+pub fn handle_withdraw(ctx: Context<Withdraw>, shares: u64, min_usdc: u64) -> Result<()> {
+    let a = ctx.accounts;
+    require_fresh_nav(&a.vault, &a.config)?;
+    let v = &a.vault;
+    let usdc = withdraw_usdc(shares, v.total_shares, v.nav_usdc)?;
+    // payouts already owed to redeemers stay in vault-usdc
+    require!(
+        a.vault_usdc.amount.saturating_sub(v.pending_payouts) >= usdc,
+        UnwickedError::InsufficientLiquidity
+    );
+    require!(
+        stress_within_cap(
+            v.stress_loss_usdc,
+            v.nav_usdc - usdc,
+            a.config.stress_cap_bps
+        ),
+        UnwickedError::StressCapExceeded
+    );
+    require!(usdc >= min_usdc, UnwickedError::SlippageExceeded);
+
+    token_2022::burn(
+        CpiContext::new(
+            a.token_2022_program.key(),
+            token_2022::Burn {
+                mint: a.share_mint.to_account_info(),
+                from: a.user_shares.to_account_info(),
+                authority: a.user.to_account_info(),
+            },
+        ),
+        shares,
+    )?;
+    let bump = [a.vault.bump];
+    let seeds: &[&[u8]] = &[VAULT_SEED, &bump];
+    token::transfer(
+        CpiContext::new_with_signer(
+            a.token_program.key(),
+            token::Transfer {
+                from: a.vault_usdc.to_account_info(),
+                to: a.user_usdc.to_account_info(),
+                authority: a.vault.to_account_info(),
+            },
+            &[seeds],
+        ),
+        usdc,
+    )?;
+
+    let v = &mut a.vault;
+    v.total_shares -= shares;
+    v.nav_usdc -= usdc;
+    emit!(Withdrawn {
+        user: a.user.key(),
+        shares,
+        usdc_amount: usdc,
+        nav_usdc: v.nav_usdc,
+        total_shares: v.total_shares,
+    });
+    Ok(())
+}
+
+#[derive(Accounts)]
+pub struct RefreshNav<'info> {
+    #[account(seeds = [CONFIG_SEED], bump = config.bump)]
+    pub config: Account<'info, Config>,
+    #[account(mut, seeds = [VAULT_SEED], bump = vault.bump)]
+    pub vault: Account<'info, Vault>,
+    #[account(address = vault.usdc)]
+    pub vault_usdc: Account<'info, TokenAccount>,
+    /// CHECK: the hedger's cross trader account (subaccount 0), checked by
+    /// the read helpers (or as the empty trader PDA)
+    pub trader_account: UncheckedAccount<'info>,
+    /// CHECK: pinned to the Phoenix global config (read helpers)
+    pub perp_asset_map: UncheckedAccount<'info>,
+    /// CHECK: pinned address (read helpers)
+    pub global_config: UncheckedAccount<'info>,
+    /// CHECK: program id checked by the read helpers
+    pub phoenix_program: UncheckedAccount<'info>,
+    /// CHECK: program id checked by the read helpers
+    pub hawkeye_program: UncheckedAccount<'info>,
+}
+
+#[derive(Accounts)]
+pub struct Deposit<'info> {
+    pub user: Signer<'info>,
+    #[account(seeds = [CONFIG_SEED], bump = config.bump)]
+    pub config: Box<Account<'info, Config>>,
+    #[account(mut, seeds = [VAULT_SEED], bump = vault.bump, has_one = share_mint)]
+    pub vault: Account<'info, Vault>,
+    #[account(mut, address = vault.usdc)]
+    pub vault_usdc: Box<Account<'info, TokenAccount>>,
+    #[account(mut)]
+    pub share_mint: Box<InterfaceAccount<'info, Mint>>,
+    #[account(
+        mut,
+        token::mint = config.usdc_mint,
+        token::authority = user,
+        token::token_program = token_program,
+    )]
+    pub user_usdc: Box<Account<'info, TokenAccount>>,
+    #[account(
+        mut,
+        token::mint = share_mint,
+        token::authority = user,
+        token::token_program = token_2022_program,
+    )]
+    pub user_shares: Box<InterfaceAccount<'info, ShareAccount>>,
+    pub token_program: Program<'info, Token>,
+    pub token_2022_program: Program<'info, Token2022>,
+}
+
+#[derive(Accounts)]
+pub struct Withdraw<'info> {
+    pub user: Signer<'info>,
+    #[account(seeds = [CONFIG_SEED], bump = config.bump)]
+    pub config: Box<Account<'info, Config>>,
+    #[account(mut, seeds = [VAULT_SEED], bump = vault.bump, has_one = share_mint)]
+    pub vault: Account<'info, Vault>,
+    #[account(mut, address = vault.usdc)]
+    pub vault_usdc: Box<Account<'info, TokenAccount>>,
+    #[account(mut)]
+    pub share_mint: Box<InterfaceAccount<'info, Mint>>,
+    #[account(
+        mut,
+        token::mint = config.usdc_mint,
+        token::token_program = token_program,
+    )]
+    pub user_usdc: Box<Account<'info, TokenAccount>>,
+    #[account(
+        mut,
+        token::mint = share_mint,
+        token::authority = user,
+        token::token_program = token_2022_program,
+    )]
+    pub user_shares: Box<InterfaceAccount<'info, ShareAccount>>,
+    pub token_program: Program<'info, Token>,
+    pub token_2022_program: Program<'info, Token2022>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::errors::UnwickedError;
+
+    fn code(r: Result<u64>) -> u32 {
+        match r {
+            Err(anchor_lang::error::Error::AnchorError(e)) => e.error_code_number,
+            other => panic!("expected an error, got {other:?}"),
+        }
+    }
+    fn ours(e: UnwickedError) -> u32 {
+        6000 + e as u32
+    }
+
+    #[test]
+    fn nav_formula_saturates() {
+        assert_eq!(nav_usdc(1_000, 500, 300, 100), 1_100);
+        assert_eq!(nav_usdc(100, 0, 300, 0), 0);
+        assert_eq!(nav_usdc(100, 50, 100, 51), 0);
+        assert_eq!(nav_usdc(u64::MAX, u64::MAX, 0, 0), u64::MAX);
+        assert_eq!(nav_usdc(0, 0, u128::MAX, u64::MAX), 0);
+    }
+
+    #[test]
+    fn first_deposit_one_to_one_with_a_minimum() {
+        assert_eq!(deposit_shares(1_000_000, 0, 0).unwrap(), 1_000_000);
+        // 1:1 whatever the NAV says when no shares exist
+        assert_eq!(
+            deposit_shares(5_000_000_000, 0, 123).unwrap(),
+            5_000_000_000
+        );
+        assert_eq!(
+            code(deposit_shares(999_999, 0, 0)),
+            ours(UnwickedError::BelowMinNotional)
+        );
+    }
+
+    #[test]
+    fn later_deposits_floor() {
+        // NAV 1,100 for 1,000 shares: 1 USDC buys 0.909090 shares
+        assert_eq!(
+            deposit_shares(1_000_000, 1_000_000_000, 1_100_000_000).unwrap(),
+            909_090
+        );
+        assert_eq!(
+            deposit_shares(110_000_000, 1_000_000_000, 1_100_000_000).unwrap(),
+            100_000_000
+        );
+        assert_eq!(
+            code(deposit_shares(1, 1_000_000_000, 1_100_000_000)),
+            ours(UnwickedError::BelowMinNotional)
+        );
+        assert_eq!(
+            code(deposit_shares(0, 1_000_000_000, 1_100_000_000)),
+            ours(UnwickedError::BelowMinNotional)
+        );
+        // shares outstanding but NAV wiped out: no price, refused
+        assert_eq!(
+            code(deposit_shares(1_000_000, 1_000, 0)),
+            ours(UnwickedError::MathOverflow)
+        );
+        // more shares than u64 holds
+        assert_eq!(
+            code(deposit_shares(u64::MAX, u64::MAX, 1)),
+            ours(UnwickedError::MathOverflow)
+        );
+    }
+
+    #[test]
+    fn withdraw_floors() {
+        assert_eq!(
+            withdraw_usdc(1_000_000_000, 1_000_000_000, 1_100_000_000).unwrap(),
+            1_100_000_000
+        );
+        assert_eq!(withdraw_usdc(3, 7, 10).unwrap(), 4); // 30 / 7
+        assert_eq!(
+            code(withdraw_usdc(1, 7, 3)),
+            ours(UnwickedError::BelowMinNotional)
+        );
+        assert_eq!(
+            code(withdraw_usdc(0, 7, 10)),
+            ours(UnwickedError::BelowMinNotional)
+        );
+        assert_eq!(
+            code(withdraw_usdc(5, 0, 10)),
+            ours(UnwickedError::BelowMinNotional)
+        );
+        assert_eq!(
+            code(withdraw_usdc(8, 7, 10)),
+            ours(UnwickedError::MathOverflow)
+        );
+    }
+
+    #[test]
+    fn round_trip_never_gains() {
+        for (amount, total, nav) in [
+            (1_000_000u64, 3u64, 7u64),
+            (123_456_789, 1_000_000_007, 1_300_000_011),
+            (5_000_000, 999_999_999, 1_000_000_001),
+            (7_777_777, 1_000_000, 999_999),
+        ] {
+            let sh = deposit_shares(amount, total, nav).unwrap();
+            let back = withdraw_usdc(sh, total + sh, nav + amount).unwrap();
+            assert!(back <= amount, "{amount} -> {sh} -> {back}");
+        }
+    }
+
+    #[test]
+    fn hedge_shock_in_quote_lots() {
+        // 5,000 lots of 0.01 SOL at $150 (1.5e6 quote lots per lot), 15%
+        assert_eq!(
+            hedge_shock_usdc(5_000, 1_500_000, 1_500).unwrap(),
+            1_125_000_000
+        );
+        assert_eq!(
+            hedge_shock_usdc(-5_000, 1_500_000, 1_500).unwrap(),
+            -1_125_000_000
+        );
+        assert_eq!(hedge_shock_usdc(0, 1_500_000, 1_500).unwrap(), 0);
+        assert!(hedge_shock_usdc(i64::MIN, u64::MAX as u128, 10_000).unwrap() < 0);
+    }
+
+    #[test]
+    fn market_loss_takes_the_worse_side() {
+        // unhedged long calls: the up move loses 2,000, the down move gains 180
+        assert_eq!(market_stress_loss(2_000, -180, 0), 2_000);
+        // a long hedge gains 1,125 on the up move and loses it on the down move
+        assert_eq!(market_stress_loss(2_000, -180, 1_125), 945);
+        // users short (puts): the down move hurts, a short hedge offsets it
+        assert_eq!(market_stress_loss(-100, 1_500, -1_000), 900);
+        // a book that gains either way
+        assert_eq!(market_stress_loss(-10, -20, 0), 0);
+    }
+
+    #[test]
+    fn stress_cap() {
+        assert!(stress_within_cap(3_000, 10_000, 3_000));
+        assert!(!stress_within_cap(3_001, 10_000, 3_000));
+        assert!(stress_within_cap(0, 0, 3_000));
+        assert!(!stress_within_cap(1, 0, 3_000));
+        assert!(stress_within_cap(u64::MAX, u64::MAX, 10_000));
+    }
+}

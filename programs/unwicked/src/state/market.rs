@@ -17,6 +17,10 @@ pub struct Market {
     pub hedge_band_usdc: u64,
     pub max_hedge_step_lots: u64,
     pub slippage_bps: u16,
+    /// The hedger's position in this market after the last `hedge` (signed
+    /// base lots, long > 0) and the slot it was written. Stress uses it.
+    pub hedge_base_lots: i64,
+    pub hedge_slot: u64,
     // risk limits and stress
     pub max_lev: u8,
     pub spacing_bps: u16,

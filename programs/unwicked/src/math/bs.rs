@@ -218,6 +218,71 @@ pub fn call_eval(
     })
 }
 
+/// Call and put at one `(s, k, w)` from a single d1/d2: identical to
+/// `call_price`, `put_price`, `call_delta` and `put_delta` at those inputs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PairEval {
+    pub call: u128,
+    pub put: u128,
+    pub call_delta: u128,
+    pub put_delta: i128,
+}
+
+fn pair_from_ln(s: u128, k: u128, l_ks: i128, w: u128) -> Result<PairEval> {
+    if w == 0 {
+        return Ok(PairEval {
+            call: intrinsic_call(s, k),
+            put: intrinsic_put(s, k),
+            call_delta: if s > k { FP } else { 0 },
+            put_delta: if s < k { -(FP as i128) } else { 0 },
+        });
+    }
+    let (d1, d2) = d_from_ln(l_ks, w)?;
+    let (n1, n2) = (norm_cdf_fp(d1), norm_cdf_fp(d2));
+    let call = s
+        .checked_mul(n1)
+        .ok_or_else(overflow)?
+        .saturating_sub(k.checked_mul(n2).ok_or_else(overflow)?)
+        / FP;
+    let put = k
+        .checked_mul(FP - n2)
+        .ok_or_else(overflow)?
+        .saturating_sub(s.checked_mul(FP - n1).ok_or_else(overflow)?)
+        / FP;
+    Ok(PairEval {
+        call: call.clamp(intrinsic_call(s, k), s),
+        put: put.clamp(intrinsic_put(s, k), k),
+        call_delta: n1,
+        put_delta: n1 as i128 - FP as i128,
+    })
+}
+
+/// Call and put at a given total variance (the series cache's stress legs).
+pub fn pair_at(s: u128, k: u128, w: u128) -> Result<PairEval> {
+    check_sk(s, k)?;
+    if w == 0 {
+        return pair_from_ln(s, k, 0, 0);
+    }
+    pair_from_ln(s, k, ln_ks(s, k)?, w)
+}
+
+/// One strike of the series cache with a single `ln`: total variance from
+/// the smile at `s`, then call and put. Identical to `sigma_at` +
+/// `total_variance` + `pair_at`.
+pub fn strike_eval(
+    p: &VolParams,
+    s: u128,
+    k: u128,
+    secs_to_expiry: i64,
+    event_var_ppm: u64,
+    event_before_expiry: bool,
+) -> Result<(u128, PairEval)> {
+    let l_ks = ln_ks(s, k)?;
+    let sigma = sigma_from_ln(p, l_ks)?;
+    let w = total_variance(sigma, secs_to_expiry, event_var_ppm, event_before_expiry)?;
+    Ok((w, pair_from_ln(s, k, l_ks, w)?))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -406,6 +471,41 @@ mod tests {
         assert_eq!(ev.delta, call_delta(100 * FP, 93 * FP, w2).unwrap());
         assert_eq!(c, call_price(100 * FP, 93 * FP, w).unwrap());
         assert_eq!(d, call_delta(100 * FP, 93 * FP, w).unwrap());
+    }
+
+    #[test]
+    fn pair_and_strike_eval_match_separate_fns() {
+        let p = VolParams {
+            sigma_atm_ppm: 600_000,
+            skew_put_ppm: 250_000,
+            skew_call_ppm: 80_000,
+        };
+        for s in [FP / 3, 150 * FP, 65_000 * FP] {
+            for kr in [50u128, 85, 99, 100, 101, 120, 150] {
+                let k = s * kr / 100;
+                for w in [0u128, 1, FP / 1000, FP / 20, FP] {
+                    let e = pair_at(s, k, w).unwrap();
+                    assert_eq!(e.call, call_price(s, k, w).unwrap(), "s {s} k {k} w {w}");
+                    assert_eq!(e.put, put_price(s, k, w).unwrap(), "s {s} k {k} w {w}");
+                    assert_eq!(e.call_delta, call_delta(s, k, w).unwrap());
+                    assert_eq!(e.put_delta, put_delta(s, k, w).unwrap());
+                }
+                for (secs, ev, flag) in [
+                    (86_400i64, 0u64, false),
+                    (604_800, 20_000, true),
+                    (604_800, 20_000, false),
+                    (0, 20_000, true),
+                    (-30, 0, false),
+                ] {
+                    let (w, e) = strike_eval(&p, s, k, secs, ev, flag).unwrap();
+                    let w2 = total_variance(sigma_at(&p, s, k).unwrap(), secs, ev, flag).unwrap();
+                    assert_eq!(w, w2);
+                    assert_eq!(e, pair_at(s, k, w2).unwrap());
+                }
+            }
+        }
+        assert!(pair_at(0, FP, FP).is_err());
+        assert!(pair_at(FP, 0, 0).is_err());
     }
 
     /// Writes tests/vectors/bs.json when EMIT_VECTORS=1 (all integers; the TS SDK

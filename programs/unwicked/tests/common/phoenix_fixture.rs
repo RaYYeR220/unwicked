@@ -367,14 +367,26 @@ pub fn market_pda(symbol: &str) -> Pubkey {
 /// `add_market` for a fixture market: phoenix_market = its orderbook,
 /// asset_index = its PerpAssetMap slot.
 pub fn add_market_ix(env: &Env, symbol: &str) -> Instruction {
-    let m = env.ctx.market(symbol);
+    add_market_mapped_ix(env, symbol, symbol, 0)
+}
+
+/// `add_market` of our market `symbol` on the fixture's `phoenix_symbol`
+/// perp (the fixture only has BTC/ETH/SOL; launch-size tests map the other
+/// launch symbols onto them).
+pub fn add_market_mapped_ix(
+    env: &Env,
+    symbol: &str,
+    phoenix_symbol: &str,
+    isolated_sub: u8,
+) -> Instruction {
+    let m = env.ctx.market(phoenix_symbol);
     let args = AddMarketArgs {
         symbol: sym(symbol),
         phoenix_market: addr(&m.orderbook),
-        asset_index: asset_index(&env.ctx, symbol),
+        asset_index: asset_index(&env.ctx, phoenix_symbol),
         tick_size: m.tick_size_in_quote_lots_per_base_lot,
         base_lots_decimals: m.base_lot_decimals as u8,
-        isolated_sub: 0,
+        isolated_sub,
         hedge_band_usdc: 1_000_000_000,
         max_hedge_step_lots: 1_000,
         slippage_bps: 50,
@@ -578,4 +590,294 @@ pub fn clone_account(env: &mut Env, source: &Pubkey) -> Pubkey {
 /// Anchor built-in error code as it shows up in a failed transaction.
 pub fn anchor_err(code: anchor_lang::error::ErrorCode) -> String {
     custom(code as u32)
+}
+
+// ---- series, NAV and vault helpers -------------------------------------
+
+pub const DAY: i64 = 86_400;
+/// 1 underlying unit in position qty (8 decimals).
+pub const UNIT: u64 = 100_000_000;
+
+/// The fixture clock's unix time. Tests keep it: moving it far (e.g. to a
+/// 2026 date) makes the next Phoenix oracle push run out of compute.
+pub fn now_ts(env: &Env) -> i64 {
+    env.ctx
+        .svm
+        .get_sysvar::<anchor_lang::solana_program::clock::Clock>()
+        .unix_timestamp
+}
+
+pub fn current_slot(env: &Env) -> u64 {
+    env.ctx
+        .svm
+        .get_sysvar::<anchor_lang::solana_program::clock::Clock>()
+        .slot
+}
+
+/// Warp `n` slots ahead, keeping the unix time.
+pub fn warp_slots(env: &mut Env, n: u64) {
+    let slot = current_slot(env);
+    env.ctx.svm.warp_to_slot(slot + n);
+}
+
+pub fn load_acct<T: anchor_lang::AccountDeserialize>(env: &Env, key: &Pubkey) -> T {
+    T::try_deserialize(&mut env.ctx.account_data(key).as_slice()).unwrap()
+}
+
+/// Overwrite an account of ours with `value` (tests only: seeds state that
+/// other instructions write, e.g. strike-slot quantities).
+pub fn store_acct<T: anchor_lang::AccountSerialize>(env: &mut Env, key: &Pubkey, value: &T) {
+    let mut acc = env.ctx.svm.get_account(key).unwrap();
+    let mut buf = Vec::with_capacity(acc.data.len());
+    value.try_serialize(&mut buf).unwrap();
+    assert!(buf.len() <= acc.data.len());
+    acc.data[..buf.len()].copy_from_slice(&buf);
+    env.ctx.svm.set_account(*key, acc).unwrap();
+}
+
+pub fn series_pda(symbol: &str, expiry: i64) -> Pubkey {
+    pda(&[
+        SERIES_SEED,
+        market_pda(symbol).as_ref(),
+        &expiry.to_le_bytes(),
+    ])
+}
+
+/// Daily series of `symbol` expiring at `expiry`, signed by the admin.
+pub fn create_series_ix(env: &Env, symbol: &str, expiry: i64) -> Instruction {
+    let a = &env.ctx.fixture.addresses;
+    Instruction {
+        program_id: unwicked::ID,
+        accounts: unwicked::accounts::CreateSeries {
+            signer: env.admin,
+            config: pda(&[CONFIG_SEED]),
+            market: market_pda(symbol),
+            series: series_pda(symbol, expiry),
+            perp_asset_map: addr(&a.perp_asset_map),
+            global_config: addr(&a.global_config),
+            system_program: system_program::ID,
+        }
+        .to_account_metas(None),
+        data: unwicked::instruction::CreateSeries {
+            expiry_ts: expiry,
+            kind: KIND_DAILY,
+            label: [0u8; 24],
+            event_ts: 0,
+            event_var_ppm: 0,
+            sale_cutoff_secs: SALE_CUTOFF_DAILY_SECS,
+        }
+        .data(),
+    }
+}
+
+pub fn update_series_ix(env: &Env, symbol: &str, expiry: i64) -> Instruction {
+    let a = &env.ctx.fixture.addresses;
+    Instruction {
+        program_id: unwicked::ID,
+        accounts: unwicked::accounts::UpdateSeries {
+            config: pda(&[CONFIG_SEED]),
+            market: market_pda(symbol),
+            series: series_pda(symbol, expiry),
+            perp_asset_map: addr(&a.perp_asset_map),
+            global_config: addr(&a.global_config),
+        }
+        .to_account_metas(None),
+        data: unwicked::instruction::UpdateSeries {}.data(),
+    }
+}
+
+/// The canonical `refresh_nav` account set read from chain state: registered
+/// markets in Config order, the distinct isolated subs (ascending), and
+/// every live series in Config order. The instruction takes markets, the
+/// GTI/ATB tail, the series, then the subs' trader accounts.
+pub fn nav_accounts(env: &Env) -> (Vec<Pubkey>, Vec<u8>, Vec<Pubkey>) {
+    let cfg: unwicked::state::Config = load_acct(env, &pda(&[CONFIG_SEED]));
+    let markets: Vec<Pubkey> = cfg.markets[..cfg.market_count as usize].to_vec();
+    let mut subs = vec![];
+    let mut series = vec![];
+    for m in &markets {
+        let mk: unwicked::state::Market = load_acct(env, m);
+        if mk.isolated_sub != 0 && !subs.contains(&mk.isolated_sub) {
+            subs.push(mk.isolated_sub);
+        }
+        series.extend(
+            mk.live_series
+                .iter()
+                .filter(|k| **k != Pubkey::default())
+                .copied(),
+        );
+    }
+    subs.sort();
+    (markets, subs, series)
+}
+
+/// `refresh_nav` with an explicit account set (for tampering tests).
+pub fn refresh_nav_ix_with(
+    env: &Env,
+    markets: &[Pubkey],
+    subs: &[u8],
+    series: &[Pubkey],
+) -> Instruction {
+    let a = &env.ctx.fixture.addresses;
+    let mut accounts = unwicked::accounts::RefreshNav {
+        config: pda(&[CONFIG_SEED]),
+        vault: pda(&[VAULT_SEED]),
+        vault_usdc: pda(&[VAULT_USDC_SEED]),
+        trader_account: env.trader,
+        perp_asset_map: addr(&a.perp_asset_map),
+        global_config: addr(&a.global_config),
+        phoenix_program: PHOENIX,
+        hawkeye_program: HAWKEYE,
+    }
+    .to_account_metas(None);
+    let ro = |k: &Pubkey| AccountMeta::new_readonly(*k, false);
+    accounts.extend(markets.iter().map(ro));
+    accounts.extend(
+        tail_metas(&env.ctx)
+            .into_iter()
+            .map(|m| AccountMeta::new_readonly(m.pubkey, false)),
+    );
+    accounts.extend(series.iter().map(ro));
+    accounts.extend(subs.iter().map(|s| ro(&trader_pda(&env.hedger, 0, *s))));
+    Instruction {
+        program_id: unwicked::ID,
+        accounts,
+        data: unwicked::instruction::RefreshNav {}.data(),
+    }
+}
+
+pub fn refresh_nav_ix(env: &Env) -> Instruction {
+    let (markets, subs, series) = nav_accounts(env);
+    refresh_nav_ix_with(env, &markets, &subs, &series)
+}
+
+/// Associated token account of `owner` for `mint` under `token_program`.
+pub fn ata_of(owner: &Pubkey, mint: &Pubkey, token_program: &Pubkey) -> Pubkey {
+    Pubkey::find_program_address(
+        &[owner.as_ref(), token_program.as_ref(), mint.as_ref()],
+        &ATA_PROGRAM,
+    )
+    .0
+}
+
+pub fn create_ata_ix(
+    payer: &Pubkey,
+    owner: &Pubkey,
+    mint: &Pubkey,
+    token_program: &Pubkey,
+) -> Instruction {
+    Instruction {
+        program_id: ATA_PROGRAM,
+        accounts: vec![
+            AccountMeta::new(*payer, true),
+            AccountMeta::new(ata_of(owner, mint, token_program), false),
+            AccountMeta::new_readonly(*owner, false),
+            AccountMeta::new_readonly(*mint, false),
+            AccountMeta::new_readonly(system_program::ID, false),
+            AccountMeta::new_readonly(*token_program, false),
+        ],
+        data: vec![1], // CreateIdempotent
+    }
+}
+
+/// An underwriter: USDC account funded with `usdc`, plus a Token-2022
+/// share account.
+pub struct Lp {
+    pub key: Pubkey,
+    pub usdc: Pubkey,
+    pub shares: Pubkey,
+}
+
+pub fn new_lp(env: &mut Env, owner: Pubkey, usdc: u64) -> Lp {
+    let usdc_mint = env.ctx.fake_usdc_mint();
+    let share_mint = pda(&[SHARE_MINT_SEED]);
+    let admin = env.admin;
+    let ixs = vec![
+        create_ata_ix(&admin, &owner, &usdc_mint, &anchor_spl::token::ID),
+        create_ata_ix(&admin, &owner, &share_mint, &anchor_spl::token_2022::ID),
+    ];
+    send_ok(env, ixs, "lp token accounts");
+    let lp = Lp {
+        key: owner,
+        usdc: ata_of(&owner, &usdc_mint, &anchor_spl::token::ID),
+        shares: ata_of(&owner, &share_mint, &anchor_spl::token_2022::ID),
+    };
+    if usdc > 0 {
+        env.ctx.mint_fake_usdc_to_token_account(lp.usdc, usdc);
+    }
+    lp
+}
+
+pub fn deposit_ix(lp: &Lp, usdc_amount: u64, min_shares: u64) -> Instruction {
+    Instruction {
+        program_id: unwicked::ID,
+        accounts: unwicked::accounts::Deposit {
+            user: lp.key,
+            config: pda(&[CONFIG_SEED]),
+            vault: pda(&[VAULT_SEED]),
+            vault_usdc: pda(&[VAULT_USDC_SEED]),
+            share_mint: pda(&[SHARE_MINT_SEED]),
+            user_usdc: lp.usdc,
+            user_shares: lp.shares,
+            token_program: anchor_spl::token::ID,
+            token_2022_program: anchor_spl::token_2022::ID,
+        }
+        .to_account_metas(None),
+        data: unwicked::instruction::Deposit {
+            usdc_amount,
+            min_shares,
+        }
+        .data(),
+    }
+}
+
+pub fn withdraw_ix(lp: &Lp, shares: u64, min_usdc: u64) -> Instruction {
+    Instruction {
+        program_id: unwicked::ID,
+        accounts: unwicked::accounts::Withdraw {
+            user: lp.key,
+            config: pda(&[CONFIG_SEED]),
+            vault: pda(&[VAULT_SEED]),
+            vault_usdc: pda(&[VAULT_USDC_SEED]),
+            share_mint: pda(&[SHARE_MINT_SEED]),
+            user_usdc: lp.usdc,
+            user_shares: lp.shares,
+            token_program: anchor_spl::token::ID,
+            token_2022_program: anchor_spl::token_2022::ID,
+        }
+        .to_account_metas(None),
+        data: unwicked::instruction::Withdraw { shares, min_usdc }.data(),
+    }
+}
+
+/// SPL Token transfer (classic program) signed by `owner`.
+pub fn spl_transfer_ix(from: &Pubkey, to: &Pubkey, owner: &Pubkey, amount: u64) -> Instruction {
+    let mut data = vec![3u8];
+    data.extend_from_slice(&amount.to_le_bytes());
+    Instruction {
+        program_id: anchor_spl::token::ID,
+        accounts: vec![
+            AccountMeta::new(*from, false),
+            AccountMeta::new(*to, false),
+            AccountMeta::new_readonly(*owner, true),
+        ],
+        data,
+    }
+}
+
+/// The transaction must fail with our error `code`.
+pub fn expect_code(
+    r: Result<TransactionMetadata, FailedTransactionMetadata>,
+    code: unwicked::errors::UnwickedError,
+) {
+    let want = custom(6000 + code as u32);
+    match r {
+        Ok(_) => panic!("expected {want}, got Ok"),
+        Err(e) => assert!(
+            format!("{:?}", e.err).contains(&want),
+            "want {want}, got {:?}\n{}",
+            e.err,
+            e.meta.logs.join("\n")
+        ),
+    }
 }

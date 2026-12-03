@@ -384,19 +384,48 @@ pub fn read_mark(
     current_slot: u64,
     fresh_slots: u64,
 ) -> Result<MarkView> {
+    read_mark_entry(
+        keys,
+        perp_asset_map,
+        expected_market,
+        asset_index,
+        current_slot,
+        fresh_slots,
+    )
+    .map(|(mark, _)| mark)
+}
+
+/// `read_mark` plus the entry it came from, for callers that also need the
+/// value of one base lot (`MapEntry::quote_lots_per_base_lot`).
+pub fn read_mark_entry(
+    keys: &PhoenixKeys,
+    perp_asset_map: &AccountInfo,
+    expected_market: &Pubkey,
+    asset_index: u32,
+    current_slot: u64,
+    fresh_slots: u64,
+) -> Result<(MarkView, MapEntry)> {
     let e = market_entry(keys, perp_asset_map, expected_market, asset_index)?;
     require!(
         e.mark_ticks > 0 && current_slot.saturating_sub(e.mark_slot) <= fresh_slots,
         UnwickedError::MarkStale
     );
-    let qlpbl = (e.mark_ticks as u128)
-        .checked_mul(e.tick_size as u128)
-        .ok_or(UnwickedError::MathOverflow)?;
-    Ok(MarkView {
-        price_fp: qlpbl_to_fp(qlpbl, e.base_lot_decimals)?,
+    let mark = MarkView {
+        price_fp: qlpbl_to_fp(e.quote_lots_per_base_lot()?, e.base_lot_decimals)?,
         slot: e.mark_slot,
         ticks: e.mark_ticks,
-    })
+    };
+    Ok((mark, e))
+}
+
+impl MapEntry {
+    /// The mark in quote lots per base lot, i.e. the micro-USDC value of one
+    /// base lot: `mark_ticks * tick_size`.
+    pub fn quote_lots_per_base_lot(&self) -> Result<u128> {
+        Ok((self.mark_ticks as u128)
+            .checked_mul(self.tick_size as u128)
+            .ok_or(UnwickedError::MathOverflow)?)
+    }
 }
 
 /// The account must be a Phoenix trader account of `hedger`, portfolio 0,

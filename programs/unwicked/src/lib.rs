@@ -12,12 +12,14 @@ pub mod phoenix;
 pub mod state;
 
 pub use ix::admin::*;
+pub use ix::cache::*;
 #[cfg(feature = "localnet-debug")]
 pub use ix::debug::*;
 pub use ix::hedge::*;
 pub use ix::mint::*;
 pub use ix::risk::*;
 pub use ix::series::*;
+pub use ix::vault::*;
 
 declare_id!("uWeaZE11ceKe4bGXEYf8iLDVEWLQsczn3U7mHA7LKyG");
 
@@ -186,6 +188,27 @@ pub mod unwicked {
         side: Side,
     ) -> Result<()> {
         ix::mint::handle_init_position_mint(ctx, strike_idx, side)
+    }
+
+    /// Recompute a series' delta, mid liability and stress values at the
+    /// fresh mark (permissionless).
+    pub fn update_series(ctx: Context<UpdateSeries>) -> Result<()> {
+        ix::cache::handle_update_series(ctx)
+    }
+
+    /// Recompute the vault NAV and stress loss from every live series cache
+    /// and the hedger's Phoenix equity (permissionless; account layout in
+    /// `ix::vault`).
+    pub fn refresh_nav<'info>(ctx: Context<'info, RefreshNav<'info>>) -> Result<()> {
+        ix::vault::handle_refresh_nav(ctx)
+    }
+
+    pub fn deposit(ctx: Context<Deposit>, usdc_amount: u64, min_shares: u64) -> Result<()> {
+        ix::vault::handle_deposit(ctx, usdc_amount, min_shares)
+    }
+
+    pub fn withdraw(ctx: Context<Withdraw>, shares: u64, min_usdc: u64) -> Result<()> {
+        ix::vault::handle_withdraw(ctx, shares, min_usdc)
     }
 
     pub fn set_risk_params(
