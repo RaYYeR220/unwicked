@@ -6,8 +6,9 @@
 use crate::constants::*;
 use crate::errors::UnwickedError;
 use crate::phoenix::cpi::{
-    cpi_deposit_collateral, cpi_market_order, cpi_register_subaccount, cpi_sync_parent_to_child,
-    cpi_transfer_collateral, cpi_withdraw_collateral, EmberAccounts, HedgerCtx,
+    cpi_deposit_collateral, cpi_market_order, cpi_phoenix_withdraw, cpi_register_subaccount,
+    cpi_sync_parent_to_child, cpi_transfer_collateral, cpi_withdraw_collateral, EmberAccounts,
+    HedgerCtx,
 };
 use crate::phoenix::read::{
     read_equity, read_mark, read_position, HawkeyeView, MarkView, PhoenixKeys, PositionView,
@@ -98,6 +99,38 @@ pub fn handle_debug_withdraw<'info>(
         &a.withdraw_queue,
         amount,
     )
+    .map(|_| ())
+}
+
+/// The Phoenix leg of a withdrawal only: collateral lands in the hedger's
+/// collateral account and stays wrapped. Stands in for Phoenix paying out a
+/// queued request (the fixture has no queue crank builder).
+pub fn handle_debug_withdraw_raw<'info>(
+    ctx: Context<'info, DebugCollateral<'info>>,
+    amount: u64,
+) -> Result<()> {
+    let a = &ctx.accounts;
+    let token_program = a.token_program.to_account_info();
+    let (h, _) = HedgerCtx::new(
+        &a.phoenix_program,
+        &a.log_authority,
+        &a.global_config,
+        &a.hedger,
+        a.vault.hedger_bump,
+        ctx.remaining_accounts,
+    )?;
+    let ember = ember_accounts(a, &token_program)?;
+    let arrived = cpi_phoenix_withdraw(
+        &h,
+        &ember,
+        &a.trader_account,
+        &a.perp_asset_map,
+        &a.global_vault,
+        &a.withdraw_queue,
+        amount,
+    )?;
+    msg!("arrived {}", arrived);
+    Ok(())
 }
 
 /// IOC order of `lots` on `market` (PerpAssetMap entry `asset`) from the

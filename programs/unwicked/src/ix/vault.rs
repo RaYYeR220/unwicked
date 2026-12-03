@@ -4,8 +4,11 @@
 //!       + the hedger's USDC and Phoenix-collateral token balances (funds
 //!         in transit between vault-usdc and Phoenix)
 //!       - sum of live series liabilities - pending payouts, floored at 0.
-//! Collateral queued in Phoenix's withdraw queue is not visible here; the
-//! collateral crank has to account for it. Collateral counts 1:1 as
+//! A withdrawal Phoenix queued stays in the trader account, so Phoenix
+//! equity keeps counting it until Phoenix pays it into the hedger's
+//! collateral account, which counts as in transit; `sweep_collateral` then
+//! moves it to vault-usdc. `vault.pending_phoenix_withdraw_usdc` is not
+//! added (it would count the queued amount twice). Collateral counts 1:1 as
 //! micro-USDC (Ember's 1:1 wrap), guarded by its mint having 6 decimals.
 //!
 //! Only active markets (a live series or a recorded hedge) need a fresh

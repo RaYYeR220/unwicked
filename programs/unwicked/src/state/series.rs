@@ -56,6 +56,7 @@ impl Series {
 /// Byte offsets (discriminator included) of the fields `SeriesCacheView`
 /// reads; pinned against Borsh by `cache_view_offsets_match_borsh`.
 pub const SERIES_MARKET_OFFSET: usize = 8;
+pub const SERIES_NET_DELTA_OFFSET: usize = 418;
 pub const SERIES_LIABILITY_OFFSET: usize = 434;
 pub const SERIES_STRESS_UP_OFFSET: usize = 442;
 pub const SERIES_STRESS_DOWN_OFFSET: usize = 450;
@@ -63,10 +64,12 @@ pub const SERIES_CACHE_SLOT_OFFSET: usize = 458;
 
 /// The cache fields of a `Series`, read in place. `refresh_nav` walks every
 /// live series in one transaction; deserializing (and boxing) each whole
-/// account would run the 32 KB heap out at ~35 series.
+/// account would run the 32 KB heap out at ~35 series. `hedge` reads the
+/// delta the same way.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SeriesCacheView {
     pub market: Pubkey,
+    pub net_delta_fp: i128,
     pub liability_usdc: u64,
     pub stress_up_usdc: u64,
     pub stress_down_usdc: u64,
@@ -98,6 +101,11 @@ impl SeriesCacheView {
         Ok(Self {
             market: Pubkey::new_from_array(
                 d[SERIES_MARKET_OFFSET..SERIES_MARKET_OFFSET + 32]
+                    .try_into()
+                    .unwrap(),
+            ),
+            net_delta_fp: i128::from_le_bytes(
+                d[SERIES_NET_DELTA_OFFSET..SERIES_NET_DELTA_OFFSET + 16]
                     .try_into()
                     .unwrap(),
             ),
@@ -179,7 +187,7 @@ mod tests {
                 long_qty: 6,
                 short_qty: 7,
             }; MAX_STRIKE_SLOTS],
-            net_delta_fp: -8,
+            net_delta_fp: -0x0123_4567_89AB_CDEF_0011_2233_4455_6677,
             liability_usdc: 0x1111_2222_3333_4444,
             stress_up_usdc: 0x5555_6666_7777_8888,
             stress_down_usdc: 0x9999_AAAA_BBBB_CCCC,
@@ -198,6 +206,7 @@ mod tests {
             v,
             SeriesCacheView {
                 market,
+                net_delta_fp: s.net_delta_fp,
                 liability_usdc: s.liability_usdc,
                 stress_up_usdc: s.stress_up_usdc,
                 stress_down_usdc: s.stress_down_usdc,

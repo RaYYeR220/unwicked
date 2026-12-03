@@ -122,3 +122,45 @@ pub struct Closed {
     pub model: u64,
     pub mark: u128,
 }
+
+/// One `hedge` order: positions in signed base lots (long > 0) before and
+/// after the order (re-read from Phoenix), the target from the series
+/// caches, the order size and the mark (USD per unit, FP).
+#[event]
+pub struct Hedged {
+    pub market: Pubkey,
+    pub before: i64,
+    pub after: i64,
+    pub target: i64,
+    pub mark: u128,
+    pub lots: u64,
+    pub reduce_only: bool,
+    pub slot: u64,
+}
+
+#[event]
+pub struct HedgeSynced {
+    pub market: Pubkey,
+    pub base_lots: i64,
+    pub slot: u64,
+}
+
+/// `to_phoenix`: `amount` left vault-usdc for subaccount `sub`. Otherwise
+/// `amount` was asked from `sub`; `arrived` came out of Phoenix in the same
+/// transaction and `returned` is the USDC that reached vault-usdc.
+#[event]
+pub struct CollateralMoved {
+    pub amount: u64,
+    pub to_phoenix: bool,
+    pub sub: u8,
+    pub arrived: u64,
+    pub returned: u64,
+    pub pending_withdraw_usdc: u64,
+}
+
+#[event]
+pub struct CollateralSwept {
+    pub unwrapped: u64,
+    pub returned: u64,
+    pub pending_withdraw_usdc: u64,
+}

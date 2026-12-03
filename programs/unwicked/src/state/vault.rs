@@ -16,4 +16,12 @@ pub struct Vault {
     pub stress_loss_usdc: u64,
     pub hedger_bump: u8,
     pub bump: u8,
+    /// Collateral `move_collateral` asked Phoenix for that did not arrive in
+    /// the same transaction (Phoenix queued it), less what came home since,
+    /// capped by Phoenix's total queued amount. Bookkeeping for the keeper
+    /// only: a queued request stays in the trader account, so Hawkeye's
+    /// equity, and NAV, still count it until Phoenix pays it out to the
+    /// hedger's collateral account. Kept last so the earlier field offsets
+    /// stay put.
+    pub pending_phoenix_withdraw_usdc: u64,
 }

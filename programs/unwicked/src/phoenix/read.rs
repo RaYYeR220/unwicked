@@ -75,6 +75,11 @@ pub const ENTRY_TOMBSTONED: usize = 1466;
 /// Last byte of every slot: 0 = perp, 1 = spot collateral collection.
 pub const ENTRY_VARIANT: usize = MAP_ENTRY_LEN - 1;
 
+/// WithdrawQueueHeader (120 bytes): `total_queued_amount` (quote lots)
+/// after the discriminant, sequence number and withdraw throttle.
+pub const WQ_HEADER_LEN: usize = 120;
+pub const WQ_TOTAL_QUEUED: usize = 56;
+
 /// Trader account header (224 bytes).
 pub const TRADER_HEADER_LEN: usize = 224;
 pub const TRADER_AUTHORITY: usize = 56;
@@ -426,6 +431,27 @@ impl MapEntry {
             .checked_mul(self.tick_size as u128)
             .ok_or(UnwickedError::MathOverflow)?)
     }
+}
+
+/// Withdrawals waiting in Phoenix's withdraw queue, all traders together
+/// (micro-USDC). The queue must be the one in the global config.
+pub fn read_queued_total(keys: &PhoenixKeys, withdraw_queue: &AccountInfo) -> Result<u64> {
+    require_keys_eq!(
+        withdraw_queue.key(),
+        keys.withdraw_queue,
+        ErrorCode::ConstraintAddress
+    );
+    require_keys_eq!(
+        *withdraw_queue.owner,
+        phoenix_program_id(),
+        ErrorCode::ConstraintOwner
+    );
+    let d = withdraw_queue.try_borrow_data()?;
+    require!(
+        d.len() >= WQ_HEADER_LEN && d[..8] == PhoenixAccount::WithdrawQueueHeader.discriminant(),
+        ErrorCode::AccountDidNotDeserialize
+    );
+    Ok(u64_at(&d, WQ_TOTAL_QUEUED))
 }
 
 /// The account must be a Phoenix trader account of `hedger`, portfolio 0,

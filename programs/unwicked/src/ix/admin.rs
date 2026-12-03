@@ -138,6 +138,7 @@ pub fn handle_init_vault(ctx: Context<InitVault>) -> Result<()> {
     v.stress_loss_usdc = 0;
     v.hedger_bump = Pubkey::find_program_address(&[HEDGER_SEED], &crate::ID).1;
     v.bump = ctx.bumps.vault;
+    v.pending_phoenix_withdraw_usdc = 0;
 
     let seeds: &[&[u8]] = &[VAULT_SEED, &[v.bump]];
     crate::ix::mint::init_mint_metadata(

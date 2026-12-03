@@ -13,6 +13,7 @@ pub mod state;
 
 pub use ix::admin::*;
 pub use ix::cache::*;
+pub use ix::collateral::*;
 #[cfg(feature = "localnet-debug")]
 pub use ix::debug::*;
 pub use ix::hedge::*;
@@ -129,6 +130,15 @@ pub mod unwicked {
         ix::debug::handle_debug_withdraw(ctx, amount)
     }
 
+    /// Phoenix withdrawal to the hedger's collateral account, no unwrap.
+    #[cfg(feature = "localnet-debug")]
+    pub fn debug_withdraw_raw<'info>(
+        ctx: Context<'info, DebugCollateral<'info>>,
+        amount: u64,
+    ) -> Result<()> {
+        ix::debug::handle_debug_withdraw_raw(ctx, amount)
+    }
+
     /// Hedger PDA places an IOC market order by CPI.
     #[cfg(feature = "localnet-debug")]
     pub fn debug_hedge<'info>(
@@ -233,6 +243,35 @@ pub mod unwicked {
         min_proceeds_usdc: u64,
     ) -> Result<()> {
         ix::trade::handle_close(ctx, strike_idx, side, qty, min_proceeds_usdc)
+    }
+
+    /// Trade the market's Phoenix hedge toward the live series' delta, one
+    /// IOC order (permissionless; account layout in `ix::hedge`).
+    pub fn hedge<'info>(ctx: Context<'info, Hedge<'info>>) -> Result<()> {
+        ix::hedge::handle_hedge(ctx)
+    }
+
+    /// Re-read the market's Phoenix position into `Market.hedge_base_lots`
+    /// (permissionless).
+    pub fn sync_hedge<'info>(ctx: Context<'info, SyncHedge<'info>>) -> Result<()> {
+        ix::hedge::handle_sync_hedge(ctx)
+    }
+
+    /// Move collateral between vault-usdc and the hedger's Phoenix account
+    /// `sub` (keeper or admin; account layout in `ix::collateral`).
+    pub fn move_collateral<'info>(
+        ctx: Context<'info, MoveCollateral<'info>>,
+        amount: u64,
+        to_phoenix: bool,
+        sub: u8,
+    ) -> Result<()> {
+        ix::collateral::handle_move_collateral(ctx, amount, to_phoenix, sub)
+    }
+
+    /// Bring collateral Phoenix paid out late (queued withdrawals) home to
+    /// vault-usdc (permissionless).
+    pub fn sweep_collateral(ctx: Context<SweepCollateral>) -> Result<()> {
+        ix::collateral::handle_sweep_collateral(ctx)
     }
 
     pub fn set_risk_params(

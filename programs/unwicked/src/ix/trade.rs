@@ -830,6 +830,7 @@ mod tests {
             stress_loss_usdc: 0,
             hedger_bump: 0,
             bump: 0,
+            pending_phoenix_withdraw_usdc: 0,
         }
     }
 

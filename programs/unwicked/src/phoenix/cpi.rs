@@ -214,17 +214,22 @@ impl<'a, 'info> EmberAccounts<'a, 'info> {
     /// Collateral mint = Phoenix's; both token accounts belong to the hedger
     /// with the right mints. Returns the hedger's collateral balance.
     fn check_for(&self, h: &HedgerCtx) -> Result<u64> {
+        self.check(h.hedger.key, &h.keys)
+    }
+
+    fn check(&self, hedger: &Pubkey, keys: &PhoenixKeys) -> Result<u64> {
         require_keys_eq!(
             self.collateral_mint.key(),
-            h.keys.collateral_mint(),
+            keys.collateral_mint(),
             ErrorCode::ConstraintAddress
         );
-        require_token_account(self.hedger_usdc, h.hedger.key, self.usdc_mint.key)?;
-        require_token_account(
-            self.hedger_collateral,
-            h.hedger.key,
-            self.collateral_mint.key,
-        )
+        require_token_account(self.hedger_usdc, hedger, self.usdc_mint.key)?;
+        require_token_account(self.hedger_collateral, hedger, self.collateral_mint.key)
+    }
+
+    /// The hedger's USDC balance (owner and mint checked).
+    pub fn hedger_usdc_balance(&self, hedger: &Pubkey) -> Result<u64> {
+        require_token_account(self.hedger_usdc, hedger, self.usdc_mint.key)
     }
 
     fn infos(&self, hedger: &AccountInfo<'info>) -> Vec<AccountInfo<'info>> {
@@ -294,13 +299,13 @@ pub fn cpi_deposit_collateral<'a, 'info>(
     h.invoke(&deposit, &infos)
 }
 
-/// Phoenix collateral of the cross account -> `hedger_collateral` -> Ember
-/// -> USDC in `hedger_usdc`. Both destinations must be the hedger's token
-/// accounts. Phoenix charges its withdrawal fee and may queue the request
-/// when the exchange-wide budget is spent; the Ember leg unwraps whatever
-/// Phoenix collateral the hedger holds then, and is skipped at zero.
+/// Phoenix collateral of the cross account -> `hedger_collateral` (no
+/// Ember leg). Phoenix charges its withdrawal fee and queues the request
+/// when the exchange-wide budget is spent: a queued request stays in the
+/// trader account until Phoenix pays it out to `hedger_collateral` later.
+/// Returns the collateral that arrived now (0 when queued).
 #[allow(clippy::too_many_arguments)]
-pub fn cpi_withdraw_collateral<'a, 'info>(
+pub fn cpi_phoenix_withdraw<'a, 'info>(
     h: &HedgerCtx<'a, 'info>,
     ember: &EmberAccounts<'a, 'info>,
     trader_account: &'a AccountInfo<'info>,
@@ -308,8 +313,8 @@ pub fn cpi_withdraw_collateral<'a, 'info>(
     global_vault: &'a AccountInfo<'info>,
     withdraw_queue: &'a AccountInfo<'info>,
     amount: u64,
-) -> Result<()> {
-    ember.check_for(h)?;
+) -> Result<u64> {
+    let before = ember.check_for(h)?;
     require_hedger_trader(trader_account, h.hedger.key, 0)?;
     h.keys.require_map(perp_asset_map)?;
     require_keys_eq!(
@@ -347,18 +352,35 @@ pub fn cpi_withdraw_collateral<'a, 'info>(
     h.tail.extend_infos(&mut infos);
     h.invoke(&withdraw, &infos)?;
 
-    // queued withdrawal: nothing to unwrap yet
-    let collateral = require_token_account(
+    let after = require_token_account(
         ember.hedger_collateral,
         h.hedger.key,
         ember.collateral_mint.key,
     )?;
+    Ok(after.saturating_sub(before))
+}
+
+/// The hedger's whole Phoenix-collateral balance -> Ember -> USDC in
+/// `hedger_usdc`, signed by the hedger PDA (`hedger_bump`). Skipped at 0.
+/// Returns the amount unwrapped.
+pub fn cpi_unwrap_collateral<'a, 'info>(
+    ember: &EmberAccounts<'a, 'info>,
+    hedger: &'a AccountInfo<'info>,
+    hedger_bump: u8,
+    keys: &PhoenixKeys,
+) -> Result<u64> {
+    require_keys_eq!(
+        hedger.key(),
+        hedger_address(hedger_bump)?,
+        ErrorCode::ConstraintSeeds
+    );
+    let collateral = ember.check(hedger.key, keys)?;
     if collateral == 0 {
-        return Ok(());
+        return Ok(0);
     }
     let unwrap = built(create_ember_withdraw_ix(
         EmberWithdrawParams::builder()
-            .trader(h.hedger.key())
+            .trader(hedger.key())
             .usdc_mint(ember.usdc_mint.key())
             .canonical_mint(ember.collateral_mint.key())
             .trader_usdc_account(ember.hedger_usdc.key())
@@ -367,7 +389,49 @@ pub fn cpi_withdraw_collateral<'a, 'info>(
             .build()
             .map_err(builder_err)?,
     ))?;
-    h.invoke(&unwrap, &ember.infos(h.hedger))
+    invoke_signed(
+        &unwrap,
+        &ember.infos(hedger),
+        &[&[HEDGER_SEED, &[hedger_bump]]],
+    )?;
+    Ok(collateral)
+}
+
+/// What `cpi_withdraw_collateral` did: `arrived` came out of Phoenix now
+/// (0 = queued); `unwrapped` is everything the Ember leg turned into USDC,
+/// earlier arrivals included.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct WithdrawOutcome {
+    pub arrived: u64,
+    pub unwrapped: u64,
+}
+
+/// Phoenix collateral of the cross account -> `hedger_collateral` -> Ember
+/// -> USDC in `hedger_usdc`. Both destinations must be the hedger's token
+/// accounts. The Ember leg unwraps whatever Phoenix collateral the hedger
+/// holds then (nothing new if Phoenix queued the request), and is skipped
+/// at zero.
+#[allow(clippy::too_many_arguments)]
+pub fn cpi_withdraw_collateral<'a, 'info>(
+    h: &HedgerCtx<'a, 'info>,
+    ember: &EmberAccounts<'a, 'info>,
+    trader_account: &'a AccountInfo<'info>,
+    perp_asset_map: &'a AccountInfo<'info>,
+    global_vault: &'a AccountInfo<'info>,
+    withdraw_queue: &'a AccountInfo<'info>,
+    amount: u64,
+) -> Result<WithdrawOutcome> {
+    let arrived = cpi_phoenix_withdraw(
+        h,
+        ember,
+        trader_account,
+        perp_asset_map,
+        global_vault,
+        withdraw_queue,
+        amount,
+    )?;
+    let unwrapped = cpi_unwrap_collateral(ember, h.hedger, h.hedger_bump, &h.keys)?;
+    Ok(WithdrawOutcome { arrived, unwrapped })
 }
 
 /// What one IOC order did, from Phoenix's matching-engine return data, seen
