@@ -119,7 +119,7 @@ def main():
     hl = {
         "assumptions": {
             "entry": "close of each hourly bar", "hold_hours": sim.HOLD, "vol": "trailing 720h realised, sqrt(24*365)",
-            "skew_put_call": P.SKEW, "spread_bps_on_time_value": SP, "fee_rule": "ask = model + time_value*spread_bps/1e4 + notional*5bps/1e4 (funding 0)", "notional_fee": P.NOTIONAL_FEE, "funding": "none (perp funding and Unwicked funding add-on both 0)",
+            "skew_put_call": P.SKEW, "spread_bps_on_time_value": SP, "fee_rule": "ask = model + time_value*spread_bps/1e4 + notional*5bps/1e4 (funding 0)", "notional_fee": P.MIN_FEE_BPS / 1e4, "funding": "none (perp funding and Unwicked funding add-on both 0)",
             "grid_bps": P.GRID_BPS, "max_lev_tier": sim.MAX_LEV_TIER, "perp_taker_fee": sim.PERP_TAKER,
             "crypto_range": "2023-01-01..2026-11-30 (Binance spot as proxy for Phoenix perp)",
             "equities_range": {k: [byk[k]["data"]["first"], byk[k]["data"]["last"]] for k in EQ},
@@ -157,9 +157,6 @@ def main():
     uw["pooled_crypto_since_first_equity_data"] = sim.uw_stats(pool(CRYPTO), pool(CRYPTO).t >= first_eq)
     uw["spread_sweep_pooled_crypto"] = {"selection_rule": "lowest spread_bps with 2023-24 pooled-crypto PnL > 0 and >= 65% positive weeks; chosen on 2023-24 only",
                                         "chosen_spread_bps": SP, "by_spread_bps": {str(k): v for k, v in sw.items()}}
-    # legacy rule (2% on whole model value) for comparison, pooled crypto
-    lg = {mk: sim.underwriter(mk, 0.02, mode="legacy") for mk in CRYPTO}
-    uw["legacy_fee_rule_2pct_on_model_pooled_crypto"] = uw_block(pd.concat(lg.values()).groupby("t", as_index=False).sum())
     json.dump(uw, open(RES / "underwriter.json", "w"), indent=1)
     print(json.dumps({k: v["full_sample"] for k, v in uw["per_market"].items()}, indent=1)[:3000])
     print(json.dumps(uw["pooled_crypto"], indent=1)[:4000])

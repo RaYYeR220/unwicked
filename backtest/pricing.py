@@ -7,8 +7,6 @@ import numpy as np
 from scipy.special import ndtr as N  # standard normal CDF
 
 SECS_PER_YEAR = 31_536_000.0
-SPREAD = 0.02          # multiplicative markup on model price
-NOTIONAL_FEE = 0.0005  # 5 bps of notional
 # Risk-oracle skew table stand-in (annualised vol per unit |ln(K/S)|), same for put/call side.
 SKEW = {"crypto": 0.25, "equity": 0.20}
 GRID_BPS = {"BTC": 50, "ETH": 50, "SOL": 50, "NVDA": 50, "TSLA": 50, "SPY": 25}
@@ -86,11 +84,6 @@ def snap_ceiling(S, L, spacing_bps, S_ref=None):
     return S_ref * (1 + i * step)
 
 
-def ask(model_total, notional):
-    """ask = model*(1+2%) + notional*5bps (funding add-on = 0 in the backtest)."""
-    return model_total * (1 + SPREAD) + notional * NOTIONAL_FEE
-
-
 DEFAULT_SPREAD_BPS = 2000  # the report picks the spread on 2023-2024 data only
 MIN_FEE_BPS = 5
 
@@ -101,6 +94,3 @@ def ask_v2(model_total, intrinsic_total, notional, spread_bps, min_fee_bps=MIN_F
     tv = np.maximum(model_total - intrinsic_total, 0.0)
     return model_total + tv * spread_bps / 1e4 + notional * min_fee_bps / 1e4
 
-
-def ask_legacy(model_total, notional, spread=SPREAD):
-    return ask(model_total, notional) if spread == SPREAD else model_total * (1 + spread) + notional * NOTIONAL_FEE

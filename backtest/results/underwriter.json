@@ -690,58 +690,5 @@
     }
    }
   }
- },
- "legacy_fee_rule_2pct_on_model_pooled_crypto": {
-  "full_sample": {
-   "total_pnl_usd": 583209.2438376303,
-   "days": 1399.9583333333333,
-   "capital_at_risk_usd": 106637.39683382315,
-   "pnl_pct_of_capital": 546.9087404172722,
-   "annualised_return_pct_of_capital": 142.59116539347315,
-   "max_drawdown_usd": 35287.41774594062,
-   "max_drawdown_pct_of_capital": 33.09103447164062,
-   "worst_week_usd": -16876.940746760378,
-   "worst_week_pct_of_capital": -15.826474808889339,
-   "pct_positive_weeks": 74.87437185929649,
-   "n_weeks": 199,
-   "premium_collected_usd": 22028673.68563511,
-   "payoff_paid_usd": 21411686.41485715,
-   "hedge_pnl_usd": 74137.61115680178,
-   "hedge_fees_usd": 107915.63809712825
-  },
-  "2023_2024": {
-   "total_pnl_usd": 307063.3651349069,
-   "days": 700.9583333333334,
-   "capital_at_risk_usd": 97329.40011838899,
-   "pnl_pct_of_capital": 315.4888088916636,
-   "annualised_return_pct_of_capital": 164.27997181780736,
-   "max_drawdown_usd": 35287.41774594062,
-   "max_drawdown_pct_of_capital": 36.2556613962666,
-   "worst_week_usd": -12526.38633926723,
-   "worst_week_pct_of_capital": -12.87009508332575,
-   "pct_positive_weeks": 71.71717171717171,
-   "n_weeks": 99,
-   "premium_collected_usd": 11155315.643461138,
-   "payoff_paid_usd": 10774537.262736138,
-   "hedge_pnl_usd": 87838.77921432893,
-   "hedge_fees_usd": 56556.727079743934
-  },
-  "2025_2026": {
-   "total_pnl_usd": 276145.87870272406,
-   "days": 698.9583333333334,
-   "capital_at_risk_usd": 106637.39683382315,
-   "pnl_pct_of_capital": 258.9578205224308,
-   "annualised_return_pct_of_capital": 135.22924040396384,
-   "max_drawdown_usd": 26900.555195019424,
-   "max_drawdown_pct_of_capital": 25.22619268073424,
-   "worst_week_usd": -16876.940746760378,
-   "worst_week_pct_of_capital": -15.826474808889339,
-   "pct_positive_weeks": 77.77777777777779,
-   "n_weeks": 99,
-   "premium_collected_usd": 10873358.04217397,
-   "payoff_paid_usd": 10637149.152121013,
-   "hedge_pnl_usd": -13701.168057527153,
-   "hedge_fees_usd": 51358.91101738432
-  }
  }
 }

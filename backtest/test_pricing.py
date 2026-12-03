@@ -56,10 +56,6 @@ def test_grid_snapping():
         assert P.snap_ceiling(250.0, L, 50) >= 250.0 * (1 + 1 / L) - 1e-9
 
 
-def test_ask():
-    assert abs(P.ask(100.0, 1000.0) - (102.0 + 0.5)) < 1e-12
-
-
 def test_delta_bounds():
     d = P.call_delta(100, np.array([80, 100, 120.0]), 7 * 86400, 0.6, 0.2, 0.2)
     assert np.all(d > 0) and np.all(d < 1) and d[0] > d[1] > d[2]

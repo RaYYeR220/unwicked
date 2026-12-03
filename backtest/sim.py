@@ -155,13 +155,11 @@ def unwicked_metrics(side, E, ST, K, q, cost, minlow, maxhigh, L):
     )
 
 
-def _cost(model, intrinsic, notional, spread, mode):
-    if mode == 'legacy':  # spread = fraction applied to the whole model value
-        return P.ask_legacy(model, notional, spread)
+def _cost(model, intrinsic, notional, spread):
     return P.ask_v2(model, intrinsic, notional, spread)  # spread in bps on time value
 
 
-def _market_arrays(market, spread, mode):
+def _market_arrays(market, spread):
     d = load(market)
     o, h, l, c = (d[k].to_numpy() for k in ("open", "high", "low", "close"))
     N = len(c)
@@ -187,15 +185,15 @@ def _market_arrays(market, spread, mode):
                 q = 1.0 / (K - E)
                 model = q * P.put_price(E, K, HOLD * 3600, sg, skew, skew)
             intr = q * (np.maximum(0, E - K) if side == 'long' else np.maximum(0, K - E))
-            cost = _cost(model, intr, q * E, spread, mode)
+            cost = _cost(model, intr, q * E, spread)
             per[(L, side)] = dict(K=K, q=q, cost=cost)
     return base, per
 
 
-def user_study(markets, spread=DEF_SPREAD_BPS, t_mask=None, mode='time_value'):
+def user_study(markets, spread=DEF_SPREAD_BPS, t_mask=None):
     """markets: list of symbols, positions pooled (exact pooling over positions). t_mask(t_ms)->bool array
     optionally restricts entry times."""
-    parts = [_market_arrays(m, spread, mode) for m in markets]
+    parts = [_market_arrays(m, spread) for m in markets]
     out = {"markets": list(markets)}
 
     def cat(get):
@@ -218,7 +216,7 @@ def user_study(markets, spread=DEF_SPREAD_BPS, t_mask=None, mode='time_value'):
     return out
 
 
-def underwriter(market, spread=DEF_SPREAD_BPS, mode='time_value'):
+def underwriter(market, spread=DEF_SPREAD_BPS):
     """Vault sells one $1000-notional protected long (calls at floor) and one protected short (puts at ceiling)
     at L=10 every hour, holds to expiry, delta-hedges the aggregate on perps hourly (3.5 bps on traded notional,
     no funding). Hourly PnL is mark-to-market (liability revalued with the model at the vault's current trailing
@@ -244,8 +242,8 @@ def underwriter(market, spread=DEF_SPREAD_BPS, mode='time_value'):
     cs = q[ent] * P.put_price(S0, Ks[ent], HOLD * 3600, sig[ent], skew, skew)
     il = q[ent] * np.maximum(0, S0 - Kl[ent])
     is_ = q[ent] * np.maximum(0, Ks[ent] - S0)
-    cost_l[ent] = _cost(cl, il, UW_NOTIONAL, spread, mode)
-    cost_s[ent] = _cost(cs, is_, UW_NOTIONAL, spread, mode)
+    cost_l[ent] = _cost(cl, il, UW_NOTIONAL, spread)
+    cost_s[ent] = _cost(cs, is_, UW_NOTIONAL, spread)
     T = np.arange(VOLWIN, N)
     Lval = np.zeros(len(T))
     H = np.zeros(len(T))
@@ -263,7 +261,6 @@ def underwriter(market, spread=DEF_SPREAD_BPS, mode='time_value'):
         sg = sig[tt][:, None]
         qi = np.where(valid, q[Ic], 0.0)
         kl, ks = Kl[Ic], Ks[Ic]
-        args = (St, None, secs[None, :], sg, skew, skew)
         cp = P.call_price(St, kl, secs[None, :], sg, skew, skew)
         pp = P.put_price(St, ks, secs[None, :], sg, skew, skew)
         cd = P.call_delta(St, kl, secs[None, :], sg, skew, skew)

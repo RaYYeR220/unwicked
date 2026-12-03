@@ -49,8 +49,9 @@ const usd = (v: number) => `${v < 0 ? "-" : "+"}$${Math.abs(Math.round(v)).toLoc
 const rows: string[] = [];
 const notes: string[] = [];
 function row(label: string, value: string, definition: string) {
-  notes.push(`${notes.length + 1}. **${label}**: ${definition}`);
-  rows.push(`| ${label} [${notes.length}] | ${value} |`);
+  let n = notes.indexOf(definition) + 1;
+  if (n === 0) n = notes.push(definition);
+  rows.push(`| ${label} [${n}] | ${value} |`);
 }
 
 const P = "crypto_pooled";
@@ -73,7 +74,7 @@ const ann = num(underwriter, [...oos, "annualised_return_pct_of_capital"], label
 const dd = num(underwriter, [...oos, "max_drawdown_usd"], label);
 const pos = num(underwriter, [...oos, "pct_positive_weeks"], label);
 const uwDef = ["book", "hedge", "pnl", "capital_at_risk", "annualised", "weeks"]
-  .map((k) => String(dig(underwriter, ["definition", k], "underwriter.json")))
+  .map((k) => `${k}: ${String(dig(underwriter, ["definition", k], "underwriter.json"))}`)
   .join(" ");
 row(
   "Underwriter, 2025-26 out-of-sample (one $1,000 protected long and short per hour per market)",
@@ -89,7 +90,7 @@ const block = [
   "",
   "Definitions:",
   "",
-  ...notes,
+  ...notes.map((d, i) => `${i + 1}. ${d}`),
   END,
 ].join("\n");
 
