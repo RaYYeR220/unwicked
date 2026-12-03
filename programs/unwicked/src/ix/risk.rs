@@ -5,6 +5,18 @@ use crate::math::bs::VolParams;
 use crate::state::{Config, Market};
 use anchor_lang::prelude::*;
 
+/// +-25% step vs the stored value; a stored 0 means "first set", free.
+fn check_step(old: u64, new: u64) -> Result<()> {
+    if old > 0 {
+        let diff = new.abs_diff(old) as u128;
+        require!(
+            diff * BPS as u128 <= (old as u128) * SIGMA_MAX_STEP_BPS as u128,
+            UnwickedError::ParamStepTooLarge
+        );
+    }
+    Ok(())
+}
+
 pub fn handle_set_risk_params(
     ctx: Context<SetRiskParams>,
     vol: VolParams,
@@ -30,13 +42,16 @@ pub fn handle_set_risk_params(
         spread_bps <= MAX_SPREAD_BPS && min_fee_bps <= MAX_MIN_FEE_BPS,
         UnwickedError::ParamOutOfBounds
     );
-    let old = m.vol.sigma_atm_ppm;
-    if old > 0 && !is_admin {
-        let diff = new.abs_diff(old) as u128;
-        require!(
-            diff * BPS as u128 <= (old as u128) * SIGMA_MAX_STEP_BPS as u128,
-            UnwickedError::ParamStepTooLarge
-        );
+    require!(
+        vol.skew_put_ppm <= MAX_SKEW_PPM
+            && vol.skew_call_ppm <= MAX_SKEW_PPM
+            && funding_ppm_per_hour <= MAX_FUNDING_PPM_PER_HOUR,
+        UnwickedError::ParamOutOfBounds
+    );
+    if !is_admin {
+        check_step(m.vol.sigma_atm_ppm, new)?;
+        check_step(m.vol.skew_put_ppm, vol.skew_put_ppm)?;
+        check_step(m.vol.skew_call_ppm, vol.skew_call_ppm)?;
     }
     m.vol = vol;
     m.spread_bps = spread_bps;

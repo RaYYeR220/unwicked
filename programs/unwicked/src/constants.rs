@@ -21,6 +21,10 @@ pub const PARAMS_STALE_SECS: i64 = 10_800;
 pub const STRESS_CAP_BPS: u16 = 3_000;
 /// Max relative change of sigma_atm per update (bps), admin bypasses.
 pub const SIGMA_MAX_STEP_BPS: u64 = 2_500;
+/// Max skew slope (ppm) either side.
+pub const MAX_SKEW_PPM: u64 = 1_500_000;
+/// Max funding rate (ppm of notional per hour).
+pub const MAX_FUNDING_PPM_PER_HOUR: u64 = 500;
 
 // Capacity
 pub const MAX_LIVE_SERIES: usize = 4;

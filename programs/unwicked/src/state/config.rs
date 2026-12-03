@@ -1,3 +1,4 @@
+use crate::constants::MAX_MARKETS;
 use anchor_lang::prelude::*;
 
 #[account]
@@ -14,7 +15,7 @@ pub struct Config {
     pub params_stale_secs: i64,
     pub stress_cap_bps: u16,
     /// `Pubkey::default()` means empty slot.
-    pub markets: [Pubkey; 12],
+    pub markets: [Pubkey; MAX_MARKETS],
     pub market_count: u8,
     pub bump: u8,
 }

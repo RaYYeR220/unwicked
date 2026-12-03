@@ -69,6 +69,16 @@ fn new_env() -> Env {
     let risk = Keypair::new();
     svm.airdrop(&admin.pubkey(), 100_000_000_000).unwrap();
     svm.airdrop(&risk.pubkey(), 1_000_000_000).unwrap();
+    // make `admin` the upgrade authority of the (upgradeable) program
+    let pd = Pubkey::find_program_address(
+        &[unwicked::ID.as_ref()],
+        &anchor_lang::solana_program::bpf_loader_upgradeable::ID,
+    )
+    .0;
+    let mut pda_acc = svm.get_account(&pd).unwrap();
+    pda_acc.data[12] = 1; // Option::Some
+    pda_acc.data[13..45].copy_from_slice(admin.pubkey().as_ref());
+    svm.set_account(pd, pda_acc).unwrap();
     // fake classic-SPL USDC mint (6 dp)
     let usdc = Pubkey::new_unique();
     let mut data = vec![0u8; 82];
@@ -102,12 +112,23 @@ fn vol(atm: u64) -> VolParams {
 }
 
 fn init_config(env: &mut Env) -> Result<(), String> {
+    let admin = env.admin.insecure_clone();
+    init_config_as(env, &admin)
+}
+
+fn init_config_as(env: &mut Env, signer: &Keypair) -> Result<(), String> {
     let ix = Instruction {
         program_id: unwicked::ID,
         accounts: unwicked::accounts::InitConfig {
-            admin: env.admin.pubkey(),
+            admin: signer.pubkey(),
             config: pda(&[b"config"]),
             usdc_mint: env.usdc,
+            program: unwicked::ID,
+            program_data: Pubkey::find_program_address(
+                &[unwicked::ID.as_ref()],
+                &anchor_lang::solana_program::bpf_loader_upgradeable::ID,
+            )
+            .0,
             system_program: system_program::ID,
         }
         .to_account_metas(None),
@@ -124,8 +145,7 @@ fn init_config(env: &mut Env) -> Result<(), String> {
         }
         .data(),
     };
-    let admin = env.admin.insecure_clone();
-    send(env, &[ix], &[&admin])
+    send(env, &[ix], &[signer])
 }
 
 fn market_args(name: &str) -> AddMarketArgs {
@@ -148,7 +168,7 @@ fn market_args(name: &str) -> AddMarketArgs {
         sigma_max_ppm: 2_000_000,
         spread_bps: SPREAD_BPS,
         min_fee_bps: MIN_FEE_BPS,
-        funding_ppm_per_hour: 10_000,
+        funding_ppm_per_hour: 400,
     }
 }
 
@@ -174,6 +194,16 @@ fn add_market(env: &mut Env, name: &str) -> Result<(), String> {
 }
 
 fn set_risk(env: &mut Env, signer: &Keypair, name: &str, atm: u64) -> Result<(), String> {
+    set_risk_full(env, signer, name, vol(atm), 400)
+}
+
+fn set_risk_full(
+    env: &mut Env,
+    signer: &Keypair,
+    name: &str,
+    v: VolParams,
+    funding: u64,
+) -> Result<(), String> {
     let ix = Instruction {
         program_id: unwicked::ID,
         accounts: unwicked::accounts::SetRiskParams {
@@ -183,10 +213,10 @@ fn set_risk(env: &mut Env, signer: &Keypair, name: &str, atm: u64) -> Result<(),
         }
         .to_account_metas(None),
         data: unwicked::instruction::SetRiskParams {
-            vol: vol(atm),
+            vol: v,
             spread_bps: 200,
             min_fee_bps: 5,
-            funding_ppm_per_hour: 10_000,
+            funding_ppm_per_hour: funding,
         }
         .data(),
     };
@@ -308,4 +338,64 @@ fn init_vault_creates_accounts() {
     let vusdc = env.svm.get_account(&pda(&[b"vault-usdc"])).unwrap();
     assert_eq!(vusdc.owner, anchor_spl::token::ID);
     assert_eq!(&vusdc.data[32..64], pda(&[b"vault"]).as_ref());
+}
+
+#[test]
+fn init_config_requires_upgrade_authority() {
+    let mut env = new_env();
+    let stranger = Keypair::new();
+    env.svm.airdrop(&stranger.pubkey(), 10_000_000_000).unwrap();
+    expect_err(
+        init_config_as(&mut env, &stranger),
+        UnwickedError::Unauthorized,
+    );
+    init_config(&mut env).unwrap();
+}
+
+#[test]
+fn risk_params_skew_and_funding() {
+    let mut env = new_env();
+    init_config(&mut env).unwrap();
+    add_market(&mut env, "BTC").unwrap();
+    let risk = env.risk.insecure_clone();
+    let admin = env.admin.insecure_clone();
+    let v = |put, call| VolParams {
+        sigma_atm_ppm: 500_000,
+        skew_put_ppm: put,
+        skew_call_ppm: call,
+    };
+    // bounds (admin too)
+    expect_err(
+        set_risk_full(&mut env, &admin, "BTC", v(1_500_001, 50_000), 0),
+        UnwickedError::ParamOutOfBounds,
+    );
+    expect_err(
+        set_risk_full(&mut env, &admin, "BTC", v(100_000, 1_500_001), 0),
+        UnwickedError::ParamOutOfBounds,
+    );
+    expect_err(
+        set_risk_full(&mut env, &risk, "BTC", v(100_000, 50_000), 501),
+        UnwickedError::ParamOutOfBounds,
+    );
+    // step: stored put 100_000, call 50_000
+    expect_err(
+        set_risk_full(&mut env, &risk, "BTC", v(130_000, 50_000), 500),
+        UnwickedError::ParamStepTooLarge,
+    );
+    expect_err(
+        set_risk_full(&mut env, &risk, "BTC", v(100_000, 65_000), 500),
+        UnwickedError::ParamStepTooLarge,
+    );
+    set_risk_full(&mut env, &risk, "BTC", v(120_000, 60_000), 500).unwrap();
+    // admin bypasses the step
+    set_risk_full(&mut env, &admin, "BTC", v(200_000, 100_000), 500).unwrap();
+    assert_eq!(load_market(&env, "BTC").vol.skew_put_ppm, 200_000);
+}
+
+#[test]
+fn bad_market_inputs_rejected() {
+    let mut env = new_env();
+    init_config(&mut env).unwrap();
+    // lowercase symbol
+    expect_err(add_market(&mut env, "btc"), UnwickedError::ParamOutOfBounds);
 }

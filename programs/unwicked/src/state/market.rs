@@ -1,3 +1,4 @@
+use crate::constants::MAX_LIVE_SERIES;
 use crate::math::bs::VolParams;
 use anchor_lang::prelude::*;
 
@@ -31,6 +32,6 @@ pub struct Market {
     pub funding_ppm_per_hour: u64,
     pub params_ts: i64,
     /// `Pubkey::default()` means empty slot.
-    pub live_series: [Pubkey; 4],
+    pub live_series: [Pubkey; MAX_LIVE_SERIES],
     pub bump: u8,
 }

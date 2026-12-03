@@ -87,9 +87,24 @@ fn check_limits(
     Ok(())
 }
 
+/// Non-empty ASCII uppercase/digits, then zero padding only.
+pub fn valid_symbol(s: &[u8; 16]) -> bool {
+    let n = s.iter().position(|&b| b == 0).unwrap_or(s.len());
+    n > 0
+        && s[..n]
+            .iter()
+            .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
+        && s[n..].iter().all(|&b| b == 0)
+}
+
 pub fn handle_init_config(ctx: Context<InitConfig>, p: InitConfigParams) -> Result<()> {
     require!(
-        p.stress_cap_bps as u64 <= BPS && p.params_stale_secs > 0,
+        p.stress_cap_bps > 0
+            && p.stress_cap_bps as u64 <= BPS
+            && p.params_stale_secs > 0
+            && p.mark_fresh_slots > 0
+            && p.cache_fresh_slots > 0
+            && p.nav_fresh_slots > 0,
         UnwickedError::ParamOutOfBounds
     );
     let c = &mut ctx.accounts.config;
@@ -167,7 +182,8 @@ pub fn handle_init_vault(ctx: Context<InitVault>) -> Result<()> {
 }
 
 pub fn handle_add_market(ctx: Context<AddMarket>, a: AddMarketArgs) -> Result<()> {
-    require!(a.symbol[0] != 0, UnwickedError::ParamOutOfBounds);
+    require!(valid_symbol(&a.symbol), UnwickedError::ParamOutOfBounds);
+    require!(a.tick_size > 0, UnwickedError::ParamOutOfBounds);
     check_limits(
         a.max_lev,
         a.spacing_bps,
@@ -178,6 +194,12 @@ pub fn handle_add_market(ctx: Context<AddMarket>, a: AddMarketArgs) -> Result<()
     )?;
     require!(
         a.vol.sigma_atm_ppm >= a.sigma_min_ppm && a.vol.sigma_atm_ppm <= a.sigma_max_ppm,
+        UnwickedError::ParamOutOfBounds
+    );
+    require!(
+        a.vol.skew_put_ppm <= MAX_SKEW_PPM
+            && a.vol.skew_call_ppm <= MAX_SKEW_PPM
+            && a.funding_ppm_per_hour <= MAX_FUNDING_PPM_PER_HOUR,
         UnwickedError::ParamOutOfBounds
     );
     require!(
@@ -273,6 +295,11 @@ pub struct InitConfig<'info> {
     )]
     pub config: Account<'info, Config>,
     pub usdc_mint: Account<'info, UsdcMint>,
+    /// This program; its upgrade authority is the only party allowed to init.
+    #[account(constraint = program.programdata_address()? == Some(program_data.key()) @ UnwickedError::Unauthorized)]
+    pub program: Program<'info, crate::program::Unwicked>,
+    #[account(constraint = program_data.upgrade_authority_address == Some(admin.key()) @ UnwickedError::Unauthorized)]
+    pub program_data: Account<'info, ProgramData>,
     pub system_program: Program<'info, System>,
 }
 
@@ -369,4 +396,28 @@ pub struct SetPaused<'info> {
         has_one = admin @ UnwickedError::Unauthorized,
     )]
     pub config: Account<'info, Config>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::valid_symbol;
+
+    fn s(x: &[u8]) -> [u8; 16] {
+        let mut a = [0u8; 16];
+        a[..x.len()].copy_from_slice(x);
+        a
+    }
+
+    #[test]
+    fn symbol_rules() {
+        assert!(valid_symbol(&s(b"BTC")));
+        assert!(valid_symbol(&s(b"SOL2")));
+        assert!(valid_symbol(&[b'A'; 16]));
+        assert!(!valid_symbol(&[0u8; 16]));
+        assert!(!valid_symbol(&s(b"btc")));
+        assert!(!valid_symbol(&s(b"BT-C")));
+        let mut a = s(b"BTC");
+        a[5] = b'X';
+        assert!(!valid_symbol(&a));
+    }
 }
