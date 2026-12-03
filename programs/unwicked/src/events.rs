@@ -100,3 +100,25 @@ pub struct Withdrawn {
     pub nav_usdc: u64,
     pub share_supply: u64,
 }
+
+#[event]
+pub struct Bought {
+    pub series: Pubkey,
+    pub idx: i16,
+    pub side: u8,
+    pub qty: u64,
+    pub cost: u64,
+    pub model: u64,
+    pub mark: u128,
+}
+
+#[event]
+pub struct Closed {
+    pub series: Pubkey,
+    pub idx: i16,
+    pub side: u8,
+    pub qty: u64,
+    pub proceeds: u64,
+    pub model: u64,
+    pub mark: u128,
+}

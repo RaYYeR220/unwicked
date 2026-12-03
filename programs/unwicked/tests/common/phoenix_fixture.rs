@@ -401,7 +401,7 @@ pub fn add_market_mapped_ix(
         },
         sigma_min_ppm: 100_000,
         sigma_max_ppm: 3_000_000,
-        spread_bps: SPREAD_BPS,
+        spread_bps: DEFAULT_SPREAD_BPS,
         min_fee_bps: MIN_FEE_BPS,
         funding_ppm_per_hour: 100,
     };

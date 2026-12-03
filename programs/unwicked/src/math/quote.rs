@@ -1,7 +1,8 @@
 //! Strike grid, leverage bounds, quote and payoff math (USDC = 6 decimals,
 //! qty = 1e-8 underlying, prices FP = 1e12; `qty * p_fp / 1e14` is USDC).
 //!
-//! Quote recipe: `intrinsic = model_value_usdc(side, s, k, 0, qty)`,
+//! Quote recipe: `(model, intrinsic) = model_and_intrinsic(side, s, k, w, qty)`
+//! (intrinsic is the model at `w = 0`, same side, strike and qty),
 //! `time_value = model.saturating_sub(intrinsic)`;
 //! `ask = model + ceil(tv*spread/1e4) + ceil(notional*min_fee/1e4) + funding`;
 //! `bid = model - ceil(tv*spread/1e4) - ceil(notional*min_fee/1e4)` (min 0).
@@ -136,8 +137,34 @@ pub fn model_value_usdc(side: Side, s: u128, k: u128, w: u128, qty: u64) -> Resu
     )?)
 }
 
-/// time_value = model.saturating_sub(intrinsic), where `intrinsic` is
-/// `model_value_usdc(side, s, k, 0, qty)` (floor-rounded). The spread applies
+/// `(model, intrinsic)` of `qty` at one strike and side: the model value at
+/// total variance `w`, and the same function at `w = 0`. Ask, bid and every
+/// incremental series-cache update take both from here, so the intrinsic
+/// can't come from another strike, side or qty.
+///
+/// `s == 0` (the stress leg of a 100% gap down) is the limit the series
+/// cache uses: the call is worth 0 and the put pays K, at any `w`.
+pub fn model_and_intrinsic(side: Side, s: u128, k: u128, w: u128, qty: u64) -> Result<(u64, u64)> {
+    if s == 0 {
+        let v = match side {
+            Side::Long => 0,
+            Side::Short => notional_usdc(qty, k, Rounding::Floor)?,
+        };
+        return Ok((v, v));
+    }
+    Ok((
+        model_value_usdc(side, s, k, w, qty)?,
+        model_value_usdc(side, s, k, 0, qty)?,
+    ))
+}
+
+/// USDC value of `qty` at `price_fp`: qty * price / 1e14, rounded `r`.
+pub fn notional_usdc(qty: u64, price_fp: u128, r: Rounding) -> Result<u64> {
+    to_u64(mul_div(qty as u128, price_fp, QTY_PRICE_TO_USDC, r)?)
+}
+
+/// time_value = model.saturating_sub(intrinsic), both from
+/// `model_and_intrinsic` (floor-rounded). The spread applies
 /// to the time value only, the min fee to the notional.
 /// ask = model + ceil(time_value * spread / 1e4) + ceil(notional * min_fee / 1e4)
 /// + funding add-on. Saturates at u64::MAX.
@@ -375,5 +402,76 @@ mod tests {
         let big = 200_000 * FP;
         let v = model_value_usdc(Side::Long, big, 190_000 * FP, FP / 100, 500_000_000).unwrap();
         assert!(v >= 50_000_000_000 && v < 100_000_000_000);
+    }
+
+    /// The pair the quotes and the series cache share: model at `w`,
+    /// intrinsic at `w = 0`, both equal to the cache's per-side valuation
+    /// (`strike_eval` mid, `pair_at` at shocked spots with the same `w`).
+    #[test]
+    fn model_and_intrinsic_match_the_cache_convention() {
+        use crate::math::bs::{pair_at, strike_eval, VolParams};
+        let vol = VolParams {
+            sigma_atm_ppm: 600_000,
+            skew_put_ppm: 100_000,
+            skew_call_ppm: 50_000,
+        };
+        let floor = |q: u64, p: u128| {
+            mul_div(q as u128, p, QTY_PRICE_TO_USDC, Rounding::Floor).unwrap() as u64
+        };
+        for s in [150 * FP, 65_000 * FP, 3 * FP / 2] {
+            for kr in [50u128, 80, 95, 100, 105, 120, 150] {
+                let k = s * kr / 100;
+                for secs in [0i64, 600, 86_400, 7 * 86_400] {
+                    for qty in [1u64, 150, 100_000_000, 12_345_678_901] {
+                        let (w, mid) = strike_eval(&vol, s, k, secs, 0, false).unwrap();
+                        for (side, price, intr) in [
+                            (Side::Long, mid.call, s.saturating_sub(k)),
+                            (Side::Short, mid.put, k.saturating_sub(s)),
+                        ] {
+                            let (m, i) = model_and_intrinsic(side, s, k, w, qty).unwrap();
+                            assert_eq!(m, floor(qty, price));
+                            assert_eq!(i, floor(qty, intr));
+                            assert_eq!(i, model_value_usdc(side, s, k, 0, qty).unwrap());
+                            assert!(i <= m);
+                            // a shocked spot with the mid's w is the cache's stress leg
+                            let up = s * 115 / 100;
+                            let e = pair_at(up, k, w).unwrap();
+                            let leg = match side {
+                                Side::Long => e.call,
+                                Side::Short => e.put,
+                            };
+                            let (m_up, _) = model_and_intrinsic(side, up, k, w, qty).unwrap();
+                            assert_eq!(m_up, floor(qty, leg));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn model_and_intrinsic_at_zero_spot() {
+        // 100% gap down: the call is worthless, the put pays K, any w
+        let k = 135 * FP;
+        assert_eq!(
+            model_and_intrinsic(Side::Long, 0, k, FP / 10, 300_000_000).unwrap(),
+            (0, 0)
+        );
+        assert_eq!(
+            model_and_intrinsic(Side::Short, 0, k, FP / 10, 300_000_000).unwrap(),
+            (405_000_000, 405_000_000)
+        );
+    }
+
+    #[test]
+    fn notional_rounding() {
+        // 1.5e-6 SOL at $1: 1.5 micro-USDC
+        assert_eq!(notional_usdc(150, FP, Rounding::Floor).unwrap(), 1);
+        assert_eq!(notional_usdc(150, FP, Rounding::Ceil).unwrap(), 2);
+        assert_eq!(
+            notional_usdc(100_000_000, 150 * FP, Rounding::Floor).unwrap(),
+            150_000_000
+        );
+        assert!(notional_usdc(u64::MAX, u128::MAX / 2, Rounding::Floor).is_err());
     }
 }

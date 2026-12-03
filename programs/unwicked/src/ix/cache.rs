@@ -88,11 +88,19 @@ fn to_u64(x: u128) -> Result<u64> {
     u64::try_from(x).map_err(|_| overflow())
 }
 
+/// The stress spots `(S * (1 + gap), S * (1 - gap))`, each floored; a gap of
+/// 100% or more takes the down leg to 0.
+pub fn shocked_marks(s: u128, gap_bps: u16) -> Result<(u128, u128)> {
+    let gap = gap_bps as u128;
+    Ok((
+        mul_div(s, BPS as u128 + gap, BPS, Rounding::Floor)?,
+        mul_div(s, (BPS as u128).saturating_sub(gap), BPS, Rounding::Floor)?,
+    ))
+}
+
 pub fn compute_series_cache(slots: &[StrikeSlot], p: &CacheParams) -> Result<SeriesCache> {
     let s = p.mark_fp;
-    let gap = p.gap_bps as u128;
-    let s_up = mul_div(s, BPS as u128 + gap, BPS, Rounding::Floor)?;
-    let s_down = mul_div(s, (BPS as u128).saturating_sub(gap), BPS, Rounding::Floor)?;
+    let (s_up, s_down) = shocked_marks(s, p.gap_bps)?;
     let (mut liability, mut up, mut down) = (0u128, 0u128, 0u128);
     let mut delta: i128 = 0;
     let add = |acc: u128, v: u128| acc.checked_add(v).ok_or_else(overflow);

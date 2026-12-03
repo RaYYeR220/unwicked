@@ -39,9 +39,10 @@ pub const MAX_STRIKE_SLOTS: usize = 16;
 pub const STRIKE_IDX_MAX: i16 = 200;
 
 // Pricing / fees
-pub const SPREAD_BPS: u16 = 200;
+/// Default spread on the option's time value (`add_market` callers pass it).
+pub const DEFAULT_SPREAD_BPS: u16 = 2_000;
 pub const MIN_FEE_BPS: u16 = 5;
-pub const MAX_SPREAD_BPS: u16 = 2_000;
+pub const MAX_SPREAD_BPS: u16 = 5_000;
 pub const MAX_MIN_FEE_BPS: u16 = 100;
 pub const MAX_SLIPPAGE_BPS: u16 = 1_000;
 pub const BPS: u64 = 10_000;
@@ -50,6 +51,9 @@ pub const USDC_DECIMALS: u8 = 6;
 /// $1 in micro-USDC.
 pub const MIN_NOTIONAL_USDC: u64 = 1_000_000;
 pub const MAX_LEVERAGE: u8 = 50;
+/// Leverage cap of weekly and event series (daily series use the market's
+/// `max_lev`): a longer horizon at high leverage costs most of the margin.
+pub const MAX_LEVERAGE_LONG_SERIES: u8 = 10;
 
 // Settlement
 pub const SETTLE_WINDOW_SECS: i64 = 300;

@@ -167,7 +167,7 @@ fn market_args(name: &str) -> AddMarketArgs {
         vol: vol(500_000),
         sigma_min_ppm: 100_000,
         sigma_max_ppm: 2_000_000,
-        spread_bps: SPREAD_BPS,
+        spread_bps: DEFAULT_SPREAD_BPS,
         min_fee_bps: MIN_FEE_BPS,
         funding_ppm_per_hour: 400,
     }
@@ -439,4 +439,56 @@ fn init_hedger_admin_only() {
         v.hedger_bump,
         Pubkey::find_program_address(&[b"hedger"], &unwicked::ID).1
     );
+}
+
+#[test]
+fn spread_cap_is_5000_bps() {
+    assert_eq!(DEFAULT_SPREAD_BPS, 2_000);
+    let mut env = new_env();
+    init_config(&mut env).unwrap();
+    let admin = env.admin.insecure_clone();
+    let add = |env: &mut Env, name: &str, spread: u16| {
+        let mut args = market_args(name);
+        args.spread_bps = spread;
+        let ix = Instruction {
+            program_id: unwicked::ID,
+            accounts: unwicked::accounts::AddMarket {
+                admin: admin.pubkey(),
+                config: pda(&[b"config"]),
+                market: pda(&[b"market", &args.symbol]),
+                system_program: system_program::ID,
+            }
+            .to_account_metas(None),
+            data: unwicked::instruction::AddMarket { args }.data(),
+        };
+        send(env, &[ix], &[&admin])
+    };
+    expect_err(add(&mut env, "BTC", 5_001), UnwickedError::ParamOutOfBounds);
+    add(&mut env, "BTC", 5_000).unwrap();
+    assert_eq!(load_market(&env, "BTC").spread_bps, 5_000);
+
+    let risk = env.risk.insecure_clone();
+    let set = |env: &mut Env, spread: u16| {
+        let ix = Instruction {
+            program_id: unwicked::ID,
+            accounts: unwicked::accounts::SetRiskParams {
+                signer: risk.pubkey(),
+                config: pda(&[b"config"]),
+                market: pda(&[b"market", &sym("BTC")]),
+            }
+            .to_account_metas(None),
+            data: unwicked::instruction::SetRiskParams {
+                vol: vol(500_000),
+                spread_bps: spread,
+                min_fee_bps: 5,
+                funding_ppm_per_hour: 0,
+            }
+            .data(),
+        };
+        send(env, &[ix], &[&risk])
+    };
+    expect_err(set(&mut env, 5_001), UnwickedError::ParamOutOfBounds);
+    set(&mut env, 2_000).unwrap();
+    set(&mut env, 5_000).unwrap();
+    assert_eq!(load_market(&env, "BTC").spread_bps, 5_000);
 }

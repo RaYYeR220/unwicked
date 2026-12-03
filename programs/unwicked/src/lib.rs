@@ -19,6 +19,7 @@ pub use ix::hedge::*;
 pub use ix::mint::*;
 pub use ix::risk::*;
 pub use ix::series::*;
+pub use ix::trade::*;
 pub use ix::vault::*;
 
 declare_id!("uWeaZE11ceKe4bGXEYf8iLDVEWLQsczn3U7mHA7LKyG");
@@ -209,6 +210,29 @@ pub mod unwicked {
 
     pub fn withdraw(ctx: Context<Withdraw>, shares: u64, min_usdc: u64) -> Result<()> {
         ix::vault::handle_withdraw(ctx, shares, min_usdc)
+    }
+
+    /// Buy `qty` protected tokens of (series, strike, side) at the ask; the
+    /// whole cost (margin + fee) is paid up front.
+    pub fn buy(
+        ctx: Context<Buy>,
+        strike_idx: i16,
+        side: Side,
+        qty: u64,
+        max_cost_usdc: u64,
+    ) -> Result<()> {
+        ix::trade::handle_buy(ctx, strike_idx, side, qty, max_cost_usdc)
+    }
+
+    /// Sell `qty` protected tokens back to the vault at the bid (burned).
+    pub fn close(
+        ctx: Context<Close>,
+        strike_idx: i16,
+        side: Side,
+        qty: u64,
+        min_proceeds_usdc: u64,
+    ) -> Result<()> {
+        ix::trade::handle_close(ctx, strike_idx, side, qty, min_proceeds_usdc)
     }
 
     pub fn set_risk_params(
