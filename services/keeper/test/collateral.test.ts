@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { Side, type Series } from "@unwicked/sdk";
 import {
-  USDC, decideCollateral, decimalToMicro, expectedPayouts24h, parseTraderState, seriesIntrinsicUsdc, usageBps, type CollateralInput, type SubState,
+  USDC, LIQUIDITY_WARNING, decideCollateral, decimalToMicro, expectedPayouts24h, parseTraderState, seriesIntrinsicUsdc, usageBps, type CollateralInput, type SubState,
 } from "../src/collateral.js";
 
 const u = (n: number) => BigInt(Math.round(n * 1_000_000));
@@ -50,11 +50,11 @@ describe("collateral policy", () => {
   });
 
   it("brings USDC home when idle is below the next 24 h of payouts + $20", () => {
-    // idle 100, pending 40, intrinsic 300 -> needs 360; short 260; headroom of 1000/450 down to 50% usage = 1000 - 900 = 100
-    const d = decideCollateral(input({ vaultUsdc: u(100), pendingPayouts: u(40), intrinsicUsdc: u(300) }));
+    // idle 100, pending 40, intrinsic 300 -> needs 360, short 260; sub at 30% usage can free 1000 - ceil(300/0.45) = 333
+    const d = decideCollateral(input({ vaultUsdc: u(100), pendingPayouts: u(40), intrinsicUsdc: u(300), subs: [sub(0, 1_000, 300)] }));
     expect(d.needIdleUsdc).toBe(u(360));
-    expect(d.moves).toEqual([{ toPhoenix: false, sub: 0, amount: u(100), reason: "liquidity" }]);
-    expect(d.notes.join(" ")).toMatch(/liquidity short by 160000000/);
+    expect(d.moves).toEqual([{ toPhoenix: false, sub: 0, amount: u(260), reason: "liquidity" }]);
+    expect(d.warnings).toEqual([]);
   });
 
   it("never asks Phoenix again while an earlier withdrawal is queued", () => {
@@ -85,14 +85,17 @@ describe("collateral policy", () => {
     expect(new Set(d.moves.map((m) => m.sub)).size).toBe(d.moves.length);
   });
 
-  it("a liquidity withdrawal never leaves a subaccount above 50% usage", () => {
-    const d = decideCollateral(input({ vaultUsdc: 0n, intrinsicUsdc: u(10_000), subs: [sub(0, 1_200, 500), sub(2, 200, 0)] }));
+  it("a liquidity withdrawal never leaves a subaccount above TARGET usage", () => {
+    const d = decideCollateral(input({ vaultUsdc: 0n, intrinsicUsdc: u(10_000), subs: [sub(0, 1_200, 400), sub(2, 200, 0)] }));
     const w = d.moves.filter((m) => !m.toPhoenix);
-    // sub 0 headroom: 1200 - ceil(500/0.5) = 200 (usage 50% after); sub 2 headroom: 200 - 25 = 175
-    expect(w.find((m) => m.sub === 0)!.amount).toBe(u(200));
-    expect(usageBps(sub(0, 1_000, 500))).toBe(5_000n);
-    expect(decideCollateral(input({ vaultUsdc: 0n, intrinsicUsdc: u(10_000), subs: [sub(0, 1_000, 500)] })).moves).toEqual([]);
+    // sub 0 gives 1200 - ceil(400/0.45) = 1200 - 888.89 = 311.11 (usage 45% after); sub 2 gives 200 - 25 = 175
+    expect(w.find((m) => m.sub === 0)!.amount).toBe(1_200_000_000n - 888_888_889n);
     expect(w.find((m) => m.sub === 2)!.amount).toBe(u(175));
+    // a subaccount at or above TARGET gives nothing, and the shortfall is a warning
+    const stuck = decideCollateral(input({ vaultUsdc: 0n, intrinsicUsdc: u(10_000), subs: [sub(0, 1_000, 450), sub(3, 1_000, 520)] }));
+    expect(stuck.moves).toEqual([]);
+    expect(stuck.warnings).toEqual([LIQUIDITY_WARNING]);
+    expect(LIQUIDITY_WARNING).toMatch(/cannot free funds without breaching margin target/);
   });
 });
 
@@ -153,114 +156,69 @@ describe("Phoenix REST parsing", () => {
   });
 });
 
-describe("hysteresis", () => {
-  const NOW = 10_000_000;
-  it("never withdraws from a subaccount topped up in the last 30 minutes, then may", () => {
-    const base = input({ vaultUsdc: 0n, intrinsicUsdc: u(500), subs: [sub(0, 2_000, 400)], nowMs: NOW });
-    expect(decideCollateral({ ...base, recentTopUps: [{ sub: 0, atMs: NOW - 29 * 60_000, amount: u(100) }] }).moves).toEqual([]);
-    expect(decideCollateral({ ...base, recentTopUps: [{ sub: 0, atMs: NOW - 31 * 60_000, amount: u(100) }] }).moves).toHaveLength(1);
-    // the margin-low excess withdrawal respects the cooldown too
-    const low = input({ subs: [sub(0, 1_000, 100)], nowMs: NOW });
-    expect(decideCollateral({ ...low, recentTopUps: [{ sub: 0, atMs: NOW - 60_000, amount: 1n }] }).moves).toEqual([]);
-  });
 
-  it("a shortfall that is only the margin top-up is not pulled back, in the same cycle or the next", () => {
-    // vault 700 (need 20), margin 700/1000 wants +555.56 -> idle 144 >= need 20: fine
-    // make the top-up push idle under the need: need = 20 + 200 intrinsic = 220, idle after = 700 - 555.56 = 144.44 < 220
-    const d = decideCollateral(input({ vaultUsdc: u(700), intrinsicUsdc: u(200), subs: [sub(0, 1_000, 700), sub(3, 2_000, 800)], nowMs: NOW }));
-    expect(d.moves.map((m) => [m.sub, m.toPhoenix])).toEqual([[0, true]]); // sub 3 has headroom but is not drained for the top-up
-    // next cycle: the top-up is recorded; idle is still short by exactly what was moved
-    const next = decideCollateral(input({
-      vaultUsdc: u(144.444444), intrinsicUsdc: u(200), subs: [sub(0, 1_555, 700), sub(3, 2_000, 800)], nowMs: NOW + 60_000,
-      recentTopUps: [{ sub: 0, atMs: NOW, amount: 555_555_556n }],
-    }));
-    expect(next.moves).toEqual([]);
-    // a genuine shortfall beyond the recorded top-up is still served: need 220, idle 44, top-up 100 -> 76 to bring home
-    const more = decideCollateral(input({
-      vaultUsdc: u(44), intrinsicUsdc: u(200), subs: [sub(0, 1_555, 700), sub(3, 2_000, 800)], nowMs: NOW + 60_000,
-      recentTopUps: [{ sub: 0, atMs: NOW, amount: u(100) }],
-    }));
-    expect(more.moves).toEqual([{ toPhoenix: false, sub: 3, amount: u(76), reason: "liquidity" }]);
-  });
-
-  it("10 cycles with small margin drift: no reverse move, bounded total moved", () => {
-    // closed loop: the vault holds 600, Phoenix sub 0 has equity 1000, margin drifts up ~1% a cycle and the next
-    // 24 h of payouts need 580 idle. The pre-fix policy topped up to 45% then withdrew back to 60% every cycle.
-    let vault = u(600);
-    let equity = u(1_000);
-    let margin = u(560);
-    const topUps: { sub: number; atMs: number; amount: bigint }[] = [];
-    const log: string[] = [];
-    let moved = 0n;
-    for (let c = 0; c < 10; c++) {
-      const now = 1_000_000 + c * 60_000;
-      margin += u(c % 3 === 0 ? 8 : -3); // small drift both ways
-      const d = decideCollateral({
-        vaultUsdc: vault, pendingPayouts: u(40), intrinsicUsdc: u(520), pendingPhoenixWithdraw: 0n,
-        subs: [{ sub: 0, equityUsdc: equity, marginUsedUsdc: margin }], recentTopUps: topUps, nowMs: now,
-      });
-      for (const m of d.moves) {
-        log.push(`${c}:${m.toPhoenix ? "in" : "out"}`);
-        moved += m.amount;
-        if (m.toPhoenix) { vault -= m.amount; equity += m.amount; topUps.push({ sub: m.sub, atMs: now, amount: m.amount }); }
-        else { vault += m.amount; equity -= m.amount; }
-      }
-    }
-    expect(log.filter((l) => l.endsWith(":out"))).toEqual([]); // never a reverse move
-    expect(log.filter((l) => l.endsWith(":in")).length).toBeLessThanOrEqual(2);
-    expect(moved).toBeLessThanOrEqual(u(1_000)); // bounded: one top-up of ~0.55 x margin, not 0.55 x margin x cycles
-    expect(usageBps({ sub: 0, equityUsdc: equity, marginUsedUsdc: margin })).toBeLessThanOrEqual(6_000n);
-  });
-
-  it("the attribution outlives the cooldown: 120 cycles of a persistent shortfall never pull the top-up back", () => {
-    // need = 20 + 800 intrinsic = 820, vault 700: the first cycle tops up 555.56 (idle 144 < need), so the shortfall
-    // (676) persists for good. Past minute 30 the cooldown is over but the top-up is still attributed.
-    let vault = u(700);
-    let equity = u(1_000);
-    let margin = u(700);
-    let topUps: { sub: number; atMs: number; amount: bigint }[] = [];
+describe("target band (hysteresis by construction)", () => {
+  const apply = (state: { vault: bigint; equity: bigint }, d: ReturnType<typeof decideCollateral>) => {
     let inbound = 0n;
-    for (let c = 0; c < 120; c++) {
-      const now = 5_000_000 + c * 60_000;
-      margin += 200_000n; // +$0.20 a cycle
-      const d = decideCollateral({
-        vaultUsdc: vault, pendingPayouts: 0n, intrinsicUsdc: u(800), pendingPhoenixWithdraw: 0n,
-        subs: [{ sub: 0, equityUsdc: equity, marginUsedUsdc: margin }], recentTopUps: topUps, nowMs: now,
-      });
-      const sent: typeof topUps = [];
-      for (const m of d.moves) {
-        expect(m.toPhoenix, `cycle ${c}`).toBe(true);
-        vault -= m.amount;
-        equity += m.amount;
-        inbound += m.amount;
-        sent.push({ sub: m.sub, atMs: now, amount: m.amount });
-      }
-      topUps = [...d.topUps, ...sent];
-      expect(topUps.reduce((a, t) => a + t.amount, 0n), `cycle ${c}`).toBeGreaterThan(0n);
+    let outbound = 0n;
+    for (const m of d.moves) {
+      if (m.toPhoenix) { state.vault -= m.amount; state.equity += m.amount; inbound += m.amount; }
+      else { state.vault += m.amount; state.equity -= m.amount; outbound += m.amount; }
     }
-    expect(inbound).toBeLessThan(u(600)); // one top-up, not one per cycle
-    expect(topUps.reduce((a, t) => a + t.amount, 0n)).toBe(inbound); // still held, undiminished
+    return { inbound, outbound };
+  };
+
+  it("the exact-target top-up reads as inside the band and nothing takes it back (fixture equity 1_555.555556 included)", () => {
+    // margin 700 needs equity ceil(700/0.45) = 1555.555556 (micro: 1_555_555_556) to be at or under 45%
+    const equity = 1_000_000_000n + 555_555_556n;
+    const after = decideCollateral(input({ vaultUsdc: u(144.444444), pendingPayouts: 0n, intrinsicUsdc: u(800), subs: [{ sub: 0, equityUsdc: equity, marginUsedUsdc: u(700) }] }));
+    expect(after.moves).toEqual([]); // idle 144 < need 820 but the sub is at target: no liquidity withdrawal
+    expect(after.warnings).toEqual([LIQUIDITY_WARNING]);
+    // and the top-up itself lands exactly there
+    const top = decideCollateral(input({ vaultUsdc: u(700), intrinsicUsdc: u(800), subs: [sub(0, 1_000, 700)] }));
+    expect(top.moves).toEqual([{ toPhoenix: true, sub: 0, amount: 555_555_556n, reason: "margin-high" }]);
   });
 
-  it("the attribution is released once the shortfall clears (idle recovers) or the margin no longer needs the top-up", () => {
-    const held = [{ sub: 0, atMs: 1_000, amount: u(555) }];
-    const now = 1_000 + 90 * 60_000;
-    const common = { pendingPayouts: 0n, intrinsicUsdc: u(800), pendingPhoenixWithdraw: 0n, nowMs: now };
-    // shortfall 676 -> held in full
-    expect(decideCollateral(input({ ...common, vaultUsdc: u(144), subs: [sub(0, 1_555, 700)], recentTopUps: held })).topUps).toEqual(held);
-    // idle recovers to 780 (shortfall 40): the held amount falls to the shortfall, oldest first
-    const part = decideCollateral(input({ ...common, vaultUsdc: u(780), subs: [sub(0, 1_555, 700)], recentTopUps: held })).topUps;
-    expect(part.map((t) => t.amount)).toEqual([u(40)]);
-    // idle at need or above: nothing held (and, past the cooldown, no entry left)
-    expect(decideCollateral(input({ ...common, vaultUsdc: u(900), subs: [sub(0, 1_555, 700)], recentTopUps: held })).topUps).toEqual([]);
-    // margin usage fell below the target: the top-up is no longer needed for margin, so it may be pulled back
-    const freed = decideCollateral(input({ ...common, vaultUsdc: u(144), subs: [sub(0, 1_555, 500), sub(3, 1_000, 500)], recentTopUps: held }));
-    expect(freed.topUps).toEqual([]);
-    expect(freed.moves.some((m) => !m.toPhoenix && m.sub === 0)).toBe(true);
-    // inside the cooldown a released entry still blocks withdrawals from its subaccount
-    const fresh = [{ sub: 0, atMs: now - 60_000, amount: u(555) }];
-    const cool = decideCollateral(input({ ...common, vaultUsdc: u(144), subs: [sub(0, 1_555, 500)], recentTopUps: fresh }));
-    expect(cool.topUps.map((t) => t.amount)).toEqual([0n]);
-    expect(cool.moves).toEqual([]);
+  it("200 cycles after an exact-target top-up, with no drift and with drift both ways: no reverse move, bounded total", () => {
+    for (const drift of [() => 0n, (c: number) => (c % 2 ? 150_000n : -150_000n), (c: number) => BigInt(((c * 7919) % 11) - 5) * 100_000n]) {
+      const st = { vault: u(700), equity: u(1_000) };
+      let margin = u(700);
+      let inbound = 0n;
+      let outbound = 0n;
+      for (let c = 0; c < 200; c++) {
+        margin += drift(c);
+        const r = apply(st, decideCollateral(input({ vaultUsdc: st.vault, intrinsicUsdc: u(800), subs: [{ sub: 0, equityUsdc: st.equity, marginUsedUsdc: margin }] })));
+        inbound += r.inbound;
+        outbound += r.outbound;
+      }
+      expect(outbound).toBe(0n);
+      expect(inbound).toBeLessThan(u(600)); // the one top-up (+ at most a small follow-up)
+    }
+  });
+
+  it("liquidity shortfall with every sub at or above target: no withdrawal, a warning", () => {
+    const d = decideCollateral(input({ vaultUsdc: u(30), intrinsicUsdc: u(500), subs: [sub(0, 1_000, 450), sub(3, 800, 400), sub(5, 100, 45)] }));
+    expect(d.moves).toEqual([]);
+    expect(d.warnings).toEqual([LIQUIDITY_WARNING]);
+    expect(d.notes.join(" ")).toMatch(/liquidity short by/);
+  });
+
+  it("shortfall with a sub below target: withdraws only down to target", () => {
+    const d = decideCollateral(input({ vaultUsdc: u(30), intrinsicUsdc: u(1_000), subs: [sub(0, 1_000, 450), sub(3, 1_000, 320)] }));
+    // sub 3 (32%) can free 1000 - ceil(320/0.45) = 288.89; need 1020 - 30 = 990 -> take all it has, warn about the rest
+    expect(d.moves).toEqual([{ toPhoenix: false, sub: 3, amount: 1_000_000_000n - 711_111_112n, reason: "liquidity" }]);
+    expect(d.warnings).toEqual([LIQUIDITY_WARNING]);
+    // afterwards that sub is at (just under) target, so a second cycle takes nothing more
+    const st = { sub: 3, equityUsdc: 711_111_112n, marginUsedUsdc: u(320) };
+    expect(decideCollateral(input({ vaultUsdc: u(30) + d.moves[0]!.amount, intrinsicUsdc: u(1_000), subs: [sub(0, 1_000, 450), st] })).moves).toEqual([]);
+  });
+
+  it("between TARGET and MAX nothing happens, whatever the vault holds; exactly MAX is inside, one micro over is not", () => {
+    expect(decideCollateral(input({ vaultUsdc: 0n, intrinsicUsdc: u(500), subs: [sub(0, 1_000, 550)] })).moves).toEqual([]);
+    expect(decideCollateral(input({ subs: [sub(0, 1_000, 600)] })).moves).toEqual([]);
+    expect(decideCollateral(input({ subs: [{ sub: 0, equityUsdc: u(1_000), marginUsedUsdc: u(600) + 1n }] })).moves).toHaveLength(1);
+    // MIN: exactly 30% is inside, one micro under is not
+    expect(decideCollateral(input({ subs: [sub(0, 1_000, 300)] })).moves).toEqual([]);
+    expect(decideCollateral(input({ subs: [{ sub: 0, equityUsdc: u(1_000), marginUsedUsdc: u(300) - 1n }] })).moves).toHaveLength(1);
   });
 });

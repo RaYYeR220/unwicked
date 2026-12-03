@@ -20,7 +20,7 @@ import {
   updateSeriesIx,
 } from "@unwicked/sdk";
 import type { Chain, SendOptions } from "./chain.js";
-import { type TopUp, decideCollateral, expectedPayouts24h } from "./collateral.js";
+import { decideCollateral, expectedPayouts24h } from "./collateral.js";
 import type { Job, JobContext } from "./cranks.js";
 import { markGate, markSlotSlice, parseMarkSlot, planSettlement } from "./settlement.js";
 
@@ -136,22 +136,6 @@ export const syncHedgeJob = (intervalMs: number): Job => ({
 
 // --------------------------------------------------------------- collateral
 
-const KV_TOPUPS = "collateral.topups";
-const TOPUP_KEEP_MS = 24 * 3_600_000;
-
-/** Margin top-ups the keeper made, persisted so the hysteresis survives restarts (amounts as decimal strings). */
-export function loadTopUps(ctx: Pick<JobContext, "store">, nowMs = Date.now()): TopUp[] {
-  try {
-    const raw = JSON.parse(ctx.store.getKv(KV_TOPUPS) ?? "[]") as { sub: number; atMs: number; amount: string }[];
-    return raw.filter((t) => nowMs - t.atMs < TOPUP_KEEP_MS).map((t) => ({ sub: t.sub, atMs: t.atMs, amount: BigInt(t.amount) }));
-  } catch {
-    return [];
-  }
-}
-export function saveTopUps(ctx: Pick<JobContext, "store">, list: TopUp[]): void {
-  ctx.store.setKv(KV_TOPUPS, JSON.stringify(list.map((t) => ({ sub: t.sub, atMs: t.atMs, amount: t.amount.toString() }))));
-}
-
 export const collateralJob = (intervalMs: number): Job => ({
   name: "move_collateral",
   intervalMs,
@@ -182,26 +166,25 @@ export const collateralJob = (intervalMs: number): Job => ({
       intrinsicUsdc: expectedPayouts24h(snap.series, marks, nowSecs),
       pendingPhoenixWithdraw: p.vault.pendingPhoenixWithdrawUsdc,
       subs,
-      recentTopUps: loadTopUps(ctx),
     });
     for (const n of decision.notes) ctx.log(`[move_collateral] ${n}`);
     const opts = decision.moves.length ? await sendOptions(ctx, p) : {};
     let done = 0;
-    const sent: TopUp[] = [];
     for (const m of decision.moves) {
       try {
         const ixs = await moveCollateralTx({ signer: ctx.keeper, protocol: p, amount: m.amount, toPhoenix: m.toPhoenix, sub: m.sub });
         const res = await ctx.chain.send(ixs as Instruction[], ctx.keeper, opts);
         done++;
-        if (m.toPhoenix && m.reason === "margin-high") sent.push({ sub: m.sub, atMs: Date.now(), amount: m.amount });
         ctx.log(`[move_collateral] ${m.toPhoenix ? "to" : "from"} Phoenix sub ${m.sub} ${m.amount} (${m.reason}) ${res.signature}`);
       } catch (e) {
         ctx.log(`[move_collateral] ${m.reason} sub ${m.sub} ${m.amount}: ${(e as Error).message}`);
       }
     }
-    saveTopUps(ctx, [...decision.topUps, ...sent]);
     if (done > 0) await ctx.state.refresh(0);
-    return `idle ${decision.idleUsdc}/${decision.needIdleUsdc}, moves ${done}/${decision.moves.length}`;
+    // the old top-up records (kv "collateral.topups") are ignored; the policy needs no state
+    const warn = decision.warnings.map((w) => `; WARNING ${w}`).join("");
+    for (const w of decision.warnings) ctx.log(`[move_collateral] WARNING ${w}`);
+    return `idle ${decision.idleUsdc}/${decision.needIdleUsdc}, moves ${done}/${decision.moves.length}${warn}`;
   },
 });
 

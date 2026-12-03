@@ -1,22 +1,22 @@
 /**
  * Collateral policy (pure) and the Phoenix REST reads that feed it.
  *
- * Rules:
- *  - Phoenix margin usage (initial margin / portfolio value) of every hedger subaccount stays in
- *    [30%, 60%]; a move restores it to 45%.
- *  - Idle vault USDC stays >= next-24h expected payouts + $20, where expected payouts are
- *    `pending_payouts` plus the intrinsic value of every series expiring within 24 h (or already
- *    expired and not settled).
+ * A target band with hysteresis by construction, per hedger subaccount, usage = initial margin / portfolio value:
+ *  - usage > MAX (60%): top up, and only up to TARGET (45%);
+ *  - usage < MIN (30%): free the excess, and only down to TARGET;
+ *  - between TARGET and MAX nothing happens;
+ *  - a liquidity withdrawal takes only what keeps the subaccount at or below TARGET usage
+ *    (`equity - ceil(margin / TARGET)`), so a subaccount at or above TARGET gives nothing, and a top-up (which lands
+ *    at TARGET) can never be taken back for liquidity. No records or cooldowns are needed.
+ * All comparisons cross-multiply (`margin * 10_000` against `bps * equity`) with ceilings where an amount is
+ * computed, so there is no floor-versus-ceil mismatch at the exact target.
  *
- * When both cannot hold, margin wins over the 24 h reserve (a liquidated hedge costs more than a
- * delayed redeem), but never over `pending_payouts` + $20, which the vault owes now.
- *
- * Hysteresis, so a top-up and a withdrawal never chase each other: a liquidity withdrawal frees headroom only
- * down to the target usage plus a 5-point buffer (never above 50% usage afterwards); a subaccount topped up
- * in the last 30 min is never withdrawn from; and the part of a shortfall that comes from recent top-ups is
- * never pulled back (the caller passes the top-ups it recorded). A withdrawal from
- * Phoenix is never requested while an earlier one is still queued (`pending_phoenix_withdraw_usdc`):
- * the queued amount is still in Phoenix equity, so usage would look low and the keeper would ask again.
+ * Idle vault USDC should stay >= `pending_payouts` + the intrinsic value of series expiring within 24 h + $20.
+ * When both rules cannot hold, margin wins over the 24 h reserve (a liquidated hedge costs more than a delayed
+ * redeem) but never over `pending_payouts` + $20, which the vault owes now. A shortfall that cannot be covered
+ * without breaching the margin target is reported as a warning, not forced. A withdrawal from Phoenix is never
+ * requested while an earlier one is still queued (`pending_phoenix_withdraw_usdc`): the queued amount is still in
+ * Phoenix equity, so usage would look low and the keeper would ask again.
  */
 import { type Series, Side, payoffUsdc, strikeAt } from "@unwicked/sdk";
 import type { PacedHttp } from "./oracle.js";
@@ -33,10 +33,6 @@ export interface CollateralPolicy {
   minMoveUsdc: bigint;
   /** A subaccount with no margin in use keeps this much equity (room to open a hedge). */
   emptyEquityFloorUsdc: bigint;
-  /** A liquidity withdrawal stops at target usage + this buffer (so at most 50% usage afterwards). */
-  withdrawBufferBps: bigint;
-  /** No withdrawal from a subaccount topped up this recently. */
-  topUpCooldownMs: number;
 }
 
 export const DEFAULT_POLICY: CollateralPolicy = {
@@ -46,40 +42,7 @@ export const DEFAULT_POLICY: CollateralPolicy = {
   reserveUsdc: 20n * USDC,
   minMoveUsdc: 5n * USDC,
   emptyEquityFloorUsdc: 25n * USDC,
-  withdrawBufferBps: 500n,
-  topUpCooldownMs: 30 * 60_000,
 };
-
-/**
- * A margin top-up the keeper made (recorded in the store by the job). `amount` is the part still
- * outstanding: it stays attributed (never pulled back for liquidity) until it is consumed, see `reconcileTopUps`.
- */
-export interface TopUp {
-  sub: number;
-  atMs: number;
-  amount: bigint;
-}
-
-/**
- * Release attribution that is no longer owed. Outstanding top-ups are consumed (oldest first) when idle USDC
- * has climbed back, by the amount of the recovery: their total never exceeds the current shortfall
- * (`need - idle`). A subaccount whose usage fell below the target no longer needs its top-up for margin, so
- * its outstanding amount is dropped too.
- */
-export function reconcileTopUps(topUps: TopUp[], i: { vaultUsdc: bigint; needIdleUsdc: bigint; subs: SubState[]; nowMs: number; policy?: Partial<CollateralPolicy> }): TopUp[] {
-  const p = { ...DEFAULT_POLICY, ...i.policy };
-  const low = new Set(i.subs.filter((s) => usageBps(s) < p.targetUsageBps).map((s) => s.sub));
-  const kept = topUps.sort((a, b) => a.atMs - b.atMs).map((t) => ({ ...t, amount: low.has(t.sub) ? 0n : t.amount }));
-  let excess = kept.reduce((a, t) => a + t.amount, 0n) - max0(i.needIdleUsdc - i.vaultUsdc);
-  for (const t of kept) {
-    if (excess <= 0n) break;
-    const cut = minB(t.amount, excess);
-    t.amount -= cut;
-    excess -= cut;
-  }
-  // a consumed entry stays (with 0 outstanding) only for the withdrawal cooldown of its subaccount
-  return kept.filter((t) => t.amount > 0n || i.nowMs - t.atMs < p.topUpCooldownMs);
-}
 
 export interface SubState {
   /** 0 = cross, else an isolated subaccount. */
@@ -99,10 +62,6 @@ export interface CollateralInput {
   /** `vault.pending_phoenix_withdraw_usdc`. */
   pendingPhoenixWithdraw: bigint;
   subs: SubState[];
-  /** Outstanding top-ups from the store (`decision.topUps` of the previous cycles, plus the ones sent since). */
-  recentTopUps?: TopUp[];
-  /** Defaults to the wall clock. */
-  nowMs?: number;
   policy?: Partial<CollateralPolicy>;
 }
 
@@ -118,45 +77,46 @@ export interface CollateralDecision {
   /** Idle vault USDC the rules want. */
   needIdleUsdc: bigint;
   idleUsdc: bigint;
-  /** What could not be done and why (reported, not an error). */
+  /** What could not be done and why (logged, not an error). */
   notes: string[];
-  /** The outstanding top-ups after this cycle's reconciliation (save them, then append the top-ups just sent). */
-  topUps: TopUp[];
+  /** Conditions to surface in `/health` (e.g. a liquidity shortfall the keeper cannot fix). */
+  warnings: string[];
 }
+
+export const LIQUIDITY_WARNING = "liquidity shortfall: keeper cannot free funds without breaching margin target";
 
 const ceilDiv = (a: bigint, b: bigint) => (a + b - 1n) / b;
 const max0 = (x: bigint) => (x < 0n ? 0n : x);
 const minB = (a: bigint, b: bigint) => (a < b ? a : b);
 
-/** Usage in bps; a subaccount with margin in use and no equity is infinitely over-used. */
+/** Usage in bps (rounded down), for display only: decisions cross-multiply instead. */
 export function usageBps(s: SubState): bigint {
   if (s.marginUsedUsdc <= 0n) return 0n;
   if (s.equityUsdc <= 0n) return 1_000_000n;
   return (s.marginUsedUsdc * 10_000n) / s.equityUsdc;
 }
 
-/** Equity at which `margin` is `bps` of it (rounded up so usage lands at or under `bps`). */
+/** usage > bps, exactly: margin * 10_000 > bps * equity (margin with no equity is over every bound). */
+const usageAbove = (s: SubState, bps: bigint) => s.marginUsedUsdc > 0n && (s.equityUsdc <= 0n || s.marginUsedUsdc * 10_000n > bps * s.equityUsdc);
+/** usage < bps, exactly. */
+const usageBelow = (s: SubState, bps: bigint) => s.equityUsdc > 0n && s.marginUsedUsdc * 10_000n < bps * s.equityUsdc;
+
+/** Smallest equity at which `margin` is at most `bps` of it. */
 const equityFor = (margin: bigint, bps: bigint) => ceilDiv(margin * 10_000n, bps);
 
 export function decideCollateral(i: CollateralInput): CollateralDecision {
   const p = { ...DEFAULT_POLICY, ...i.policy };
   const need = i.pendingPayouts + i.intrinsicUsdc + p.reserveUsdc;
   const notes: string[] = [];
+  const warnings: string[] = [];
   const moves: Move[] = [];
   const touched = new Set<number>();
   const hardFloor = i.pendingPayouts + p.reserveUsdc;
-  const nowMs = i.nowMs ?? Date.now();
-  const outstanding = reconcileTopUps(i.recentTopUps ?? [], { vaultUsdc: i.vaultUsdc, needIdleUsdc: need, subs: i.subs, nowMs, policy: i.policy });
-  // withdrawals from a subaccount are blocked for the cooldown after its top-up; the attribution itself does not lapse
-  const cooling = new Set(outstanding.filter((t) => nowMs - t.atMs < p.topUpCooldownMs).map((t) => t.sub));
-  const recentTotal = outstanding.reduce((a, t) => a + t.amount, 0n);
-  const heldBack = (sub: number) => outstanding.filter((t) => t.sub === sub).reduce((a, t) => a + t.amount, 0n);
   let idle = i.vaultUsdc;
-  const idleBefore = idle;
 
-  // 1. margin too high: top up (soft 24 h reserve gives way, the hard floor does not)
+  // 1. usage above MAX: top up to TARGET (the soft 24 h reserve gives way, the hard floor does not)
   for (const s of i.subs) {
-    if (usageBps(s) <= p.maxUsageBps) continue;
+    if (!usageAbove(s, p.maxUsageBps)) continue;
     const want = max0(equityFor(s.marginUsedUsdc, p.targetUsageBps) - s.equityUsdc);
     const spendable = max0(idle - hardFloor);
     const amount = minB(want, spendable);
@@ -170,47 +130,46 @@ export function decideCollateral(i: CollateralInput): CollateralDecision {
     idle -= amount;
   }
 
-  // headroom a subaccount can give up while staying at or under target + buffer usage (never above 50%)
-  const withdrawBps = minB(p.targetUsageBps + p.withdrawBufferBps, p.maxUsageBps);
-  const headroom = (s: SubState) =>
-    s.marginUsedUsdc > 0n ? max0(s.equityUsdc - equityFor(s.marginUsedUsdc, withdrawBps)) : max0(s.equityUsdc - p.emptyEquityFloorUsdc);
+  // what a subaccount can give up for liquidity while staying at or below TARGET usage: equity - ceil(margin / TARGET).
+  // A subaccount at or above TARGET has none, which is also why a top-up (it lands at TARGET) is never taken back.
+  const withdrawable = (s: SubState) =>
+    s.marginUsedUsdc > 0n ? max0(s.equityUsdc - equityFor(s.marginUsedUsdc, p.targetUsageBps)) : max0(s.equityUsdc - p.emptyEquityFloorUsdc);
 
-  // 2. idle below what the next 24 h can owe: bring collateral home. A shortfall that exists only because of
-  //    margin top-ups (this cycle's, or recorded recent ones) is not a liquidity problem and is never pulled back.
-  const deposited = idleBefore - idle;
-  const attributable = deposited + recentTotal;
-  if (idle < need && need - idle > attributable) {
-    let short = need - idle - attributable;
+  // 2. idle below what the next 24 h can owe: bring collateral home from subaccounts with room
+  if (idle < need) {
+    let short = need - idle;
     if (i.pendingPhoenixWithdraw > 0n) {
       notes.push(`idle ${idle} < needed ${need}, but ${i.pendingPhoenixWithdraw} is already queued at Phoenix: sweep first`);
     } else {
-      for (const s of [...i.subs].sort((a, b) => Number(headroom(b) - headroom(a)))) {
-        if (short <= 0n || touched.has(s.sub) || cooling.has(s.sub)) continue;
-        // an attributed top-up is never taken back for liquidity
-        const amount = minB(short, max0(headroom(s) - heldBack(s.sub)));
+      for (const s of [...i.subs].sort((a, b) => Number(withdrawable(b) - withdrawable(a)))) {
+        if (short <= 0n || touched.has(s.sub)) continue;
+        const amount = minB(short, withdrawable(s));
         if (amount < p.minMoveUsdc) continue;
         moves.push({ toPhoenix: false, sub: s.sub, amount, reason: "liquidity" });
         touched.add(s.sub);
         short -= amount;
         idle += amount;
       }
-      if (short > 0n) notes.push(`liquidity short by ${short} after moves (Phoenix margin limits)`);
+      if (short > 0n) {
+        notes.push(`liquidity short by ${short} after moves (Phoenix margin limits)`);
+        warnings.push(LIQUIDITY_WARNING);
+      }
     }
   }
 
-  // 3. margin too low: free the excess (to the target usage)
+  // 3. usage below MIN: free the excess, down to TARGET
   if (i.pendingPhoenixWithdraw === 0n) {
     for (const s of i.subs) {
-      if (touched.has(s.sub) || cooling.has(s.sub) || usageBps(s) >= p.minUsageBps) continue;
-      const keep = s.marginUsedUsdc > 0n ? equityFor(s.marginUsedUsdc, p.targetUsageBps) : p.emptyEquityFloorUsdc;
-      const amount = max0(s.equityUsdc - keep);
+      if (touched.has(s.sub)) continue;
+      const excess = s.marginUsedUsdc > 0n ? usageBelow(s, p.minUsageBps) : s.equityUsdc > p.emptyEquityFloorUsdc;
+      if (!excess) continue;
+      const amount = withdrawable(s);
       if (amount < p.minMoveUsdc) continue;
       moves.push({ toPhoenix: false, sub: s.sub, amount, reason: "margin-low" });
       touched.add(s.sub);
-      idle += amount;
     }
   }
-  return { moves, needIdleUsdc: need, idleUsdc: i.vaultUsdc, notes, topUps: outstanding };
+  return { moves, needIdleUsdc: need, idleUsdc: i.vaultUsdc, notes, warnings };
 }
 
 // ----------------------------------------------------- expected payouts

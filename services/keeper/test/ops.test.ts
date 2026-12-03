@@ -4,7 +4,7 @@ import { UNWICKED_PROGRAM_ID, type Protocol, type Series } from "@unwicked/sdk";
 import idl from "@unwicked/sdk/idl" with { type: "json" };
 import type { JobContext } from "../src/cranks.js";
 import { MemoryStore } from "../src/store.js";
-import { HedgeGate, collateralJob, hedgeJob, loadTopUps, hedgeMarket, isBandRefusal, settleJob, sweepJob } from "../src/ops-jobs.js";
+import { HedgeGate, collateralJob, hedgeJob, hedgeMarket, isBandRefusal, settleJob, sweepJob } from "../src/ops-jobs.js";
 import { ClockSkew, SettleTracker } from "../src/settlement.js";
 
 const dec = getAddressDecoder();
@@ -283,40 +283,30 @@ describe("settle job", () => {
   });
 });
 
-describe("collateral job wiring: loadTopUps -> decideCollateral -> saveTopUps", () => {
-  it("records a top-up, keeps it while needed, releases it when margin no longer needs it", async () => {
+describe("collateral job wiring", () => {
+  it("top-up lands at target, a later liquidity shortfall is a warning in the job status and moves nothing", async () => {
     const f = fake({ protocol: protocol([]) });
     const ctx = f.ctx as any;
     ctx.store = new MemoryStore();
+    ctx.store.setKv("collateral.topups", "[{\"sub\":0,\"atMs\":1,\"amount\":\"5\"}]"); // an old record is ignored
     let states = [{ sub: 0, equityUsdc: 1_000_000_000n, marginUsedUsdc: 700_000_000n }];
     ctx.rest = { traderStates: async () => ({ states, errors: [] }), markFp: async () => 0n };
     let vault = 700_000_000n;
     ctx.chain.rpc.getTokenAccountBalance = () => ({ send: async () => ({ value: { amount: vault.toString() } }) });
-    expect(loadTopUps(ctx)).toEqual([]);
-
     await collateralJob(60_000).run(ctx);
     expect(f.sent.map((s) => s.name)).toEqual(["move_collateral"]);
-    const saved = loadTopUps(ctx);
-    expect(saved).toHaveLength(1);
-    expect(saved[0]).toMatchObject({ sub: 0, amount: 555_555_556n });
 
-    // next cycle: idle 100 < need (90 pending + 20) = 110, a shortfall of 10 that the top-up explains: nothing is pulled
-    // back, and the held amount shrinks to the shortfall (the rest of the top-up was funded from surplus)
+    // next cycle: idle 100 < need (pending 90 + 20), the sub sits at target: nothing sent, warning surfaced
     vault = 100_000_000n;
     (f.state.protocol.vault as { pendingPayouts: bigint }).pendingPayouts = 90_000_000n;
-    states = [{ sub: 0, equityUsdc: 1_555_000_000n, marginUsedUsdc: 700_000_000n }];
+    states = [{ sub: 0, equityUsdc: 1_555_555_556n, marginUsedUsdc: 700_000_000n }];
     f.sent.length = 0;
-    await collateralJob(60_000).run(ctx);
+    const logs: string[] = [];
+    ctx.log = (m: string) => logs.push(m);
+    const msg = await collateralJob(60_000).run(ctx);
     expect(f.sent).toEqual([]);
-    expect(loadTopUps(ctx)[0]!.amount).toBe(10_000_000n);
-
-    // margin falls under the target: released (amount 0, kept only for the cooldown)
-    states = [{ sub: 0, equityUsdc: 1_555_555_556n, marginUsedUsdc: 400_000_000n }];
-    await collateralJob(60_000).run(ctx);
-    expect(loadTopUps(ctx).every((t) => t.amount === 0n)).toBe(true);
-    // a corrupt record reads as empty rather than throwing
-    ctx.store.setKv("collateral.topups", "{not json");
-    expect(loadTopUps(ctx)).toEqual([]);
+    expect(String(msg)).toMatch(/WARNING liquidity shortfall: keeper cannot free funds without breaching margin target/);
+    expect(logs.join("\n")).toMatch(/WARNING liquidity shortfall/);
   });
 });
 
