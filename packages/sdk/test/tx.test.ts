@@ -89,8 +89,11 @@ describe("buyTx guard", () => {
 });
 
 describe("deposit / withdraw", () => {
-  it("prepends update_series per live series and refresh_nav, in order", async () => {
-    const ixs = await depositTx({ user: addr(72), protocol, usdcAmount: 1_000_000n, minShares: 1n });
+  const SLOT = 1_000_000n;
+  const staleAll = { currentSlot: SLOT, caches: [50, 51, 52].map((n) => ({ series: addr(n), cacheSlot: SLOT - 200n, usedSlots: 2 })) };
+  const freshAll = { currentSlot: SLOT, caches: [50, 51, 52].map((n) => ({ series: addr(n), cacheSlot: SLOT - 1n, usedSlots: 2 })) };
+  it("prepends update_series for stale series and refresh_nav, in order", async () => {
+    const ixs = await depositTx({ user: addr(72), protocol, usdcAmount: 1_000_000n, minShares: 1n, fresh: staleAll });
     const updateDisc = hex(Uint8Array.from(idl.instructions.find((i) => i.name === "update_series")!.discriminator));
     const kinds = ixs.map((i) => (i.programAddress === UNWICKED_PROGRAM_ID ? hex(i.data!.slice(0, 8)) : i.programAddress));
     const refreshDisc = hex(Uint8Array.from(idl.instructions.find((i) => i.name === "refresh_nav")!.discriminator));
@@ -113,8 +116,12 @@ describe("deposit / withdraw", () => {
     expect(hedger).toBe("FifMA3hxCWRdKY1geJkWgEEN1EV54RQXQ9EDQ2JTPe6A");
     expect(ix.accounts![named - 1]!.address).toBe(phoenix.hawkeyeProgram);
   });
+  it("fresh caches need no update_series, only refresh_nav", async () => {
+    const ixs = await depositTx({ user: addr(72), protocol, usdcAmount: 1_000_000n, minShares: 1n, fresh: freshAll });
+    expect(ixs).toHaveLength(4);
+  });
   it("withdraw has the same shape", async () => {
-    const ixs = await withdrawTx({ user: addr(72), protocol, shares: 5n, minUsdc: 1n });
+    const ixs = await withdrawTx({ user: addr(72), protocol, shares: 5n, minUsdc: 1n, fresh: staleAll });
     expect(ixs).toHaveLength(7);
     const w = ixs.at(-1)!;
     const def = idl.instructions.find((i) => i.name === "withdraw")!;

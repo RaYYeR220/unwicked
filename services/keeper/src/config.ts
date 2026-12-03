@@ -90,7 +90,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     intervals: {
       oracleMs: num(env.ORACLE_INTERVAL_MS, 15 * 60_000),
       schedulerMs: num(env.SCHEDULER_INTERVAL_MS, 60_000),
-      updateSeriesMs: num(env.UPDATE_SERIES_INTERVAL_MS, 20_000),
+      updateSeriesMs: num(env.UPDATE_SERIES_INTERVAL_MS, 10_000),
       // NAV_FRESH_SLOTS is 150 (~60 s): refreshing at exactly 60 s leaves sales stale part of the time.
       refreshNavMs: num(env.REFRESH_NAV_INTERVAL_MS, 45_000),
       indexerPollMs: num(env.INDEXER_POLL_MS, 30_000),

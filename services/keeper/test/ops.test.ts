@@ -37,7 +37,7 @@ const bandError = () => Object.assign(new Error("simulation failed"), { context:
 
 const seriesAt = (over: Partial<Series> = {}): Series =>
   ({
-    market: MARKET, expiryTs: BigInt(E), status: 0, sampleCount: 0, lastSampleBucket: 0n, lastSampleMarkSlot: 0n, cacheSlot: 2_000n, ...over,
+    market: MARKET, expiryTs: BigInt(E), status: 0, sampleCount: 0, lastSampleBucket: 0n, lastSampleMarkSlot: 0n, cacheSlot: 2_000n, slots: [{ idx: 0, used: true, longQty: 1n, shortQty: 0n }], ...over,
   }) as unknown as Series;
 
 interface Fake {
