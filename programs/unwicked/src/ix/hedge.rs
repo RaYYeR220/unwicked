@@ -11,7 +11,10 @@
 //! - target = sum of `net_delta_fp` over every live series of the market
 //!   (each cache within `cache_fresh_slots`), in base lots rounded toward
 //!   zero. The series caches hold the users' delta; the vault, short those
-//!   options, holds `+target` of the underlying.
+//!   options, holds `+target` of the underlying. An expired series stays
+//!   live (cache at intrinsic) until `finalize_settlement` takes it out of
+//!   `live_series`; from then on the target leaves it out and the next
+//!   hedge unwinds its share.
 //! - current = the hedger's position on the market's subaccount
 //!   (`Market.isolated_sub`, 0 = cross), read through Hawkeye.
 //! - |target - current| worth less than `hedge_band_usdc` at the mark (or

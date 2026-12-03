@@ -20,6 +20,7 @@ pub use ix::hedge::*;
 pub use ix::mint::*;
 pub use ix::risk::*;
 pub use ix::series::*;
+pub use ix::settle::*;
 pub use ix::trade::*;
 pub use ix::vault::*;
 
@@ -272,6 +273,24 @@ pub mod unwicked {
     /// vault-usdc (permissionless).
     pub fn sweep_collateral(ctx: Context<SweepCollateral>) -> Result<()> {
         ix::collateral::handle_sweep_collateral(ctx)
+    }
+
+    /// Add one Phoenix mark sample to an expired series (permissionless;
+    /// at least `SETTLE_MIN_SAMPLE_GAP_SECS` apart).
+    pub fn record_sample(ctx: Context<RecordSample>) -> Result<()> {
+        ix::settle::handle_record_sample(ctx)
+    }
+
+    /// Settle an expired series on the mean of its samples: payouts move to
+    /// `vault.pending_payouts` and the series leaves the live set
+    /// (permissionless; module doc in `ix::settle`).
+    pub fn finalize_settlement(ctx: Context<FinalizeSettlement>) -> Result<()> {
+        ix::settle::handle_finalize_settlement(ctx)
+    }
+
+    /// Burn `qty` tokens of a settled series and receive their payoff in USDC.
+    pub fn redeem(ctx: Context<Redeem>, strike_idx: i16, side: Side, qty: u64) -> Result<()> {
+        ix::settle::handle_redeem(ctx, strike_idx, side, qty)
     }
 
     pub fn set_risk_params(

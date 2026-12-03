@@ -234,7 +234,7 @@ fn value_position(
 }
 
 /// The slot holding strike `idx`, if any.
-fn slot_of(series: &Series, idx: i16) -> Option<usize> {
+pub(crate) fn slot_of(series: &Series, idx: i16) -> Option<usize> {
     series.slots.iter().position(|s| s.used && s.idx == idx)
 }
 

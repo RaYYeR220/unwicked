@@ -164,3 +164,33 @@ pub struct CollateralSwept {
     pub returned: u64,
     pub pending_withdraw_usdc: u64,
 }
+
+/// One settlement sample: the mark (FP) taken at `ts`, and the series'
+/// sample count after it.
+#[event]
+pub struct SampleRecorded {
+    pub series: Pubkey,
+    pub mark: u128,
+    pub samples: u8,
+    pub ts: i64,
+}
+
+/// A series settled at `settle_price` (FP, floor mean of `samples` marks);
+/// `total_payout` (micro-USDC) moved into `vault.pending_payouts`.
+#[event]
+pub struct Settled {
+    pub series: Pubkey,
+    pub settle_price: u128,
+    pub samples: u8,
+    pub total_payout: u64,
+}
+
+#[event]
+pub struct Redeemed {
+    pub series: Pubkey,
+    pub idx: i16,
+    pub side: u8,
+    pub qty: u64,
+    pub payout: u64,
+    pub settle_price: u128,
+}
