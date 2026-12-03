@@ -12,6 +12,9 @@ pub mod phoenix;
 pub mod state;
 
 pub use ix::admin::*;
+#[cfg(feature = "localnet-debug")]
+pub use ix::debug::*;
+pub use ix::hedge::*;
 pub use ix::risk::*;
 
 declare_id!("uWeaZE11ceKe4bGXEYf8iLDVEWLQsczn3U7mHA7LKyG");
@@ -97,6 +100,62 @@ pub mod unwicked {
 
     pub fn set_paused(ctx: Context<SetPaused>, paused: bool) -> Result<()> {
         ix::admin::handle_set_paused(ctx, paused)
+    }
+
+    pub fn init_hedger(ctx: Context<InitHedger>) -> Result<()> {
+        ix::hedge::handle_init_hedger(ctx)
+    }
+
+    /// Hedger PDA deposits USDC -> Ember -> Phoenix collateral by CPI.
+    #[cfg(feature = "localnet-debug")]
+    pub fn debug_deposit<'info>(
+        ctx: Context<'info, DebugCollateral<'info>>,
+        amount: u64,
+    ) -> Result<()> {
+        ix::debug::handle_debug_deposit(ctx, amount)
+    }
+
+    /// Hedger PDA withdraws Phoenix collateral -> Ember -> USDC by CPI.
+    #[cfg(feature = "localnet-debug")]
+    pub fn debug_withdraw<'info>(
+        ctx: Context<'info, DebugCollateral<'info>>,
+        amount: u64,
+    ) -> Result<()> {
+        ix::debug::handle_debug_withdraw(ctx, amount)
+    }
+
+    /// Hedger PDA places an IOC market order by CPI.
+    #[cfg(feature = "localnet-debug")]
+    pub fn debug_hedge<'info>(
+        ctx: Context<'info, DebugHedge<'info>>,
+        asset: u32,
+        side: u8,
+        lots: u64,
+    ) -> Result<()> {
+        ix::debug::handle_debug_hedge(ctx, asset, side, lots)
+    }
+
+    /// Hedger PDA opens isolated subaccount `sub` and trades from it by CPI.
+    #[cfg(feature = "localnet-debug")]
+    pub fn debug_open_isolated<'info>(
+        ctx: Context<'info, DebugIsolated<'info>>,
+        sub: u8,
+        amount: u64,
+        asset: u32,
+        side: u8,
+        lots: u64,
+    ) -> Result<()> {
+        ix::debug::handle_debug_open_isolated(ctx, sub, amount, asset, side, lots)
+    }
+
+    /// Mark, Hawkeye position and equity of the hedger, as return data.
+    #[cfg(feature = "localnet-debug")]
+    pub fn debug_read<'info>(
+        ctx: Context<'info, DebugRead<'info>>,
+        asset: u32,
+        sub: u8,
+    ) -> Result<()> {
+        ix::debug::handle_debug_read(ctx, asset, sub)
     }
 
     pub fn set_risk_params(

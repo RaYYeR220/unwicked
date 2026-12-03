@@ -13,6 +13,12 @@ pub struct VaultInitialized {
 }
 
 #[event]
+pub struct HedgerInitialized {
+    pub hedger: Pubkey,
+    pub bump: u8,
+}
+
+#[event]
 pub struct MarketAdded {
     pub market: Pubkey,
     pub symbol: [u8; 16],

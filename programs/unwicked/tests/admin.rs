@@ -15,6 +15,7 @@ use unwicked::ix::admin::{AddMarketArgs, InitConfigParams};
 use unwicked::math::bs::VolParams;
 use unwicked::state::config::Config;
 use unwicked::state::market::Market;
+use unwicked::state::vault::Vault;
 
 use anchor_lang::AccountDeserialize;
 
@@ -309,11 +310,8 @@ fn risk_params_step() {
     );
 }
 
-#[test]
-fn init_vault_creates_accounts() {
-    let mut env = new_env();
-    init_config(&mut env).unwrap();
-    let ix = Instruction {
+fn init_vault_ix(env: &Env) -> Instruction {
+    Instruction {
         program_id: unwicked::ID,
         accounts: unwicked::accounts::InitVault {
             admin: env.admin.pubkey(),
@@ -328,7 +326,14 @@ fn init_vault_creates_accounts() {
         }
         .to_account_metas(None),
         data: unwicked::instruction::InitVault {}.data(),
-    };
+    }
+}
+
+#[test]
+fn init_vault_creates_accounts() {
+    let mut env = new_env();
+    init_config(&mut env).unwrap();
+    let ix = init_vault_ix(&env);
     let admin = env.admin.insecure_clone();
     send(&mut env, &[ix], &[&admin]).unwrap();
     let mint = env.svm.get_account(&pda(&[b"share-mint"])).unwrap();
@@ -398,4 +403,40 @@ fn bad_market_inputs_rejected() {
     init_config(&mut env).unwrap();
     // lowercase symbol
     expect_err(add_market(&mut env, "btc"), UnwickedError::ParamOutOfBounds);
+}
+
+fn init_hedger_ix(signer: Pubkey) -> Instruction {
+    Instruction {
+        program_id: unwicked::ID,
+        accounts: unwicked::accounts::InitHedger {
+            admin: signer,
+            config: pda(&[b"config"]),
+            vault: pda(&[b"vault"]),
+            hedger: pda(&[b"hedger"]),
+        }
+        .to_account_metas(None),
+        data: unwicked::instruction::InitHedger {}.data(),
+    }
+}
+
+#[test]
+fn init_hedger_admin_only() {
+    let mut env = new_env();
+    init_config(&mut env).unwrap();
+    let admin = env.admin.insecure_clone();
+    let ix = init_vault_ix(&env);
+    send(&mut env, &[ix], &[&admin]).unwrap();
+    let stranger = Keypair::new();
+    env.svm.airdrop(&stranger.pubkey(), 1_000_000_000).unwrap();
+    expect_err(
+        send(&mut env, &[init_hedger_ix(stranger.pubkey())], &[&stranger]),
+        UnwickedError::Unauthorized,
+    );
+    send(&mut env, &[init_hedger_ix(admin.pubkey())], &[&admin]).unwrap();
+    let v = env.svm.get_account(&pda(&[b"vault"])).unwrap();
+    let v = Vault::try_deserialize(&mut v.data.as_slice()).unwrap();
+    assert_eq!(
+        v.hedger_bump,
+        Pubkey::find_program_address(&[b"hedger"], &unwicked::ID).1
+    );
 }

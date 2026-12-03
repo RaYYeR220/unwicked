@@ -1,6 +1,8 @@
 pub mod admin;
 pub mod cache;
 pub mod collateral;
+#[cfg(feature = "localnet-debug")]
+pub mod debug;
 pub mod hedge;
 pub mod mint;
 pub mod risk;

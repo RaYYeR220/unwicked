@@ -21,6 +21,9 @@ localnet-debug = []
 anchor-debug = []
 idl-build = ["anchor-lang/idl-build", "anchor-spl/idl-build"]
 
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(target_os, values("solana"))'] }
+
 [dependencies]
 anchor-lang = "1.2"
 anchor-spl = { version = "1.2", features = ["token_2022", "token_2022_extensions", "metadata"] }
@@ -29,9 +32,10 @@ phoenix-rise-ix = { version = "0.12", features = ["solana"] }
 
 [dev-dependencies]
 libm = "0.2"
-litesvm = "0.18"
+litesvm = "=0.16.0"
 solana-keypair = "3"
 solana-signer = "3"
 solana-message = "4"
 solana-transaction = "4"
 solana-account = "4"
+phoenix-rise-litesvm-test = "=0.12.0"
