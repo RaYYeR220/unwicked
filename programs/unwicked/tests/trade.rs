@@ -882,6 +882,75 @@ fn buy_refused_on_stale_nav() {
     close_ok(&mut w, -20, Side::Long, UNIT);
 }
 
+/// A buy into an empty series whose cache aged past the window: the buy
+/// reads the NAV and the vault's stress, never the series cache, so the
+/// stale (here: garbage) cache neither helps nor blocks it. It leaves
+/// `cache_slot` alone, so from then on `refresh_nav` (and a deposit with
+/// it) refuses the series with `CacheStale` until an `update_series`.
+#[test]
+fn first_buy_makes_series_need_update() {
+    let mut w = world();
+    init_mint(&mut w.env, "SOL", w.e, -20, Side::Long);
+    let key = series_pda("SOL", w.e);
+    // a leftover cache whose stress alone would break the 30% cap
+    let mut s = series(&w.env, "SOL", w.e);
+    s.liability_usdc = 500 * USDC;
+    s.stress_up_usdc = 5_000 * USDC;
+    s.stress_down_usdc = 500 * USDC;
+    s.net_delta_fp = 40 * unwicked::math::fixed::FP as i128;
+    store_acct(&mut w.env, &key, &s);
+    warp_slots(&mut w.env, CACHE_FRESH_SLOTS + 10);
+    prime_market(&mut w.env.ctx);
+    let ix = refresh_nav_ix(&w.env);
+    send_ok(
+        &mut w.env,
+        vec![ix],
+        "refresh_nav over a stale empty series",
+    );
+    let s0 = series(&w.env, "SOL", w.e);
+    assert!(s0.is_empty());
+    assert!(current_slot(&w.env) - s0.cache_slot > CACHE_FRESH_SLOTS);
+    let v0 = vault(&w.env);
+    assert_eq!((v0.stress_loss_usdc, v0.nav_usdc), (0, LP_USDC));
+
+    let meta = buy_ok(&mut w, -20, Side::Long, UNIT);
+    let s = series(&w.env, "SOL", w.e);
+    assert!(!s.is_empty());
+    assert_eq!(
+        s.cache_slot, s0.cache_slot,
+        "a buy never refreshes cache_slot"
+    );
+    // the trade's own stress went on the vault's (0 from the refresh)
+    let ev: Bought = event(&meta);
+    let (up, liab) = (
+        s.stress_up_usdc - 5_000 * USDC,
+        s.liability_usdc - 500 * USDC,
+    );
+    assert_eq!(liab, ev.model);
+    assert_eq!(vault(&w.env).stress_loss_usdc, up - liab);
+
+    warp_slots(&mut w.env, 1);
+    let ix = refresh_nav_ix(&w.env);
+    expect_code(send(&mut w.env, vec![ix]), UnwickedError::CacheStale);
+    let admin = w.env.admin;
+    let lp = new_lp(&mut w.env, admin, 100 * USDC);
+    let ixs = vec![refresh_nav_ix(&w.env), deposit_ix(&lp, 100 * USDC, 0)];
+    expect_code(send(&mut w.env, ixs), UnwickedError::CacheStale);
+    let ixs = vec![
+        update_series_ix(&w.env, "SOL", w.e),
+        refresh_nav_ix(&w.env),
+        deposit_ix(&lp, 100 * USDC, 0),
+    ];
+    send_ok(&mut w.env, ixs, "update + refresh + deposit");
+    let s = series(&w.env, "SOL", w.e);
+    let v = vault(&w.env);
+    assert_eq!(s.cache_slot, current_slot(&w.env));
+    assert_eq!(v.nav_min_cache_slot, s.cache_slot);
+    // the recomputed cache replaced the leftover: about one long's worth
+    assert!(s.liability_usdc.abs_diff(ev.model) <= ev.model / 100 + 1);
+    assert!(v.stress_loss_usdc < 1_000 * USDC);
+}
+
 #[test]
 fn consecutive_buys_accumulate_stress() {
     let mut w = world();

@@ -15,8 +15,10 @@ export const MEASURED_CU = {
   /** update_series with 16 used strike slots (666k to 711k, about 40k to 44k per used slot) */
   updateSeries16: 711_000,
   updateSeriesPerSlot: 44_000,
-  /** refresh_nav at 24 live series */
-  refreshNav24: 170_000,
+  /** refresh_nav at the launch layout (10 markets, 3 trader accounts) with no live series */
+  refreshNav0: 131_000,
+  /** refresh_nav at 24 live series, each holding a position in its last strike slot (the emptiness check reads all 16) */
+  refreshNav24: 189_000,
   /** finalize_settlement with 16 samples */
   finalize16: 67_000,
 } as const;
@@ -34,9 +36,9 @@ export function updateSeriesCu(usedSlots: number): number {
   return Math.min(MAX_TX_CU, UPDATE_SERIES_BASE_CU + UPDATE_SERIES_PER_SLOT_CU * n);
 }
 
-/** refresh_nav over `liveSeries` live series: 222k at 24 (170k measured x 1.3). */
+/** refresh_nav over `liveSeries` live series: 175k with none (131k measured x 1.3 = 170k), 259k at 24 (189k x 1.3 = 246k). */
 export function refreshNavCu(liveSeries: number): number {
-  return 40_000 + 7_600 * Math.max(0, liveSeries);
+  return 175_000 + 3_500 * Math.max(0, liveSeries);
 }
 
 /** deposit / withdraw instruction proper (token CPIs, share mint) and an idempotent ATA create. */

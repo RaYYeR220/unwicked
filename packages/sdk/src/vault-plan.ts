@@ -6,10 +6,13 @@
  * the caches warm, so normally only a few are close to the edge by the time a transaction lands. The
  * planner picks exactly those, prices them in compute units and gives up with `VaultBusyError` when
  * they do not fit one transaction, instead of building one the cluster would reject.
+ *
+ * An empty series (no open quantity in any strike slot) is never stale: the program counts it as exactly 0
+ * without looking at its cache and leaves it out of `nav_min_cache_slot`, so it never needs an update here.
  */
 import type { Address } from "@solana/kit";
 import type { Market, Series } from "./accounts.js";
-import { liveSeriesOf } from "./accounts.js";
+import { liveSeriesOf, seriesIsEmpty } from "./accounts.js";
 import {
   ATA_CREATE_CU,
   MAX_TX_CU,
@@ -25,6 +28,8 @@ export interface SeriesCacheInfo {
   cacheSlot: bigint;
   /** Used strike slots (0 is cheap to update). */
   usedSlots: number;
+  /** No open quantity in any strike slot (`seriesIsEmpty`): never stale. Absent means "has positions". */
+  empty?: boolean;
 }
 
 export interface VaultFreshness {
@@ -37,7 +42,12 @@ export interface VaultFreshness {
 export function cacheInfoOf(accounts: Map<string, Series> | Iterable<[string, Series]>): SeriesCacheInfo[] {
   const out: SeriesCacheInfo[] = [];
   for (const [address, s] of accounts instanceof Map ? accounts.entries() : accounts) {
-    out.push({ series: address as Address, cacheSlot: s.cacheSlot, usedSlots: s.slots.filter((x) => x.used).length });
+    out.push({
+      series: address as Address,
+      cacheSlot: s.cacheSlot,
+      usedSlots: s.slots.filter((x) => x.used).length,
+      empty: seriesIsEmpty(s),
+    });
   }
   return out;
 }
@@ -84,6 +94,8 @@ export function planVaultRefresh(p: PlanInput): UpdatePlan {
   const ages = new Map<string, bigint>();
   for (const l of live) {
     const c = info.get(l.series);
+    // empty: the program ignores its cache, however old
+    if (c?.empty) continue;
     // no cache info: assume the worst (stale, all slots used)
     const age = c ? p.fresh.currentSlot + landing - c.cacheSlot : window + 1n;
     if (age <= window) continue;

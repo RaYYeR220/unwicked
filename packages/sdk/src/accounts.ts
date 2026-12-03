@@ -278,6 +278,13 @@ export function decodeSeries(data: Uint8Array): Series {
     lastSampleMarkSlot: r.u64(),
   };
 }
+/**
+ * No open quantity: every strike slot has `longQty == 0` and `shortQty == 0` (the program's `Series::is_empty`).
+ * Such a series owes nothing at any mark: `refresh_nav` and `hedge` count it as 0 without a fresh cache, and it
+ * finalizes from its expiry on without samples.
+ */
+export const seriesIsEmpty = (s: Pick<Series, "slots">): boolean => s.slots.every((x) => x.longQty === 0n && x.shortQty === 0n);
+
 export function seriesLabel(s: Series): string {
   const end = s.label.indexOf(0);
   return new TextDecoder().decode(end < 0 ? s.label : s.label.subarray(0, end));

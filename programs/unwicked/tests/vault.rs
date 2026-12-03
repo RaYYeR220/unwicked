@@ -52,6 +52,28 @@ fn seed_slots(env: &mut Env, symbol: &str, expiry: i64, slots: &[StrikeSlot]) {
     store_acct(env, &key, &s);
 }
 
+/// A small open long at `idx` (0.01 underlying): makes a series non-empty.
+fn one_long(idx: i16) -> StrikeSlot {
+    StrikeSlot {
+        idx,
+        used: true,
+        long_qty: UNIT / 100,
+        short_qty: 0,
+    }
+}
+
+/// Overwrite a series' cached delta, liability and stress (a stale cache
+/// left behind, e.g. by the last close).
+fn set_cache(env: &mut Env, symbol: &str, expiry: i64, liability: u64, up: u64, down: u64) {
+    let key = series_pda(symbol, expiry);
+    let mut s: Series = load_acct(env, &key);
+    s.net_delta_fp = 5 * FP as i128;
+    s.liability_usdc = liability;
+    s.stress_up_usdc = up;
+    s.stress_down_usdc = down;
+    store_acct(env, &key, &s);
+}
+
 fn new_series(env: &mut Env, symbol: &str, expiry: i64) {
     let ix = create_series_ix(env, symbol, expiry);
     send_ok(env, vec![ix], "create_series");
@@ -279,7 +301,9 @@ fn refresh_nav_rejects_incomplete_series_set() {
         .expect("complete set");
     assert_eq!(vault(&env).nav_slot, current_slot(&env));
 
-    // a cache older than cache_fresh_slots is refused
+    // a cache older than cache_fresh_slots is refused (a series with an
+    // open position: an empty one may be stale)
+    seed_slots(&mut env, "SOL", s2, &[one_long(-10)]);
     warp_slots(&mut env, CACHE_FRESH_SLOTS + 1);
     prime_market(&mut env.ctx);
     let ups = vec![
@@ -619,16 +643,50 @@ fn refresh_nav_cu_launch_size() {
     let lp = new_lp(&mut env, admin, 2_000 * USDC);
     let mut keys_set: std::collections::HashSet<Pubkey> = std::collections::HashSet::new();
     keys_set.insert(lp.key);
-    keys_set.insert("ComputeBudget111111111111111111111111111111".parse().unwrap());
+    keys_set.insert(
+        "ComputeBudget111111111111111111111111111111"
+            .parse()
+            .unwrap(),
+    );
     for ix2 in [&ix, &deposit_ix(&lp, 1, 0), &withdraw_ix(&lp, 1, 0)] {
         keys_set.insert(ix2.program_id);
         keys_set.extend(ix2.accounts.iter().map(|a| a.pubkey));
     }
-    eprintln!("refresh_nav + deposit + withdraw unique keys: {}", keys_set.len());
+    eprintln!(
+        "refresh_nav + deposit + withdraw unique keys: {}",
+        keys_set.len()
+    );
     assert!(keys_set.len() <= 64 - 4, "LP tx keys {}", keys_set.len());
     let meta = send_ok(&mut env, vec![ix], "refresh_nav 24 series");
     eprintln!(
         "refresh_nav: 24 series (live-series cap), {keys} tx keys, {} CU",
+        meta.compute_units_consumed
+    );
+    assert!(meta.compute_units_consumed < 1_400_000);
+
+    // the worst case: every series holds a position in its last slot only
+    // (the emptiness check reads all 16), each cache fresh and counted
+    let live = nav_accounts(&env).2;
+    let ups: Vec<Instruction> = live
+        .iter()
+        .map(|k| {
+            let mut s: Series = load_acct(&env, k);
+            s.slots[MAX_STRIKE_SLOTS - 1] = one_long(-10);
+            store_acct(&mut env, k, &s);
+            let m: Market = load_acct(&env, &s.market);
+            let sym = std::str::from_utf8(&m.symbol)
+                .unwrap()
+                .trim_end_matches(' ');
+            update_series_ix(&env, sym, s.expiry_ts)
+        })
+        .collect();
+    for chunk in ups.chunks(6) {
+        send_ok(&mut env, chunk.to_vec(), "update held series");
+    }
+    let ix = refresh_nav_ix(&env);
+    let meta = send_ok(&mut env, vec![ix], "refresh_nav 24 held series");
+    eprintln!(
+        "refresh_nav: 24 series with positions (last slot), {} CU",
         meta.compute_units_consumed
     );
     assert!(meta.compute_units_consumed < 1_400_000);
@@ -757,6 +815,8 @@ fn deposit_refused_with_stale_series_cache() {
     let lp = new_lp(&mut env, admin, 100 * USDC);
     let e = t0 + DAY;
     new_series(&mut env, "SOL", e);
+    seed_slots(&mut env, "SOL", e, &[one_long(-10)]);
+    update(&mut env, "SOL", e);
     // the cache ages past the mark window but stays inside the cache window
     warp_slots(&mut env, MARK_FRESH_SLOTS + 10);
     prime_market(&mut env.ctx);
@@ -773,6 +833,158 @@ fn deposit_refused_with_stale_series_cache() {
     refresh(&mut env);
     let ix = withdraw_ix(&lp, 10 * USDC, 0);
     expect_code(send(&mut env, vec![ix]), UnwickedError::NavStale);
+}
+
+/// An empty series (no open quantity in any slot) counts as exactly 0 in
+/// NAV and stress whatever its stored cache says, may be stale, and stays
+/// out of `nav_min_cache_slot`; it must still be passed.
+#[test]
+fn refresh_nav_ignores_stale_empty_series() {
+    let (mut env, t0) = setup_now();
+    let admin = env.admin;
+    let lp = new_lp(&mut env, admin, 10_000 * USDC);
+    let ixs = vec![refresh_nav_ix(&env), deposit_ix(&lp, 10_000 * USDC, 0)];
+    send_ok(&mut env, ixs, "refresh + deposit");
+    let (held, idle, btc) = (t0 + DAY, t0 + 2 * DAY, t0 + DAY);
+    new_series(&mut env, "SOL", held);
+    new_series(&mut env, "SOL", idle);
+    new_series(&mut env, "BTC", btc);
+    seed_slots(
+        &mut env,
+        "SOL",
+        held,
+        &[
+            StrikeSlot {
+                idx: -10,
+                used: true,
+                long_qty: 3 * UNIT,
+                short_qty: 0,
+            },
+            StrikeSlot {
+                idx: 12,
+                used: true,
+                long_qty: 0,
+                short_qty: 2 * UNIT,
+            },
+        ],
+    );
+    // the empty ones carry a leftover cache (and a used slot at 0 qty)
+    seed_slots(
+        &mut env,
+        "SOL",
+        idle,
+        &[StrikeSlot {
+            idx: 4,
+            used: true,
+            long_qty: 0,
+            short_qty: 0,
+        }],
+    );
+    set_cache(&mut env, "SOL", idle, 777 * USDC, 999 * USDC, 100 * USDC);
+    set_cache(&mut env, "BTC", btc, 50 * USDC, 60 * USDC, 900 * USDC);
+
+    // all ages past cache_fresh_slots; only the series with positions is
+    // updated
+    warp_slots(&mut env, CACHE_FRESH_SLOTS + 10);
+    prime_market(&mut env.ctx);
+    update(&mut env, "SOL", held);
+    refresh(&mut env);
+    let slot = current_slot(&env);
+    let v = vault(&env);
+    let h = series(&env, "SOL", held);
+    assert!(h.liability_usdc > 0 && v.stress_loss_usdc > 0);
+    for (sym, e) in [("SOL", idle), ("BTC", btc)] {
+        assert!(slot - series(&env, sym, e).cache_slot > CACHE_FRESH_SLOTS);
+    }
+    assert_eq!((v.nav_slot, v.nav_min_cache_slot), (slot, h.cache_slot));
+    // the leftover caches count for nothing: the same NAV and stress as with
+    // them zeroed
+    set_cache(&mut env, "SOL", idle, 0, 0, 0);
+    set_cache(&mut env, "BTC", btc, 0, 0, 0);
+    for (sym, e) in [("SOL", idle), ("BTC", btc)] {
+        let key = series_pda(sym, e);
+        let mut s = series(&env, sym, e);
+        s.net_delta_fp = 0;
+        store_acct(&mut env, &key, &s);
+    }
+    warp_slots(&mut env, 1);
+    refresh(&mut env);
+    let z = vault(&env);
+    assert_eq!(
+        (z.nav_usdc, z.stress_loss_usdc),
+        (v.nav_usdc, v.stress_loss_usdc)
+    );
+    // and NAV holds the series with positions: deposits minus its liability
+    assert!(
+        (v.nav_usdc + h.liability_usdc).abs_diff(10_000 * USDC) < 5 * USDC,
+        "nav {} + liability {}",
+        v.nav_usdc,
+        h.liability_usdc
+    );
+
+    // the set is still checked in full: an empty series can't be left out
+    let (markets, subs, all) = nav_accounts(&env);
+    for gone in [series_pda("SOL", idle), series_pda("BTC", btc)] {
+        let without: Vec<Pubkey> = all.iter().copied().filter(|k| *k != gone).collect();
+        let ix = refresh_nav_ix_with(&env, &markets, &subs, &without);
+        expect_code(send(&mut env, vec![ix]), UnwickedError::InvalidSeriesSet);
+    }
+    // one unit in it and its stale cache is refused, until it is updated
+    seed_slots(
+        &mut env,
+        "SOL",
+        idle,
+        &[StrikeSlot {
+            idx: 4,
+            used: true,
+            long_qty: 0,
+            short_qty: 1,
+        }],
+    );
+    let ix = refresh_nav_ix(&env);
+    expect_code(send(&mut env, vec![ix]), UnwickedError::CacheStale);
+    update(&mut env, "SOL", idle);
+    refresh(&mut env);
+    assert_eq!(vault(&env).nav_min_cache_slot, h.cache_slot);
+}
+
+/// Deposits and withdrawals go through with only empty series live, their
+/// caches past the mark window (and the cache window): no update needed.
+#[test]
+fn deposit_ok_with_stale_empty_series() {
+    let (mut env, t0) = setup_now();
+    let admin = env.admin;
+    let lp = new_lp(&mut env, admin, 100 * USDC);
+    let e = t0 + DAY;
+    new_series(&mut env, "SOL", e);
+    new_series(&mut env, "BTC", e);
+    warp_slots(&mut env, CACHE_FRESH_SLOTS + 10);
+    prime_market(&mut env.ctx);
+    let ixs = vec![refresh_nav_ix(&env), deposit_ix(&lp, 10 * USDC, 0)];
+    send_ok(&mut env, ixs, "refresh + deposit, stale empty series");
+    let slot = current_slot(&env);
+    let v = vault(&env);
+    assert_eq!((v.nav_slot, v.nav_min_cache_slot), (slot, slot));
+    assert!(slot - series(&env, "SOL", e).cache_slot > CACHE_FRESH_SLOTS);
+    assert_eq!(env.ctx.token_amount(&lp.shares), 10 * USDC);
+    let ixs = vec![refresh_nav_ix(&env), withdraw_ix(&lp, 4 * USDC, 0)];
+    send_ok(&mut env, ixs, "refresh + withdraw, stale empty series");
+
+    // a position in one of them: its cache is now needed, fresh
+    seed_slots(&mut env, "SOL", e, &[one_long(-10)]);
+    let ixs = vec![refresh_nav_ix(&env), deposit_ix(&lp, 10 * USDC, 0)];
+    expect_code(send(&mut env, ixs), UnwickedError::CacheStale);
+    warp_slots(&mut env, 1);
+    let ixs = vec![
+        update_series_ix(&env, "SOL", e),
+        refresh_nav_ix(&env),
+        deposit_ix(&lp, 10 * USDC, 0),
+    ];
+    send_ok(&mut env, ixs, "update + refresh + deposit");
+    assert_eq!(
+        vault(&env).nav_min_cache_slot,
+        series(&env, "SOL", e).cache_slot
+    );
 }
 
 #[test]

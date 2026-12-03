@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   MEASURED_CU, BUDGET_CU, MAX_TX_CU, VaultBusyError, isVaultBusy, packUpdateBatches, planVaultRefresh, refreshNavCu,
-  updateSeriesCu, cacheInfoOf, type SeriesCacheInfo,
+  updateSeriesCu, cacheInfoOf, type SeriesCacheInfo, VAULT_IX_CU, ATA_CREATE_CU,
 } from "../src/index.js";
 import { ZERO, addr, makeMarket } from "./fixtures.js";
 
@@ -29,6 +29,12 @@ describe("compute budgets", () => {
   });
   it("every budget keeps 30% over its measured number", () => {
     expect(refreshNavCu(24)).toBeGreaterThanOrEqual(MEASURED_CU.refreshNav24 * 1.3);
+    expect(refreshNavCu(0)).toBeGreaterThanOrEqual(MEASURED_CU.refreshNav0 * 1.3);
+    // linear in between: every count keeps the headroom of its interpolated measurement
+    for (let n = 0; n <= 24; n++) {
+      const measured = MEASURED_CU.refreshNav0 + ((MEASURED_CU.refreshNav24 - MEASURED_CU.refreshNav0) * n) / 24;
+      expect(refreshNavCu(n)).toBeGreaterThanOrEqual(measured * 1.3);
+    }
     expect(BUDGET_CU.trade).toBeGreaterThanOrEqual(MEASURED_CU.buy * 1.3);
     expect(BUDGET_CU.trade).toBeGreaterThanOrEqual(MEASURED_CU.close * 1.3);
     expect(BUDGET_CU.hedge).toBeGreaterThanOrEqual(MEASURED_CU.hedge * 1.3);
@@ -96,9 +102,30 @@ describe("planVaultRefresh", () => {
     const caches = w.series.map((s) => cache(s, 100, 10));
     expect(plan(2, caches, { maxCu: 300_000 }).run).toThrow(VaultBusyError);
   });
-  it("cacheInfoOf counts used slots", () => {
-    const s = { cacheSlot: 7n, slots: [{ used: true }, { used: false }, { used: true }] } as never;
-    expect(cacheInfoOf(new Map([["x", s]]))).toEqual([{ series: "x", cacheSlot: 7n, usedSlots: 2 }]);
+  it("cacheInfoOf counts used slots and reads emptiness from the quantities", () => {
+    const slot = (used: boolean, longQty: bigint, shortQty: bigint) => ({ idx: 0, used, longQty, shortQty });
+    const held = { cacheSlot: 7n, slots: [slot(true, 0n, 0n), slot(false, 0n, 0n), slot(true, 0n, 5n)] } as never;
+    // a used slot at zero quantity does not count as a position
+    const empty = { cacheSlot: 3n, slots: [slot(true, 0n, 0n), slot(false, 0n, 0n)] } as never;
+    expect(cacheInfoOf(new Map([["x", held], ["y", empty]]))).toEqual([
+      { series: "x", cacheSlot: 7n, usedSlots: 2, empty: false },
+      { series: "y", cacheSlot: 3n, usedSlots: 1, empty: true },
+    ]);
+  });
+  it("never updates an empty series, however stale; the series with positions still are", () => {
+    const w = world(4);
+    const caches = [
+      { ...cache(w.series[0]!, 10_000, 0), empty: true },
+      { ...cache(w.series[1]!, 10_000, 3), empty: true }, // used slots at zero quantity
+      { ...cache(w.series[2]!, 100, 2), empty: false },
+      cache(w.series[3]!, 100, 1), // no flag: treated as holding positions
+    ];
+    const r = plan(4, caches).run();
+    expect(r.updates.map((u) => u.series)).toEqual([w.series[2], w.series[3]]);
+    // only empty ones: no update prefix at all, whatever their age
+    const idle = plan(4, w.series.map((s) => ({ ...cache(s, 1_000_000, 0), empty: true }))).run();
+    expect(idle.updates).toEqual([]);
+    expect(idle.computeUnits).toBe(refreshNavCu(4) + VAULT_IX_CU + ATA_CREATE_CU);
   });
 });
 

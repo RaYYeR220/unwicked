@@ -20,6 +20,15 @@
 //! the Phoenix equity next to it. Shares are priced on the share mint's
 //! supply plus a virtual offset (see `deposit_shares`).
 //!
+//! An empty series (`Series::is_empty`: no strike slot holds a long or a
+//! short quantity, read from the account itself) owes nothing at any mark:
+//! its liability and stress count as exactly 0 whatever its stored cache
+//! says, its cache may be stale, and it stays out of `nav_min_cache_slot`.
+//! It must still be passed (the live set is checked in full). A buy does not
+//! touch `cache_slot`, so the first buy into a series whose cache aged
+//! makes `refresh_nav` (and `hedge`) refuse it with `CacheStale` until an
+//! `update_series`.
+//!
 //! Stress: per market, `loss_up = sum(stress_up - liability) - hedge_up` and
 //! `loss_down = sum(stress_down - liability) + hedge_up`, where `hedge_up`
 //! is the P&L of the market's recorded hedge (`Market.hedge_base_lots`) on
@@ -280,6 +289,10 @@ pub fn handle_refresh_nav<'info>(ctx: Context<'info, RefreshNav<'info>>) -> Resu
             require!(info.key() == *live, UnwickedError::InvalidSeriesSet);
             let s = SeriesCacheView::load(info)?;
             require!(s.market == m.key(), UnwickedError::InvalidSeriesSet);
+            if s.empty {
+                // no open quantity: exactly 0 whatever the stored cache says
+                continue;
+            }
             require!(
                 slot.saturating_sub(s.cache_slot) <= cfg.cache_fresh_slots,
                 UnwickedError::CacheStale

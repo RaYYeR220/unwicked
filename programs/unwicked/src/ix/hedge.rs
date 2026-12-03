@@ -10,7 +10,8 @@
 //!   band (`slippage_bps`, at most `MAX_SLIPPAGE_BPS`) on all of it.
 //! - target = sum of `net_delta_fp` over every live series of the market
 //!   (each cache within `cache_fresh_slots`), in base lots rounded toward
-//!   zero. The series caches hold the users' delta; the vault, short those
+//!   zero. An empty series (`Series::is_empty`) adds exactly 0 and needs no
+//!   fresh cache; it must still be passed. The series caches hold the users' delta; the vault, short those
 //!   options, holds `+target` of the underlying. An expired series stays
 //!   live (cache at intrinsic) until `finalize_settlement` takes it out of
 //!   `live_series`; from then on the target leaves it out and the next
@@ -147,7 +148,8 @@ pub fn plan_hedge(
 
 /// Sum of `net_delta_fp` over the market's live series, which `accounts`
 /// must hold exactly, in `live_series` slot order, each cache no older than
-/// `fresh_slots`.
+/// `fresh_slots`. An empty series (no open quantity) adds exactly 0 and its
+/// cache may be stale.
 pub fn live_series_delta(
     market: &Market,
     market_key: &Pubkey,
@@ -165,6 +167,10 @@ pub fn live_series_delta(
         require_keys_eq!(info.key(), *want, UnwickedError::InvalidSeriesSet);
         let s = SeriesCacheView::load(info)?;
         require_keys_eq!(s.market, *market_key, UnwickedError::InvalidSeriesSet);
+        if s.empty {
+            // no open quantity: no delta, whatever the stored cache says
+            continue;
+        }
         require!(
             slot.saturating_sub(s.cache_slot) <= fresh_slots,
             UnwickedError::CacheStale

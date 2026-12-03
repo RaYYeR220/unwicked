@@ -682,6 +682,61 @@ fn hedge_refuses_stale_cache() {
     assert_eq!(h.after, sol_target(&env, "SOL"));
 }
 
+/// An empty live series adds nothing to the target, however stale its
+/// cache or whatever is left in it, but must still be passed. The first buy
+/// into it makes its cache count again: `CacheStale` (hedge and
+/// refresh_nav) until an `update_series`.
+#[test]
+fn hedge_ignores_stale_empty_series() {
+    let (mut env, e, buyer) = world();
+    move_ok(&mut env, 2_000 * USDC, true);
+    let e2 = e + DAY;
+    let ix = create_series_ix(&env, "SOL", e2);
+    send_ok(&mut env, vec![ix], "second series");
+    let (k1, k2) = (series_pda("SOL", e), series_pda("SOL", e2));
+    // a leftover cache in the empty one: 40 SOL of delta
+    let mut s2 = series(&env, &k2);
+    s2.net_delta_fp = 40 * FP as i128;
+    s2.liability_usdc = 100 * USDC;
+    store_acct(&mut env, &k2, &s2);
+    buy_long(&mut env, &buyer, "SOL", e, -10, 10 * UNIT);
+    set_market(&mut env, "SOL", 20 * USDC, 10_000);
+    // past the cache window; only the series with a position is updated
+    warp_slots(&mut env, CACHE_FRESH_SLOTS + 10);
+    prime_market(&mut env.ctx);
+    update(&mut env, "SOL", e);
+    assert!(current_slot(&env) - series(&env, &k2).cache_slot > CACHE_FRESH_SLOTS);
+    let own = (series(&env, &k1).net_delta_fp * 100 / FP as i128) as i64;
+    assert!(own > 500, "target {own}");
+    let (h, meta) = hedge_ok(&mut env, "SOL");
+    eprintln!(
+        "hedge (1 held + 1 empty stale series): {} CU",
+        our_cu(&meta)
+    );
+    assert_eq!(h.target, own, "the empty series' leftover delta is ignored");
+    assert!(position(&mut env, "SOL").abs_diff(own) <= 1);
+    // the set is still checked in full
+    warp_slots(&mut env, 1);
+    let ix = hedge_ix_with(&env, "SOL", "SOL", &[k1]);
+    expect_code(send(&mut env, vec![ix]), UnwickedError::InvalidSeriesSet);
+
+    // the first buy into it goes through (refresh_nav in the same
+    // transaction still skips it) and leaves cache_slot alone
+    let stale = series(&env, &k2).cache_slot;
+    buy_long(&mut env, &buyer, "SOL", e2, -10, 2 * UNIT);
+    assert_eq!(series(&env, &k2).cache_slot, stale);
+    warp_slots(&mut env, 1);
+    expect_code(hedge(&mut env, "SOL"), UnwickedError::CacheStale);
+    let ix = refresh_nav_ix(&env);
+    expect_code(send(&mut env, vec![ix]), UnwickedError::CacheStale);
+    update(&mut env, "SOL", e2);
+    let target = sol_target(&env, "SOL");
+    assert!(target > own + 100, "target {own} -> {target}");
+    let (h, _) = hedge_ok(&mut env, "SOL");
+    assert_eq!(h.target, target);
+    refresh_nav(&mut env);
+}
+
 /// GOLD-like isolated market (our "GOLD" on the fixture's SOL perp,
 /// subaccount 1): collateral into the sub, then the hedge trades there.
 #[test]
