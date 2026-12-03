@@ -116,3 +116,14 @@ test("every_surface_renders_without_console_errors", async ({ page }) => {
   await page.goto("/");
   await expect(page).toHaveURL(/\/trade$/);
 });
+
+test("metadata route validates the mint and the images are static files", async ({ request }) => {
+  expect((await request.get("/api/meta/not-a-mint")).status()).toBe(400);
+  // the preview build has no keeper to proxy to
+  expect((await request.get("/api/meta/9xQeWvG816bUx9EPjHmaT23yvVM2ZWbrrpZb9PusVFin")).status()).toBe(404);
+  for (const side of ["floor", "ceiling"]) {
+    const r = await request.get(`/img/position-${side}.svg`);
+    expect(r.status()).toBe(200);
+    expect(r.headers()["content-type"]).toContain("image/svg+xml");
+  }
+});

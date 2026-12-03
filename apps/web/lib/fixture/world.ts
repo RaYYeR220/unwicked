@@ -236,7 +236,7 @@ function plan(symbol: string, now: number): PlannedSeries[] {
 
 const TAG_PRIORITY: Record<Tag, number> = { daily: 0, weekly: 1, event: 2, weekend: 3, settled: 4 };
 /** The keeper's global cap on live series. */
-const MAX_LIVE_TOTAL = 32;
+const MAX_LIVE_TOTAL = 24;
 
 /** Every market's plan, cut to the global cap by priority (daily, weekly, event, weekend), as the scheduler does. */
 function plans(now: number): Map<string, PlannedSeries[]> {

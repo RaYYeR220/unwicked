@@ -12,6 +12,7 @@ import {
   UnwickedError,
   errorNameFromCode,
   extractCustomErrorCode,
+  isVaultBusy,
   toTransactionMessage,
   withLookupTable,
 } from "@unwicked/sdk";
@@ -42,6 +43,7 @@ const CANCELLED = /reject|denied|declined|cancell?ed|user closed|aborted by user
 /** Plain words for anything a transaction can throw. */
 export function explainError(e: unknown, logs: readonly string[] = []): { title: string; message: string; errorName?: string } {
   if (e instanceof TxError) return { title: e.title, message: e.message, errorName: e.errorName };
+  if (isVaultBusy(e)) return { title: "Refreshing prices", message: "Refreshing prices \u2014 try again in a few seconds", errorName: "VaultBusy" };
   if (e instanceof UnwickedError) {
     return { title: `Refused: ${e.errorName}`, message: ERROR_MESSAGES[e.errorName], errorName: e.errorName };
   }

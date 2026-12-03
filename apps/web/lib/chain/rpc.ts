@@ -25,14 +25,27 @@ import {
   eventsNamed,
   fetchConfig,
   fetchPhoenixContext,
+  allLiveSeries,
+  cacheInfoOf,
   positionMintExists,
   registeredMarkets,
   vaultPda,
 } from "@unwicked/sdk";
 import { LOOKUP_TABLE, RPC_URL } from "../config";
+import { keeperGet } from "../keeper";
 import { type ChainSource, type Fill, type PositionRef, positionKey } from "./types";
 
 const rpc = createSolanaRpc(RPC_URL);
+
+/** The lookup table: NEXT_PUBLIC_LOOKUP_TABLE if set, else what the keeper reports on GET /config (it may create it after start, so a miss is retried). */
+let tableMemo: { at: number; table: string } | undefined;
+async function lookupTableAddress(): Promise<string> {
+  if (LOOKUP_TABLE) return LOOKUP_TABLE;
+  if (tableMemo && (tableMemo.table || Date.now() - tableMemo.at < 15_000)) return tableMemo.table;
+  const cfg = await keeperGet<{ lookupTable?: string | null }>("/config").catch(() => undefined);
+  tableMemo = { at: Date.now(), table: cfg?.lookupTable ?? "" };
+  return tableMemo.table;
+}
 
 let phoenixMemo: { at: number; ctx: Promise<PhoenixContext> } | undefined;
 const phoenixContext = () => {
@@ -170,9 +183,18 @@ export const rpcChain: ChainSource = {
     return { config, vault, markets, phoenix: await phoenixContext() };
   },
 
+  async vaultFreshness(protocol) {
+    const [slot, accounts] = await Promise.all([
+      rpc.getSlot({ commitment: "confirmed" }).send(),
+      rpcChain.seriesAccounts(allLiveSeries(protocol.markets).map((l) => l.series)),
+    ]);
+    return { currentSlot: slot, caches: cacheInfoOf(accounts) };
+  },
+
   async lookupTables() {
-    if (!LOOKUP_TABLE) return {};
-    return fetchAddressesForLookupTables([address(LOOKUP_TABLE)], rpc);
+    const table = await lookupTableAddress();
+    if (!table) return {};
+    return fetchAddressesForLookupTables([address(table)], rpc);
   },
 
   async accountExists(addr) {

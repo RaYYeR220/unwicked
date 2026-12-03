@@ -26,7 +26,7 @@ export const PHOENIX_API = FIXTURE
 /** "solscan" (default), "explorer" (explorer.solana.com) or "solanafm". */
 export const EXPLORER = (process.env.NEXT_PUBLIC_EXPLORER || "solscan").toLowerCase();
 
-/** The protocol's address lookup table (deposits and withdrawals are v0 transactions against it). */
+/** Optional override of the address lookup table; by default it comes from the keeper's GET /config (see chain/rpc.ts). */
 export const LOOKUP_TABLE = process.env.NEXT_PUBLIC_LOOKUP_TABLE || "";
 
 /** Hash of the verified build, filled in at deploy. */
