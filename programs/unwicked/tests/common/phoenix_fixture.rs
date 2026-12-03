@@ -726,6 +726,7 @@ pub fn refresh_nav_ix_with(
         trader_account: env.trader,
         hedger_usdc: env.hedger_usdc,
         hedger_collateral: env.hedger_collateral,
+        collateral_mint: env.ctx.phoenix_collateral_mint(),
         perp_asset_map: addr(&a.perp_asset_map),
         global_config: addr(&a.global_config),
         phoenix_program: PHOENIX,

@@ -5,7 +5,8 @@
 //!         in transit between vault-usdc and Phoenix)
 //!       - sum of live series liabilities - pending payouts, floored at 0.
 //! Collateral queued in Phoenix's withdraw queue is not visible here; the
-//! collateral crank has to account for it.
+//! collateral crank has to account for it. Collateral counts 1:1 as
+//! micro-USDC (Ember's 1:1 wrap), guarded by its mint having 6 decimals.
 //!
 //! Only active markets (a live series or a recorded hedge) need a fresh
 //! mark; an idle market's stale mark doesn't stop NAV.
@@ -92,7 +93,9 @@ pub fn market_stress_loss(sum_up: i128, sum_down: i128, hedge_up: i128) -> u128 
 
 /// Shares for a deposit: 1:1 when none exist (at least $1, so the first
 /// depositor can't make a share worth more than its rounding), else
-/// floor(amount * total / nav). Minting 0 shares is refused.
+/// floor(amount * total / nav). Minting 0 shares is refused, and so is
+/// depositing into a dust supply (holders can burn their own shares down to
+/// one, which would round the depositor down by up to a whole share).
 pub fn deposit_shares(usdc_amount: u64, total_shares: u64, nav: u64) -> Result<u64> {
     if total_shares == 0 {
         require!(
@@ -101,6 +104,10 @@ pub fn deposit_shares(usdc_amount: u64, total_shares: u64, nav: u64) -> Result<u
         );
         return Ok(usdc_amount);
     }
+    require!(
+        total_shares >= MIN_NOTIONAL_USDC,
+        UnwickedError::BelowMinNotional
+    );
     // shares outstanding against a wiped-out vault: no price to mint at
     require!(nav > 0, UnwickedError::MathOverflow);
     let shares = usdc_amount as u128 * total_shares as u128 / nav as u128;
@@ -143,6 +150,26 @@ fn require_deposit_fresh_nav(vault: &Vault, config: &Config) -> Result<()> {
             && slot.saturating_sub(vault.nav_min_cache_slot) <= config.mark_fresh_slots,
         UnwickedError::NavStale
     );
+    Ok(())
+}
+
+/// NAV counts Phoenix collateral 1:1 as micro-USDC: Ember wraps USDC into
+/// the collateral token one for one. Guard the unit by requiring the
+/// collateral mint (classic SPL Token) to have USDC's 6 decimals.
+fn require_collateral_decimals(mint: &AccountInfo, expected: &Pubkey) -> Result<()> {
+    require_keys_eq!(mint.key(), *expected, ErrorCode::ConstraintAddress);
+    require_keys_eq!(
+        *mint.owner,
+        token::ID,
+        ErrorCode::AccountOwnedByWrongProgram
+    );
+    let d = mint.try_borrow_data()?;
+    // SPL Mint: decimals at 44, is_initialized at 45
+    require!(
+        d.len() >= 82 && d[45] == 1,
+        ErrorCode::AccountDidNotDeserialize
+    );
+    require!(d[44] == USDC_DECIMALS, UnwickedError::MathOverflow);
     Ok(())
 }
 
@@ -279,6 +306,7 @@ pub fn handle_refresh_nav<'info>(ctx: Context<'info, RefreshNav<'info>>) -> Resu
     let equity = phoenix_equity(a, after_markets, &after_tail[next..], &sub_ids)?;
 
     // funds in transit through the hedger's own token accounts
+    require_collateral_decimals(&a.collateral_mint, &keys.collateral_mint())?;
     let hedger = hedger_address(a.vault.hedger_bump)?;
     let in_transit =
         (hedger_token_balance(&a.hedger_usdc, &hedger, &cfg.usdc_mint)? as u128).saturating_add(
@@ -426,6 +454,9 @@ pub struct RefreshNav<'info> {
     /// CHECK: the hedger's Phoenix-collateral associated token account
     /// (address pinned)
     pub hedger_collateral: UncheckedAccount<'info>,
+    /// CHECK: Phoenix's collateral mint (pinned to the global config); its
+    /// decimals must equal USDC's
+    pub collateral_mint: UncheckedAccount<'info>,
     /// CHECK: pinned to the Phoenix global config (read helpers)
     pub perp_asset_map: UncheckedAccount<'info>,
     /// CHECK: pinned address (read helpers)
@@ -550,9 +581,22 @@ mod tests {
             code(deposit_shares(0, 1_000_000_000, 1_100_000_000)),
             ours(UnwickedError::BelowMinNotional)
         );
+        // a supply burned down to dust (0 < supply < 1e6) takes no deposits
+        assert_eq!(
+            code(deposit_shares(5_000_000, 1, 5_000_000)),
+            ours(UnwickedError::BelowMinNotional)
+        );
+        assert_eq!(
+            code(deposit_shares(5_000_000, 999_999, 5_000_000)),
+            ours(UnwickedError::BelowMinNotional)
+        );
+        assert_eq!(
+            deposit_shares(5_000_000, 1_000_000, 5_000_000).unwrap(),
+            1_000_000
+        );
         // shares outstanding but NAV wiped out: no price, refused
         assert_eq!(
-            code(deposit_shares(1_000_000, 1_000, 0)),
+            code(deposit_shares(1_000_000, 1_000_000, 0)),
             ours(UnwickedError::MathOverflow)
         );
         // more shares than u64 holds

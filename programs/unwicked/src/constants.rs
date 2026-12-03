@@ -45,6 +45,8 @@ pub const MAX_SPREAD_BPS: u16 = 2_000;
 pub const MAX_MIN_FEE_BPS: u16 = 100;
 pub const MAX_SLIPPAGE_BPS: u16 = 1_000;
 pub const BPS: u64 = 10_000;
+/// USDC decimals; Phoenix collateral (Ember's 1:1 wrap of USDC) must match.
+pub const USDC_DECIMALS: u8 = 6;
 /// $1 in micro-USDC.
 pub const MIN_NOTIONAL_USDC: u64 = 1_000_000;
 pub const MAX_LEVERAGE: u8 = 50;

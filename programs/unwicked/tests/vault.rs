@@ -568,7 +568,7 @@ fn refresh_nav_cu_launch_size() {
     // 64 on mainnet (increase_tx_account_lock_limit is inactive). The keys
     // are the instruction accounts + fee payer + this program + the compute
     // budget program. At the live-series cap (32) the launch configuration
-    // uses 59.
+    // uses 60.
     for sym in symbols {
         new_series(&mut env, sym, t0 + 2 * DAY);
     }
@@ -596,7 +596,7 @@ fn refresh_nav_cu_launch_size() {
     let keys = ix.accounts.len() + 3;
     assert_eq!(
         (nav_accounts(&env).2.len(), keys),
-        (MAX_TOTAL_LIVE_SERIES as usize, 59)
+        (MAX_TOTAL_LIVE_SERIES as usize, 60)
     );
     let meta = send_ok(&mut env, vec![ix], "refresh_nav 32 series");
     eprintln!(
@@ -712,6 +712,14 @@ fn nav_counts_hedger_token_balances() {
     let mut ix = refresh_nav_ix(&env);
     swap_key(&mut ix, collateral, usdc);
     assert!(send(&mut env, vec![ix]).is_err(), "accounts swapped");
+    // collateral counts 1:1 as micro-USDC only while its mint has USDC's
+    // 6 decimals
+    let mint = env.ctx.phoenix_collateral_mint();
+    let mut acc = env.ctx.svm.get_account(&mint).unwrap();
+    acc.data[44] = 9;
+    env.ctx.svm.set_account(mint, acc).unwrap();
+    let ix = refresh_nav_ix(&env);
+    expect_code(send(&mut env, vec![ix]), UnwickedError::MathOverflow);
 }
 
 #[test]
@@ -805,4 +813,29 @@ fn deposit_refused_when_paused_withdraw_allowed() {
     send_ok(&mut env, vec![ix], "unpause");
     let ix = deposit_ix(&lp, 10 * USDC, 0);
     send_ok(&mut env, vec![ix], "deposit after unpause");
+}
+
+#[test]
+fn deposit_refused_when_supply_burned_to_dust() {
+    let (mut env, _) = setup_now();
+    let admin = env.admin;
+    let lp = new_lp(&mut env, admin, 10 * USDC);
+    refresh(&mut env);
+    let ix = deposit_ix(&lp, 5 * USDC, 0);
+    send_ok(&mut env, vec![ix], "deposit");
+    // the holder burns down to 1 share outside the program; NAV stays $5
+    let share_mint = pda(&[SHARE_MINT_SEED]);
+    let ix = token2022_burn_ix(&lp.shares, &share_mint, &admin, 5 * USDC - 1);
+    send_ok(&mut env, vec![ix], "burn to dust");
+    assert_eq!(share_supply(&env), 1);
+    let lp2_key = env.ctx.add_signer("lp2", 1_000_000_000);
+    let lp2 = new_lp(&mut env, lp2_key, 9 * USDC);
+    let ix = deposit_ix(&lp2, 9 * USDC, 0);
+    expect_code(send(&mut env, vec![ix]), UnwickedError::BelowMinNotional);
+    // the last share can still leave with everything; then deposits reopen
+    let ix = withdraw_ix(&lp, 1, 5 * USDC);
+    send_ok(&mut env, vec![ix], "last share out");
+    assert_eq!(share_supply(&env), 0);
+    let ix = deposit_ix(&lp2, 9 * USDC, 9 * USDC);
+    send_ok(&mut env, vec![ix], "fresh start 1:1");
 }
