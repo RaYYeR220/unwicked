@@ -8,10 +8,12 @@
 //! - `(w, mid) = strike_eval(vol, S, K, T, event)`, `delta` = the side's
 //!   delta from `mid`;
 //! - `(model, intrinsic) = model_and_intrinsic(side, S, K, w, qty)`;
-//! - `notional = floor(qty * S / 1e14)`;
-//! - `cost = ask_usdc(model, intrinsic, notional, spread, min_fee,
-//!   funding_addon_usdc(notional, |delta|, funding_ppm_per_hour, T))`;
-//! - `proceeds = bid_usdc(model, intrinsic, notional, spread', min_fee)`,
+//! - `notional = floor(qty * S / 1e14)` for the minimum checks, and
+//!   `fee_notional = ceil(qty * S / 1e14)` for the min fee and funding (so
+//!   their rounding never favours the trader);
+//! - `cost = ask_usdc(model, intrinsic, fee_notional, spread, min_fee,
+//!   funding_addon_usdc(fee_notional, |delta|, funding_ppm_per_hour, T))`;
+//! - `proceeds = bid_usdc(model, intrinsic, fee_notional, spread', min_fee)`,
 //!   where `spread'` is the market spread, doubled (at most 100% of the
 //!   time value) while the risk params are stale.
 //!
@@ -26,7 +28,9 @@
 //!     for on-grid strikes, so the account check normally refuses first);
 //!  7. `check_leverage` at the horizon's cap: `max_lev` for daily series,
 //!     `min(max_lev, 10)` for weekly and event series;
-//!  8. `notional >= $1`, else `BelowMinNotional`;
+//!  8. `notional >= $1`, or `>= $25` (`MIN_NEW_SLOT_NOTIONAL_USDC`) when
+//!     no slot holds this strike yet (the buy would open one), else
+//!     `BelowMinNotional`: filling a series' 16 slots costs real money;
 //!  9. a strike slot holding this index, or a free one, else
 //!     `StrikeSlotsFull`;
 //! 10. open notional within the market cap, else `NotionalCapExceeded`;
@@ -115,8 +119,10 @@ pub struct BuyQuote {
     /// Index into `Series.slots` (existing slot of the strike, or a free one).
     pub slot: usize,
     pub strike: u128,
-    /// qty at the mark (floor): min-notional check, min fee, funding.
+    /// qty at the mark (floor): the minimum-notional checks.
     pub notional_usdc: u64,
+    /// qty at the mark (ceil): the min fee and funding terms.
+    pub fee_notional_usdc: u64,
     /// qty at the series' reference price (ceil): the market cap's count.
     pub open_notional_usdc: u64,
     pub model_usdc: u64,
@@ -133,6 +139,8 @@ pub struct CloseQuote {
     pub slot: usize,
     pub strike: u128,
     pub notional_usdc: u64,
+    /// qty at the mark (ceil): the min fee term.
+    pub fee_notional_usdc: u64,
     /// qty at the series' reference price (floor), released from the cap.
     pub open_notional_usdc: u64,
     pub model_usdc: u64,
@@ -225,13 +233,9 @@ fn value_position(
     })
 }
 
-/// The slot already holding `idx`, else the first free one.
-fn find_slot(series: &Series, idx: i16) -> Option<usize> {
-    series
-        .slots
-        .iter()
-        .position(|s| s.used && s.idx == idx)
-        .or_else(|| series.slots.iter().position(|s| !s.used))
+/// The slot holding strike `idx`, if any.
+fn slot_of(series: &Series, idx: i16) -> Option<usize> {
+    series.slots.iter().position(|s| s.used && s.idx == idx)
 }
 
 /// Buy checks 5-12 (see the module doc) and the resulting quote.
@@ -266,11 +270,16 @@ pub fn quote_buy(
         max_leverage(series.kind, market.max_lev),
     )?;
     let notional = notional_usdc(qty, mark_fp, Rounding::Floor)?;
-    require!(
-        notional >= MIN_NOTIONAL_USDC,
-        UnwickedError::BelowMinNotional
-    );
-    let slot_index = find_slot(series, idx).ok_or(UnwickedError::StrikeSlotsFull)?;
+    let existing = slot_of(series, idx);
+    let min_notional = if existing.is_some() {
+        MIN_NOTIONAL_USDC
+    } else {
+        MIN_NEW_SLOT_NOTIONAL_USDC
+    };
+    require!(notional >= min_notional, UnwickedError::BelowMinNotional);
+    let slot_index = existing
+        .or_else(|| series.slots.iter().position(|s| !s.used))
+        .ok_or(UnwickedError::StrikeSlotsFull)?;
     let open_notional = notional_usdc(qty, series.ref_price, Rounding::Ceil)?;
     let open_after = market
         .open_notional_usdc
@@ -294,8 +303,9 @@ pub fn quote_buy(
         ),
         UnwickedError::StressCapExceeded
     );
+    let fee_notional = notional_usdc(qty, mark_fp, Rounding::Ceil)?;
     let funding_usdc = funding_addon_usdc(
-        notional,
+        fee_notional,
         v.delta_fp.unsigned_abs(),
         market.funding_ppm_per_hour,
         series.expiry_ts.saturating_sub(now),
@@ -303,7 +313,7 @@ pub fn quote_buy(
     let cost_usdc = ask_usdc(
         v.model,
         v.intrinsic,
-        notional,
+        fee_notional,
         market.spread_bps,
         market.min_fee_bps,
         funding_usdc,
@@ -313,6 +323,7 @@ pub fn quote_buy(
         slot: slot_index,
         strike,
         notional_usdc: notional,
+        fee_notional_usdc: fee_notional,
         open_notional_usdc: open_notional,
         model_usdc: v.model,
         intrinsic_usdc: v.intrinsic,
@@ -341,11 +352,7 @@ pub fn quote_close(
     available_usdc: u64,
 ) -> Result<CloseQuote> {
     require!(qty > 0, UnwickedError::BelowMinNotional);
-    let slot = series
-        .slots
-        .iter()
-        .position(|s| s.used && s.idx == idx)
-        .ok_or_else(overflow)?;
+    let slot = slot_of(series, idx).ok_or_else(overflow)?;
     let held = match side {
         Side::Long => series.slots[slot].long_qty,
         Side::Short => series.slots[slot].short_qty,
@@ -354,6 +361,7 @@ pub fn quote_close(
     let strike = strike_at(series.ref_price, idx, series.spacing_bps)?;
     let v = value_position(series, market, mark_fp, now, strike, side, qty)?;
     let notional = notional_usdc(qty, mark_fp, Rounding::Floor)?;
+    let fee_notional = notional_usdc(qty, mark_fp, Rounding::Ceil)?;
     let spread_bps = if params_fresh(config, market, now) {
         market.spread_bps
     } else {
@@ -362,7 +370,7 @@ pub fn quote_close(
     let proceeds_usdc = bid_usdc(
         v.model,
         v.intrinsic,
-        notional,
+        fee_notional,
         spread_bps,
         market.min_fee_bps,
     );
@@ -378,6 +386,7 @@ pub fn quote_close(
         slot,
         strike,
         notional_usdc: notional,
+        fee_notional_usdc: fee_notional,
         open_notional_usdc: notional_usdc(qty, series.ref_price, Rounding::Floor)?,
         model_usdc: v.model,
         intrinsic_usdc: v.intrinsic,
@@ -1068,13 +1077,23 @@ mod tests {
                     strike_eval(&m.vol, S, k, secs, s.event_var_ppm, s.event_ahead(NOW)).unwrap();
                 let (model, intr) = model_and_intrinsic(side, S, k, w, qty).unwrap();
                 let notional = notional_usdc(qty, S, Rounding::Floor).unwrap();
+                let fee_notional = notional_usdc(qty, S, Rounding::Ceil).unwrap();
+                assert_eq!(fee_notional, notional + 1, "a fractional notional");
                 let delta = match side {
                     Side::Long => mid.call_delta,
                     Side::Short => mid.put_delta.unsigned_abs(),
                 };
-                let funding = funding_addon_usdc(notional, delta, m.funding_ppm_per_hour, secs);
+                let funding = funding_addon_usdc(fee_notional, delta, m.funding_ppm_per_hour, secs);
                 assert!(funding > 0);
-                let ask = ask_usdc(model, intr, notional, m.spread_bps, m.min_fee_bps, funding);
+                let ask = ask_usdc(
+                    model,
+                    intr,
+                    fee_notional,
+                    m.spread_bps,
+                    m.min_fee_bps,
+                    funding,
+                );
+                assert_eq!(q.fee_notional_usdc, fee_notional);
                 assert_eq!(
                     (q.strike, q.model_usdc, q.intrinsic_usdc, q.notional_usdc),
                     (k, model, intr, notional)
@@ -1158,7 +1177,7 @@ mod tests {
         let bid = bid_usdc(
             q.model_usdc,
             q.intrinsic_usdc,
-            q.notional_usdc,
+            q.fee_notional_usdc,
             m.spread_bps,
             m.min_fee_bps,
         );
@@ -1170,7 +1189,7 @@ mod tests {
             ask_usdc(
                 q.model_usdc,
                 q.intrinsic_usdc,
-                q.notional_usdc,
+                q.fee_notional_usdc,
                 m.spread_bps,
                 m.min_fee_bps,
                 0
@@ -1280,7 +1299,7 @@ mod tests {
             bid_usdc(
                 fresh.model_usdc,
                 fresh.intrinsic_usdc,
-                fresh.notional_usdc,
+                fresh.fee_notional_usdc,
                 2 * m.spread_bps,
                 m.min_fee_bps
             )
@@ -1316,7 +1335,14 @@ mod tests {
 
     #[test]
     fn dust_and_rounding() {
-        let (c, v, m, s) = (config(), vault(), market(), series(KIND_DAILY));
+        let (c, v, m, mut s) = (config(), vault(), market(), series(KIND_DAILY));
+        // the strike already has a slot: the $1 minimum applies
+        s.slots[0] = StrikeSlot {
+            idx: -20,
+            used: true,
+            long_qty: UNIT,
+            short_qty: 0,
+        };
         // $1 at $150: 666_667 qty (1e-8 units) is the smallest order
         let min_qty = (USDC as u128 * 100_000_000_000_000).div_ceil(S) as u64;
         assert_eq!(min_qty, 666_667);
@@ -1334,13 +1360,103 @@ mod tests {
         let bid = bid_usdc(
             q.model_usdc,
             q.intrinsic_usdc,
-            q.notional_usdc,
+            q.fee_notional_usdc,
             m.spread_bps,
             m.min_fee_bps,
         );
         assert!(bid < q.model_usdc);
         // the open notional rounds up
         assert!(q.open_notional_usdc >= USDC);
+    }
+
+    /// Min fee and funding take the notional rounded up: 2,000,000.5
+    /// micro-USDC at 5 bps is a 1,001 fee (1,000 on the floored notional).
+    #[test]
+    fn fee_notional_rounds_up() {
+        let (c, v, mut m, mut s) = (config(), vault(), market(), series(KIND_DAILY));
+        m.spread_bps = 0;
+        m.funding_ppm_per_hour = 0;
+        assert_eq!(m.min_fee_bps, 5);
+        // a $1 underlying: qty 200_000_050 is worth 2_000_000.5 micro-USDC
+        s.ref_price = FP;
+        let (mark, qty) = (FP, 200_000_050u64);
+        s.slots[0] = StrikeSlot {
+            idx: -20,
+            used: true,
+            long_qty: qty,
+            short_qty: 0,
+        };
+        let q = quote_buy(
+            &c,
+            &v,
+            &m,
+            &s,
+            mark,
+            NOW,
+            SLOT,
+            -20,
+            Side::Long,
+            qty,
+            u64::MAX,
+        )
+        .unwrap();
+        assert_eq!(
+            (q.notional_usdc, q.fee_notional_usdc),
+            (2_000_000, 2_000_001)
+        );
+        assert_eq!(q.cost_usdc - q.model_usdc, 1_001);
+        let cq = quote_close(&c, &m, &s, mark, NOW, -20, Side::Long, qty, 0, u64::MAX).unwrap();
+        assert_eq!(cq.fee_notional_usdc, 2_000_001);
+        assert_eq!(cq.model_usdc - cq.proceeds_usdc, 1_001);
+        // funding takes the rounded-up notional too
+        m.funding_ppm_per_hour = 100;
+        let q = quote_buy(
+            &c,
+            &v,
+            &m,
+            &s,
+            mark,
+            NOW,
+            SLOT,
+            -20,
+            Side::Long,
+            qty,
+            u64::MAX,
+        )
+        .unwrap();
+        let k = strike_at(s.ref_price, -20, s.spacing_bps).unwrap();
+        let (_, mid) = strike_eval(&m.vol, mark, k, s.expiry_ts - NOW, 0, false).unwrap();
+        assert_eq!(
+            q.funding_usdc,
+            funding_addon_usdc(2_000_001, mid.call_delta, 100, s.expiry_ts - NOW)
+        );
+    }
+
+    #[test]
+    fn opening_a_slot_needs_25_usd() {
+        let (c, v, m, mut s) = (config(), vault(), market(), series(KIND_DAILY));
+        // $25 at $150
+        let q25 = (MIN_NEW_SLOT_NOTIONAL_USDC as u128 * 100_000_000_000_000).div_ceil(S) as u64;
+        assert_eq!(
+            code(buy(&c, &v, &m, &s, -20, Side::Long, q25 - 1, u64::MAX)),
+            ours(UnwickedError::BelowMinNotional)
+        );
+        let q = buy(&c, &v, &m, &s, -20, Side::Long, q25, u64::MAX).unwrap();
+        assert_eq!(q.notional_usdc, MIN_NEW_SLOT_NOTIONAL_USDC);
+        // once the strike has its slot, $1 is enough
+        s.slots[q.slot] = StrikeSlot {
+            idx: -20,
+            used: true,
+            long_qty: q25,
+            short_qty: 0,
+        };
+        let q1 = (USDC as u128 * 100_000_000_000_000).div_ceil(S) as u64;
+        assert!(buy(&c, &v, &m, &s, -20, Side::Long, q1, u64::MAX).is_ok());
+        // another strike still needs $25
+        assert_eq!(
+            code(buy(&c, &v, &m, &s, -21, Side::Long, q25 - 1, u64::MAX)),
+            ours(UnwickedError::BelowMinNotional)
+        );
     }
 
     #[test]

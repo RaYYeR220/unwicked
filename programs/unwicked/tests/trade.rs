@@ -297,7 +297,10 @@ fn close_ok(w: &mut World, idx: i16, side: Side, qty: u64) -> TransactionMetadat
 struct Expect {
     model: u64,
     intrinsic: u64,
+    /// Floored: the minimum checks.
     notional: u64,
+    /// Rounded up: the min fee and funding terms.
+    fee_notional: u64,
     funding: u64,
     ask: u64,
     bid: u64,
@@ -314,25 +317,27 @@ fn expect(env: &Env, expiry: i64, idx: i16, side: Side, qty: u64, close_spread: 
         strike_eval(&m.vol, s, k, secs, ser.event_var_ppm, ser.event_ahead(now)).unwrap();
     let (model, intrinsic) = model_and_intrinsic(side, s, k, w, qty).unwrap();
     let notional = notional_usdc(qty, s, Rounding::Floor).unwrap();
+    let fee_notional = notional_usdc(qty, s, Rounding::Ceil).unwrap();
     let delta = match side {
         Side::Long => mid.call_delta,
         Side::Short => mid.put_delta.unsigned_abs(),
     };
-    let funding = funding_addon_usdc(notional, delta, m.funding_ppm_per_hour, secs);
+    let funding = funding_addon_usdc(fee_notional, delta, m.funding_ppm_per_hour, secs);
     Expect {
         model,
         intrinsic,
         notional,
+        fee_notional,
         funding,
         ask: ask_usdc(
             model,
             intrinsic,
-            notional,
+            fee_notional,
             m.spread_bps,
             m.min_fee_bps,
             funding,
         ),
-        bid: bid_usdc(model, intrinsic, notional, close_spread, m.min_fee_bps),
+        bid: bid_usdc(model, intrinsic, fee_notional, close_spread, m.min_fee_bps),
     }
 }
 
@@ -480,8 +485,14 @@ fn buy_then_close_round_trip() {
         assert_eq!(proceeds, x.bid);
         assert_eq!(
             cost - proceeds,
-            ask_usdc(x.model, x.intrinsic, x.notional, spread, m.min_fee_bps, 0)
-                - bid_usdc(x.model, x.intrinsic, x.notional, spread, m.min_fee_bps)
+            ask_usdc(
+                x.model,
+                x.intrinsic,
+                x.fee_notional,
+                spread,
+                m.min_fee_bps,
+                0
+            ) - bid_usdc(x.model, x.intrinsic, x.fee_notional, spread, m.min_fee_bps)
         );
         let ev: Closed = event(&closed);
         assert_eq!(
@@ -690,6 +701,9 @@ fn weekly_series_caps_leverage_at_10x() {
 fn dust_orders_refused_and_rounding_favours_vault() {
     let mut w = world();
     init_mint(&mut w.env, "SOL", w.e, -20, Side::Long);
+    // the strike's slot is open, so the $1 minimum applies
+    buy_ok(&mut w, -20, Side::Long, UNIT);
+    let opened = market(&w.env, "SOL").open_notional_usdc;
     let s = mark_fp(&w.env, "SOL");
     // the smallest qty worth $1 at the mark
     let min_qty = (USDC as u128 * 100_000_000_000_000).div_ceil(s) as u64;
@@ -714,7 +728,64 @@ fn dust_orders_refused_and_rounding_favours_vault() {
     assert_eq!(proceeds, x.bid);
     assert!(proceeds < x.model && proceeds < cost);
     // the open notional rounds up on the way in and down on the way out
-    assert!(market(&w.env, "SOL").open_notional_usdc <= 1);
+    assert!(market(&w.env, "SOL").open_notional_usdc - opened <= 1);
+}
+
+/// The qty worth `usdc` at the mark, rounded up.
+fn qty_for(env: &Env, usdc: u64) -> u64 {
+    (usdc as u128 * 100_000_000_000_000).div_ceil(mark_fp(env, "SOL")) as u64
+}
+
+#[test]
+fn new_slot_requires_25_usd() {
+    let mut w = world();
+    init_mint(&mut w.env, "SOL", w.e, -20, Side::Long);
+    let (q1, q25) = (qty_for(&w.env, USDC), qty_for(&w.env, 25 * USDC));
+    assert_eq!(MIN_NEW_SLOT_NOTIONAL_USDC, 25 * USDC);
+    for qty in [q1, q25 - 1] {
+        expect_code(
+            buy(&mut w, -20, Side::Long, qty, u64::MAX),
+            UnwickedError::BelowMinNotional,
+        );
+    }
+    assert!(series(&w.env, "SOL", w.e).slots.iter().all(|sl| !sl.used));
+    buy_ok(&mut w, -20, Side::Long, q25);
+    assert_eq!(
+        series(&w.env, "SOL", w.e).slots[0],
+        StrikeSlot {
+            idx: -20,
+            used: true,
+            long_qty: q25,
+            short_qty: 0
+        }
+    );
+    // closed out, the slot is free again and reopening it needs $25 again
+    close_ok(&mut w, -20, Side::Long, q25);
+    assert_eq!(series(&w.env, "SOL", w.e).slots[0], StrikeSlot::default());
+    expect_code(
+        buy(&mut w, -20, Side::Long, q25 - 1, u64::MAX),
+        UnwickedError::BelowMinNotional,
+    );
+}
+
+#[test]
+fn existing_slot_accepts_1_usd() {
+    let mut w = world();
+    init_mint(&mut w.env, "SOL", w.e, -20, Side::Long);
+    init_mint(&mut w.env, "SOL", w.e, -21, Side::Long);
+    let (q1, q25) = (qty_for(&w.env, USDC), qty_for(&w.env, 25 * USDC));
+    buy_ok(&mut w, -20, Side::Long, q25);
+    expect_code(
+        buy(&mut w, -20, Side::Long, q1 - 1, u64::MAX),
+        UnwickedError::BelowMinNotional,
+    );
+    buy_ok(&mut w, -20, Side::Long, q1);
+    assert_eq!(series(&w.env, "SOL", w.e).slots[0].long_qty, q25 + q1);
+    // a $1 order on another strike would open a slot: refused
+    expect_code(
+        buy(&mut w, -21, Side::Long, q1, u64::MAX),
+        UnwickedError::BelowMinNotional,
+    );
 }
 
 /// 16 positions on 16 strikes, bought for real.

@@ -53,6 +53,9 @@ pub const USDC_DECIMALS: u8 = 6;
 pub const VIRTUAL_OFFSET: u64 = 1_000_000;
 /// $1 in micro-USDC.
 pub const MIN_NOTIONAL_USDC: u64 = 1_000_000;
+/// A buy that opens a new strike slot needs this much notional ($25): with
+/// 16 slots per series, $1 orders could otherwise fill a series for pennies.
+pub const MIN_NEW_SLOT_NOTIONAL_USDC: u64 = 25_000_000;
 pub const MAX_LEVERAGE: u8 = 50;
 /// Leverage cap of weekly and event series (daily series use the market's
 /// `max_lev`): a longer horizon at high leverage costs most of the margin.
