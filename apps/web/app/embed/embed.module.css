@@ -1,0 +1,52 @@
+.wrap {
+  display: grid;
+  gap: var(--s-6);
+  padding-top: var(--s-6);
+}
+.head h1 {
+  font-size: var(--t-title);
+  font-weight: var(--display-weight);
+  letter-spacing: var(--display-tracking);
+}
+.head p {
+  max-width: 62ch;
+  margin-top: var(--s-2);
+  color: var(--ink-2);
+}
+.host {
+  width: min(420px, 100%);
+  border: 1px solid var(--ink);
+  border-radius: var(--radius-l);
+}
+.hostBar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--hairline);
+  color: var(--ink-2);
+  font-size: var(--t-small);
+}
+.hostDot {
+  width: 8px;
+  height: 8px;
+  border: 1px solid var(--ink-3);
+  border-radius: 50%;
+}
+.hostBody {
+  padding: var(--s-4);
+}
+.slot {
+  display: grid;
+  gap: 6px;
+  place-content: center;
+  min-height: 420px;
+  border: 1px dashed var(--hairline-strong);
+  border-radius: var(--radius-s);
+  text-align: center;
+  color: var(--ink-2);
+}
+.faint {
+  color: var(--ink-3);
+  font-size: var(--t-small);
+}

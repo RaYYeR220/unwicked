@@ -1,0 +1,6 @@
+.next-fixture/
+next-env.d.ts
+test-results/
+playwright-report/
+blob-report/
+tsconfig.tsbuildinfo

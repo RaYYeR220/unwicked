@@ -1,0 +1,129 @@
+.page {
+  padding-top: var(--s-6);
+}
+
+.head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: var(--s-5);
+  padding-bottom: var(--s-5);
+  border-bottom: 1px solid var(--ink);
+}
+.head h1 {
+  font-family: var(--font-display);
+  font-size: var(--t-title);
+  font-weight: var(--display-weight);
+  letter-spacing: var(--display-tracking);
+  line-height: 1.1;
+}
+.head p {
+  margin-top: 6px;
+  max-width: 64ch;
+}
+
+.lookup {
+  display: flex;
+  gap: 6px;
+}
+.lookup input {
+  width: 260px;
+  height: 30px;
+  padding: 0 10px;
+  border: 1px solid var(--hairline-strong);
+  border-radius: var(--radius-s);
+  background: transparent;
+  font-family: var(--font-mono);
+  font-size: var(--t-small);
+}
+.lookup input:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
+.empty {
+  display: grid;
+  justify-items: start;
+  gap: var(--s-4);
+  padding: var(--s-7) 0;
+  color: var(--ink-2);
+}
+
+.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(360px, 1fr));
+  gap: 0 var(--s-6);
+}
+
+.card {
+  display: grid;
+  gap: var(--s-3);
+  align-content: start;
+  padding: var(--s-5) 0 var(--s-6);
+  border-bottom: 1px solid var(--hairline);
+}
+
+.cardHead {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--s-3);
+}
+.cardHead h2 {
+  font-size: var(--t-figure);
+  font-weight: 500;
+  letter-spacing: -0.02em;
+}
+.cardTags {
+  display: flex;
+  gap: 6px;
+}
+.tagStrong {
+  border-color: var(--ink);
+  color: var(--ink);
+}
+
+.threadSlot {
+  height: 72px;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-2);
+}
+
+.note {
+  color: var(--ink-3);
+  font-size: var(--t-small);
+}
+
+.panel {
+  display: grid;
+  gap: var(--s-3);
+  padding: var(--s-4);
+  border: 1px solid var(--ink);
+  border-radius: var(--radius-s);
+  font-size: 13px;
+}
+.panelActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-4);
+}
+
+@media (max-width: 760px) {
+  .head {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .lookup input {
+    flex: 1;
+    width: auto;
+  }
+  .grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

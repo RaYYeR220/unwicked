@@ -1,0 +1,44 @@
+/** Runtime configuration from NEXT_PUBLIC_* variables (inlined at build time). */
+
+export type Cluster = "mainnet-beta" | "devnet" | "testnet";
+
+/** Fixture mode: the app serves its own preview data and never touches the network. */
+export const FIXTURE = process.env.NEXT_PUBLIC_FIXTURE === "1";
+
+export const CLUSTER: Cluster = ((): Cluster => {
+  const c = process.env.NEXT_PUBLIC_CLUSTER;
+  return c === "devnet" || c === "testnet" ? c : "mainnet-beta";
+})();
+
+export const RPC_URL =
+  process.env.NEXT_PUBLIC_RPC_URL ||
+  (CLUSTER === "mainnet-beta" ? "https://api.mainnet-beta.solana.com" : `https://api.${CLUSTER}.solana.com`);
+
+const trim = (s: string) => s.replace(/\/+$/, "");
+
+/** Required for a live build (next.config refuses to build without it); empty means "not configured". */
+export const KEEPER_API = FIXTURE ? "/fixture" : trim(process.env.NEXT_PUBLIC_KEEPER_API ?? "");
+
+export const PHOENIX_API = FIXTURE
+  ? "/fixture/phoenix"
+  : trim(process.env.NEXT_PUBLIC_PHOENIX_API || "https://perp-api.phoenix.trade");
+
+/** "solscan" (default), "explorer" (explorer.solana.com) or "solanafm". */
+export const EXPLORER = (process.env.NEXT_PUBLIC_EXPLORER || "solscan").toLowerCase();
+
+/** The protocol's address lookup table (deposits and withdrawals are v0 transactions against it). */
+export const LOOKUP_TABLE = process.env.NEXT_PUBLIC_LOOKUP_TABLE || "";
+
+/** Hash of the verified build, filled in at deploy. */
+export const VERIFIED_BUILD_HASH = process.env.NEXT_PUBLIC_VERIFIED_BUILD_HASH || "";
+
+/** Wallet Standard chain id for the configured cluster. */
+export const CHAIN_ID: `solana:${string}` = CLUSTER === "mainnet-beta" ? "solana:mainnet" : `solana:${CLUSTER}`;
+
+export const CLUSTER_LABEL = CLUSTER === "mainnet-beta" ? "Mainnet" : CLUSTER === "devnet" ? "Devnet" : "Testnet";
+
+/** Slippage tolerances in bps. */
+export const BUY_SLIPPAGE_BPS = 50;
+export const CLOSE_SLIPPAGE_BPS = 100;
+export const ROLL_SLIPPAGE_BPS = 100;
+export const VAULT_SLIPPAGE_BPS = 50;

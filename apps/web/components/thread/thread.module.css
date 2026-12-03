@@ -1,0 +1,125 @@
+.wrap {
+  position: relative;
+  width: 100%;
+  overflow: hidden;
+}
+
+.svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+.path {
+  fill: none;
+  stroke: var(--ink);
+  stroke-width: var(--thread-stroke);
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+
+.drawIn {
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+  animation: draw 900ms var(--ease) 80ms forwards;
+}
+
+@keyframes draw {
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+.now {
+  stroke: var(--hairline-strong);
+  stroke-width: 1px;
+}
+
+.edge {
+  stroke: var(--hairline);
+  stroke-width: 1px;
+}
+
+.level {
+  stroke: var(--accent);
+  stroke-width: var(--floor-stroke);
+}
+
+.levelGuide {
+  stroke: var(--accent);
+  stroke-width: 1px;
+  stroke-dasharray: 2 5;
+  opacity: 0.45;
+}
+
+.expect {
+  stroke: var(--ink-4);
+  stroke-width: 1px;
+  stroke-dasharray: 1 4;
+}
+
+.hatch {
+  position: absolute;
+  background: repeating-linear-gradient(135deg, var(--accent-hatch) 0 1px, transparent 1px 6px);
+  pointer-events: none;
+}
+
+.tip {
+  position: absolute;
+  width: 7px;
+  height: 7px;
+  margin: -3.5px 0 0 -3.5px;
+  border-radius: 50%;
+  background: var(--ink);
+  box-shadow: 0 0 0 2px var(--ground);
+}
+
+.settle {
+  position: absolute;
+  right: -1px;
+  width: 7px;
+  height: 7px;
+  margin-top: -3.5px;
+  background: var(--ink);
+}
+
+.levelLabel {
+  position: absolute;
+  right: 6px;
+  color: var(--accent);
+  font-family: var(--font-mono);
+  font-size: var(--t-micro);
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  white-space: nowrap;
+  padding: 2px 4px;
+  background: var(--ground);
+}
+.below {
+  transform: translateY(5px);
+}
+.above {
+  transform: translateY(calc(-100% - 5px));
+}
+
+.axisLeft,
+.axisNow,
+.axisRight {
+  position: absolute;
+  bottom: 0;
+  color: var(--ink-3);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  line-height: 1;
+}
+.axisLeft {
+  left: 0;
+}
+.axisNow {
+  transform: translateX(-50%);
+}
+.axisRight {
+  right: 2px;
+}

@@ -1,0 +1,81 @@
+/*
+ * Theme tokens. Every colour, radius, face and rule in the app reads from here,
+ * so a different art direction is a change to this file only.
+ *
+ * Neutral default: light ground, near-black ink, ink-at-10% hairlines, one
+ * forest accent, sharp 2px radii, Geist for UI and Geist Mono for numbers.
+ */
+:root {
+  /* ground and ink */
+  --ground: #f2f0ea;
+  --ground-sunk: #ebe8e0;
+  --ink: #141414;
+  /* secondary and tertiary text stay above 4.5:1 on the ground */
+  --ink-2: color-mix(in srgb, var(--ink) 72%, var(--ground));
+  --ink-3: color-mix(in srgb, var(--ink) 60%, var(--ground));
+  --ink-4: color-mix(in srgb, var(--ink) 24%, var(--ground));
+
+  /* rules: hairlines, never shadows */
+  --hairline: color-mix(in srgb, var(--ink) 10%, transparent);
+  --hairline-strong: color-mix(in srgb, var(--ink) 22%, transparent);
+  --hover: color-mix(in srgb, var(--ink) 4%, transparent);
+  --selected: color-mix(in srgb, var(--ink) 7%, transparent);
+
+  /* the one accent: floors and ceilings, the primary action, focus */
+  --accent: #1f5c45;
+  --accent-ink: #f2f0ea;
+  --accent-wash: color-mix(in srgb, var(--accent) 9%, transparent);
+  --accent-hatch: color-mix(in srgb, var(--accent) 22%, transparent);
+
+  /* caution is drawn, not coloured: ink hatching on the ground */
+  --caution-hatch: color-mix(in srgb, var(--ink) 9%, transparent);
+
+  /* radius scale */
+  --radius-xs: 2px;
+  --radius-s: 2px;
+  --radius-m: 2px;
+  --radius-l: 2px;
+
+  /* faces (the font variables are set by next/font on <html>) */
+  --font-display: var(--font-geist-sans), ui-sans-serif, system-ui, sans-serif;
+  --font-body: var(--font-geist-sans), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-geist-mono), ui-monospace, "SFMono-Regular", Menlo, monospace;
+  --display-tracking: -0.035em;
+  --display-weight: 500;
+
+  /* type scale */
+  --t-micro: 11px;
+  --t-small: 12.5px;
+  --t-body: 14px;
+  --t-emph: 16px;
+  --t-figure: 20px;
+  --t-title: 30px;
+  --t-hero: 44px;
+
+  /* spacing */
+  --s-1: 4px;
+  --s-2: 8px;
+  --s-3: 12px;
+  --s-4: 16px;
+  --s-5: 24px;
+  --s-6: 32px;
+  --s-7: 48px;
+  --s-8: 64px;
+
+  /* object strokes (the price thread) */
+  --thread-stroke: 1.25px;
+  --floor-stroke: 1px;
+
+  --page-max: 1280px;
+  --gutter: 24px;
+  --header-h: 56px;
+  --ease: cubic-bezier(0.2, 0, 0, 1);
+}
+
+@media (max-width: 640px) {
+  :root {
+    --gutter: 16px;
+    --t-title: 26px;
+    --t-hero: 34px;
+  }
+}
