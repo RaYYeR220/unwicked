@@ -106,7 +106,7 @@ describe("fixed rate scheduling", () => {
     };
     const runner = new JobRunner([job], { log: () => {} } as unknown as JobContext);
     runner.start();
-    await vi.advanceTimersByTimeAsync(5_000);
+    await vi.advanceTimersByTimeAsync(8_000);
     runner.stop();
     vi.useRealTimers();
     const gaps = starts.slice(1).map((t, i) => t - starts[i]!);
