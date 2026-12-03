@@ -4,7 +4,7 @@ import {
   ASSOCIATED_TOKEN_PROGRAM, COMPUTE_BUDGET_PROGRAM, EMBER_PROGRAM, PHOENIX_PROD, TOKEN_2022_PROGRAM, TOKEN_PROGRAM, UNWICKED_PROGRAM_ID,
   associatedTokenPda, emberStatePda, emberVaultPda, finalizeSettlementIx, hedgeIx, hedgerPda, moveCollateralIx, moveCollateralTx,
   phoenixSplinePda, phoenixTraderPda, positionMintPda, recordSampleIx, redeemIx, redeemTx, rollTx, sweepCollateralIx, syncHedgeIx,
-  hedgeTx, type Protocol, Side,
+  hedgeTx, lookupTableAddresses, type Protocol, Side,
 } from "../src/index.js";
 import idl from "../src/idl/unwicked.json" with { type: "json" };
 import { ZERO, addr, makeConfig, makeMarket, makeSeries, makeVault } from "./fixtures.js";
@@ -214,5 +214,18 @@ describe("rollTx", () => {
     await expect(
       rollTx({ ...common, buy: { ...common.buy, quote: { ...buyQuote, belowMinimum: true } }, exit: { market: addr(2), series: addr(60), seriesState: open, strikeIdx: 0, side: 0, qty: 1n, now, closeQuote: { proceedsUsdc: 1n } as any } }),
     ).rejects.toThrow(/BelowMinNotional/);
+  });
+});
+
+describe("lookup table", () => {
+  it("also holds the hedge and collateral accounts, once each", async () => {
+    const list = await lookupTableAddresses(protocol);
+    expect(new Set(list).size).toBe(list.length);
+    const [state] = await emberStatePda(phoenix.program);
+    const [vlt] = await emberVaultPda(phoenix.program);
+    const [spline] = await phoenixSplinePda(phoenix.program, addr(1));
+    for (const a of [phoenix.logAuthority, phoenix.globalVault, phoenix.withdrawQueue, EMBER_PROGRAM, state, vlt, spline, addr(1), addr(4)]) {
+      expect(list).toContain(a);
+    }
   });
 });

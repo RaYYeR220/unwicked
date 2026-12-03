@@ -882,11 +882,16 @@ export async function lookupTableAddresses(p: Protocol): Promise<Address[]> {
   const [hedgerUsdc] = await associatedTokenPda(hedger, p.config.usdcMint);
   const [hedgerCollateral] = await associatedTokenPda(hedger, ph.collateralMint);
   const subs = await Promise.all(isolatedSubs(p.markets).map((s) => phoenixTraderPda(ph.program, hedger, s)));
+  const splines = await Promise.all(p.markets.map((m) => phoenixSplinePda(ph.program, m.market.phoenixMarket)));
+  const [emberState] = await emberStatePda(ph.program);
+  const [emberVault] = await emberVaultPda(ph.program);
   const all: Address[] = [
     UNWICKED_PROGRAM_ID, config, vault, vaultUsdc, shareMint, hedger, p.config.usdcMint,
     TOKEN_PROGRAM, TOKEN_2022_PROGRAM, ASSOCIATED_TOKEN_PROGRAM, SYSTEM_PROGRAM,
     ph.program, ph.hawkeyeProgram, ph.globalConfig, ph.perpAssetMap, ph.collateralMint,
+    ph.logAuthority, ph.globalVault, ph.withdrawQueue, EMBER_PROGRAM, emberState, emberVault,
     trader, hedgerUsdc, hedgerCollateral, ...subs.map(([a]) => a), ...ph.traderTail,
+    ...p.markets.map((m) => m.market.phoenixMarket), ...splines.map(([a]) => a),
     ...p.markets.map((m) => m.address),
     ...allLiveSeries(p.markets).map((s) => s.series),
   ];
