@@ -11,7 +11,6 @@ import {
   maxCostWithSlippage,
   quoteBuy,
 } from "@unwicked/sdk";
-import { useSearchParams } from "next/navigation";
 import { useSWRConfig } from "swr";
 import { fpFromUsd, toMarket, toSeries } from "@/lib/adapt";
 import { useAttestation } from "@/lib/attest";
@@ -41,10 +40,9 @@ function writeParams(p: Record<string, string>) {
 
 const saleOpen = (k: KSeries, now: number) => k.status === "open" && now < k.expiryTs - k.saleCutoffSecs;
 
-export function TradeView() {
-  const params = useSearchParams();
-  const [symbol, setSymbol] = useState(() => (params.get("market") ?? "BTC").toUpperCase());
-  const [side, setSide] = useState<SideName>(() => (params.get("side") === "short" ? "short" : "long"));
+export function TradeView({ initialMarket, initialSide }: { initialMarket: string; initialSide: SideName }) {
+  const [symbol, setSymbol] = useState(initialMarket);
+  const [side, setSide] = useState<SideName>(initialSide);
   const [seriesPick, setSeriesPick] = useState<string | null>(null);
   const [leverage, setLeverage] = useState(10);
   const [marginText, setMarginText] = useState("100");
@@ -54,8 +52,8 @@ export function TradeView() {
   const keeperErr = (marketsErr ?? seriesErr) as Error | undefined;
   const { data: vault } = useVault();
   const symbols = useMemo(() => (markets ?? []).map((m) => m.symbol), [markets]);
-  const { data: marks } = useMarks(symbols);
-  const { data: mark } = useMark(symbol);
+  const { data: marks } = useMarks(symbols, 20_000);
+  const { data: mark } = useMark(symbol, 4_000);
   const { data: closes } = useCloses(symbol);
   const now = useNow(5_000);
 

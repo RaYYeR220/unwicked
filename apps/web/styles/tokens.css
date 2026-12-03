@@ -10,8 +10,9 @@
   --ground: #f2f0ea;
   --ground-sunk: #ebe8e0;
   --ink: #141414;
-  --ink-2: color-mix(in srgb, var(--ink) 66%, var(--ground));
-  --ink-3: color-mix(in srgb, var(--ink) 46%, var(--ground));
+  /* secondary and tertiary text stay above 4.5:1 on the ground */
+  --ink-2: color-mix(in srgb, var(--ink) 72%, var(--ground));
+  --ink-3: color-mix(in srgb, var(--ink) 60%, var(--ground));
   --ink-4: color-mix(in srgb, var(--ink) 24%, var(--ground));
 
   /* rules: hairlines, never shadows */
