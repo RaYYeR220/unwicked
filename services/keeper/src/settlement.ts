@@ -4,6 +4,10 @@
  * than the last sample's. This module answers "what should the keeper do right now" for one series
  * given chain-clock time; the job in `ops-jobs.ts` executes it.
  *
+ * An empty series (no open quantity) pays nothing at any price: the program finalizes it from the expiry
+ * on with zero samples, so the plan is a finalize right after the expiry (plus the clock margin) and no
+ * sampling at all.
+ *
  * Aim: send the sample a fraction of a second into the bucket (`aimMs`), so it lands in seconds 0-2
  * of the bucket even with a few hundred ms of clock error and transaction delay; the rest of the
  * 5 s accept window is kept for retries (e.g. the mark slot had not advanced yet).
@@ -27,6 +31,8 @@ export interface SettleView {
   sampleCount: number;
   lastSampleBucket: number;
   lastSampleMarkSlot: bigint;
+  /** No open quantity in any strike slot: the program settles it from the expiry on without samples. */
+  empty?: boolean;
 }
 
 export interface PlanOptions {
@@ -52,6 +58,11 @@ export function planSettlement(s: SettleView, nowMs: number, o: PlanOptions = {}
   const eps = o.finalizeEpsMs ?? 1_500;
   if (s.status === STATUS_SETTLED) return { kind: "done" };
   const expiryMs = s.expiryTs * 1000;
+  if (s.empty) {
+    // nothing to pay: finalize as soon as the chain clock passes the expiry, no sampling
+    const at = expiryMs + eps;
+    return nowMs >= at ? { kind: "finalize" } : { kind: "wait", untilMs: at, why: "expiry" };
+  }
   if (nowMs < expiryMs) return { kind: "wait", untilMs: expiryMs + aim, why: "expiry" };
 
   const since = nowMs - expiryMs;

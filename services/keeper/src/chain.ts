@@ -8,17 +8,21 @@ import {
   type SolanaRpcSubscriptionsApi,
   type TransactionSigner,
   appendTransactionMessageInstructions,
+  compileTransaction,
   compressTransactionMessageUsingAddressLookupTables,
   createSolanaRpc,
   createSolanaRpcSubscriptions,
   createTransactionMessage,
   fetchEncodedAccounts,
+  getBase64EncodedWireTransaction,
   getSignatureFromTransaction,
   pipe,
   sendAndConfirmTransactionFactory,
+  setTransactionMessageFeePayer,
   setTransactionMessageFeePayerSigner,
   setTransactionMessageLifetimeUsingBlockhash,
   signTransactionMessageWithSigners,
+  type Blockhash,
 } from "@solana/kit";
 import {
   type Config,
@@ -45,6 +49,26 @@ export interface SendOptions {
   lookupTables?: Record<Address, Address[]>;
   /** Land the transaction even if simulation fails (used to put a deliberate refusal on chain). */
   skipPreflight?: boolean;
+}
+
+export interface SimulationResult {
+  ok: boolean;
+  /** Our program's error code, when the transaction failed on one. */
+  errorCode?: number;
+  errorName?: string;
+  /** Anything else: the RPC error or the raw transaction error. */
+  error?: string;
+  unitsConsumed?: bigint;
+}
+
+/** Any well-formed blockhash: simulations ask the node to replace it (`replaceRecentBlockhash`). */
+const PLACEHOLDER_BLOCKHASH = "11111111111111111111111111111111" as Blockhash;
+
+/** The custom error code inside a simulation's `err` (`{ InstructionError: [i, { Custom: n }] }`). */
+export function customCodeOf(err: unknown): number | undefined {
+  const ie = (err as { InstructionError?: [unknown, unknown] } | null)?.InstructionError;
+  const inner = ie?.[1] as { Custom?: number | bigint } | undefined;
+  return inner?.Custom === undefined ? undefined : Number(inner.Custom);
 }
 
 export interface SendResult {
@@ -100,6 +124,39 @@ export class Chain {
         errorName: code === undefined ? undefined : errorNameFromCode(code),
         error: (e as Error).message,
       };
+    }
+  }
+
+  /**
+   * Simulate without signing (signature check off, blockhash replaced by the node): what the transaction
+   * would do now. Free: nothing lands, no fee. Runs in dry-run mode too (it sends nothing). Never throws.
+   */
+  async simulate(instructions: Instruction[], feePayer: Address, opts: SendOptions = {}): Promise<SimulationResult> {
+    try {
+      let message: any = pipe(
+        createTransactionMessage({ version: 0 }),
+        (m) => setTransactionMessageFeePayer(feePayer, m),
+        (m) => setTransactionMessageLifetimeUsingBlockhash({ blockhash: PLACEHOLDER_BLOCKHASH, lastValidBlockHeight: 0n }, m),
+        (m) => appendTransactionMessageInstructions(instructions, m),
+      );
+      if (opts.lookupTables && Object.keys(opts.lookupTables).length > 0) {
+        message = compressTransactionMessageUsingAddressLookupTables(message, opts.lookupTables);
+      }
+      const wire = getBase64EncodedWireTransaction(compileTransaction(message));
+      const { value } = await this.rpc
+        .simulateTransaction(wire, { encoding: "base64", sigVerify: false, replaceRecentBlockhash: true, commitment: "confirmed" })
+        .send();
+      if (value.err === null) return { ok: true, unitsConsumed: value.unitsConsumed ?? undefined };
+      const code = customCodeOf(value.err);
+      return {
+        ok: false,
+        errorCode: code,
+        errorName: code === undefined ? undefined : errorNameFromCode(code),
+        error: JSON.stringify(value.err, (_k, v) => (typeof v === "bigint" ? v.toString() : v)),
+        unitsConsumed: value.unitsConsumed ?? undefined,
+      };
+    } catch (e) {
+      return { ok: false, error: `simulation request failed: ${(e as Error).message}` };
     }
   }
 

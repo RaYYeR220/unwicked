@@ -5,6 +5,7 @@ import { oracleJob } from "../src/cranks.js";
 import { volSource } from "../src/oracle.js";
 import { createApp } from "../src/api.js";
 import { MemoryStore } from "../src/store.js";
+import { KEEPER_CU } from "../src/ix.js";
 
 const addr = (n: number): Address => {
   const b = new Uint8Array(32);
@@ -54,6 +55,10 @@ describe("oracle job status", () => {
     const { ctx, oracle, send, market } = ctxFor({ iv: () => 0.7 });
     const msg1 = await oracleJob(1).run(ctx);
     expect(msg1).toBe("pushed 1, skipped 0, failed 0");
+    // set_risk_params goes out with its measured compute limit first
+    const [ixs] = send.mock.calls[0] as unknown as [{ programAddress: string; data: Uint8Array }[]];
+    expect(ixs[0]!.programAddress).toBe("ComputeBudget111111111111111111111111111111");
+    expect(new DataView(ixs[0]!.data.buffer, ixs[0]!.data.byteOffset).getUint32(1, true)).toBe(KEEPER_CU.setRiskParams);
     const first = oracle.get("SOL");
     expect(first).toMatchObject({ result: "pushed", signature: "sig-1", pushSignature: "sig-1", source: "realised+deribit" });
     // the chain now holds the pushed values and they are fresh: the next cycle skips

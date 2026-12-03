@@ -4,7 +4,7 @@ import { UNWICKED_PROGRAM_ID, type Protocol, type Series } from "@unwicked/sdk";
 import idl from "@unwicked/sdk/idl" with { type: "json" };
 import type { JobContext } from "../src/cranks.js";
 import { MemoryStore } from "../src/store.js";
-import { HedgeGate, collateralJob, hedgeJob, hedgeMarket, isBandRefusal, settleJob, sweepJob } from "../src/ops-jobs.js";
+import { HedgeGate, collateralJob, hedgeJob, hedgeMarket, isBandRefusal, needsHedge, settleJob, sweepJob, syncHedgeJob } from "../src/ops-jobs.js";
 import { ClockSkew, SettleTracker } from "../src/settlement.js";
 
 const dec = getAddressDecoder();
@@ -44,6 +44,9 @@ interface Fake {
   ctx: JobContext;
   sent: { name: string | undefined; opts: unknown }[];
   send: ReturnType<typeof vi.fn>;
+  /** Simulations by instruction name; succeeds unless a test says otherwise. */
+  simulate: ReturnType<typeof vi.fn>;
+  simulated: (string | undefined)[];
   state: { protocol: Protocol; series: { address: Address; series: Series }[] };
 }
 
@@ -57,9 +60,15 @@ function fake(init: { protocol: Protocol; series?: Series[]; markSlot?: bigint; 
     init.sendImpl?.(name);
     return { signature: `sig-${sent.length}`, ok: true };
   });
+  const simulated: (string | undefined)[] = [];
+  const simulate = vi.fn(async (ixs: { programAddress: string; data?: Uint8Array }[]) => {
+    simulated.push(nameOf(ixs.find((i) => i.programAddress === UNWICKED_PROGRAM_ID)!));
+    return { ok: true } as { ok: boolean; errorName?: string; error?: string };
+  });
   const markSlot = init.markSlot ?? 2_000n;
   const chain = {
     send,
+    simulate,
     loadSeries: async () => state.series,
     rpc: {
       getSlot: () => ({ send: async () => init.slot ?? 2_010n }),
@@ -78,8 +87,11 @@ function fake(init: { protocol: Protocol; series?: Series[]; markSlot?: bigint; 
     settle: new SettleTracker(),
     log: () => {},
   } as unknown as JobContext;
-  return { ctx, sent, send, state };
+  return { ctx, sent, send, simulate, simulated, state };
 }
+
+const bandSim = { ok: false, errorCode: 6023, errorName: "HedgeBandNotExceeded" };
+const emptySeries = (over: Partial<Series> = {}) => seriesAt({ slots: [{ idx: 0, used: false, longQty: 0n, shortQty: 0n }], ...over } as Partial<Series>);
 
 describe("HedgeGate", () => {
   it("never allows two sends for a market within a slot, or concurrently", () => {
@@ -103,16 +115,53 @@ describe("hedge job", () => {
     expect(isBandRefusal(new Error("boom"))).toBe(false);
   });
 
-  it("sends one hedge per market and treats HedgeBandNotExceeded as quiet", async () => {
+  it("simulates first: a gap inside the band is quiet and sends nothing", async () => {
     const f = fake({ protocol: protocol([SERIES]) });
-    f.send.mockRejectedValueOnce(bandError());
+    f.simulate.mockResolvedValueOnce(bandSim);
     const logs: string[] = [];
     (f.ctx as { log: (m: string) => void }).log = (m) => logs.push(m);
     const msg = await hedgeJob(20_000).run(f.ctx);
     expect(msg).toMatch(/in band 1/);
     expect(msg).toMatch(/failed 0/);
     expect(logs).toEqual([]);
-    expect(f.send).toHaveBeenCalledTimes(1);
+    expect(f.simulate).toHaveBeenCalledTimes(1);
+    expect(f.send).not.toHaveBeenCalled();
+  });
+
+  it("sends only when the simulation succeeds", async () => {
+    const f = fake({ protocol: protocol([SERIES]) });
+    expect(await hedgeJob(20_000).run(f.ctx)).toMatch(/sent 1/);
+    expect(f.simulated).toEqual(["hedge"]);
+    expect(f.sent.map((s) => s.name)).toEqual(["hedge"]);
+  });
+
+  it("a simulation failing for another reason is counted and nothing is sent", async () => {
+    const f = fake({ protocol: protocol([SERIES]) });
+    f.simulate.mockResolvedValueOnce({ ok: false, errorCode: 6012, errorName: "CacheStale" });
+    const logs: string[] = [];
+    (f.ctx as { log: (m: string) => void }).log = (m) => logs.push(m);
+    expect(await hedgeJob(20_000).run(f.ctx)).toMatch(/failed 1/);
+    expect(logs[0]).toMatch(/CacheStale/);
+    expect(f.send).not.toHaveBeenCalled();
+  });
+
+  it("a send that is refused for the band after a passing simulation is still quiet", async () => {
+    const f = fake({ protocol: protocol([SERIES]) });
+    f.send.mockRejectedValueOnce(bandError());
+    expect(await hedgeJob(20_000).run(f.ctx)).toMatch(/in band 1/);
+  });
+
+  it("only empty live series and no hedge: idle, not even simulated", async () => {
+    const f = fake({ protocol: protocol([SERIES]), series: [emptySeries()] });
+    expect(needsHedge(f.state.protocol.markets[0]!, f.state)).toBe(false);
+    expect(await hedgeMarket(f.ctx, MARKET)).toBe("idle");
+    expect(f.simulate).not.toHaveBeenCalled();
+    // a hedge left over from closed positions is still steered (to 0)
+    const g = fake({ protocol: protocol([SERIES], 40n), series: [emptySeries()] });
+    expect(await hedgeMarket(g.ctx, MARKET)).toBe("sent");
+    // one unit in the series and it needs hedging
+    const h = fake({ protocol: protocol([SERIES]), series: [emptySeries({ slots: [{ idx: 3, used: true, longQty: 0n, shortQty: 1n }] } as Partial<Series>)] });
+    expect(needsHedge(h.state.protocol.markets[0]!, h.state)).toBe(true);
   });
 
   it("other errors are logged and counted, and a second pass inside the same slot is gated", async () => {
@@ -132,6 +181,17 @@ describe("hedge job", () => {
     expect(f.send).not.toHaveBeenCalled();
     const g = fake({ protocol: protocol([], 5n) }); // a position left over: still hedged (unwound)
     expect(await hedgeMarket(g.ctx, MARKET)).toBe("sent");
+  });
+});
+
+describe("sync_hedge job", () => {
+  it("syncs only markets with a recorded hedge", async () => {
+    const f = fake({ protocol: protocol([SERIES], 0n) });
+    expect(await syncHedgeJob(300_000).run(f.ctx)).toBe("no recorded hedge, 1 flat markets skipped");
+    expect(f.send).not.toHaveBeenCalled();
+    const g = fake({ protocol: protocol([SERIES], -12n) });
+    expect(await syncHedgeJob(300_000).run(g.ctx)).toBe("synced 1/1");
+    expect(g.sent.map((s) => s.name)).toEqual(["sync_hedge"]);
   });
 });
 
@@ -220,6 +280,40 @@ describe("settle job", () => {
     await settleJob(1_000).run(f.ctx);
     await f.ctx.settle.drain();
     expect(f.sent.map((s) => s.name)).toEqual(["finalize_settlement", "hedge"]);
+  });
+
+  it("finalizes an empty series right after the expiry, without a single sample", async () => {
+    setNow(0.5); // the chain clock is past the expiry, but inside the margin
+    const f = fake({ protocol: protocol([SERIES]), series: [emptySeries()] });
+    f.send.mockImplementation(async (ixs: any[]) => {
+      const name = nameOf(ixs.find((i) => i.programAddress === UNWICKED_PROGRAM_ID));
+      f.sent.push({ name, opts: undefined });
+      if (name === "finalize_settlement") {
+        f.state.protocol = protocol([]);
+        f.state.series = [];
+      }
+      return { signature: `sig-${f.sent.length}`, ok: true };
+    });
+    await settleJob(1_000).run(f.ctx);
+    await f.ctx.settle.drain();
+    expect(f.send).not.toHaveBeenCalled();
+    setNow(1.6);
+    expect(await settleJob(1_000).run(f.ctx)).toMatch(/finalized/);
+    await f.ctx.settle.drain();
+    // no sample, no keep-warm update; the market is left with nothing to hedge
+    expect(f.sent.map((s) => s.name)).toEqual(["finalize_settlement"]);
+  });
+
+  it("an empty series is finalized while paused; a series with positions waits", async () => {
+    setNow(30);
+    const p = protocol([SERIES]);
+    (p.config as { paused: boolean }).paused = true;
+    const f = fake({ protocol: p, series: [emptySeries()] });
+    expect(await settleJob(1_000).run(f.ctx)).toMatch(/finalized/);
+    expect(f.sent.map((s) => s.name)).toEqual(["finalize_settlement"]);
+    const g = fake({ protocol: p, series: [seriesAt({ status: 1, sampleCount: 1 })] });
+    expect(await settleJob(1_000).run(g.ctx)).toMatch(/paused/);
+    expect(g.send).not.toHaveBeenCalled();
   });
 
   it("does nothing while the protocol is paused", async () => {

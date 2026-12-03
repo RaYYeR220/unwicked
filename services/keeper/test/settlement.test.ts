@@ -27,6 +27,18 @@ describe("settlement bucket timing planner", () => {
     expect(planSettlement(view(), at(55))).toEqual({ kind: "wait", untilMs: at(60) + 300, why: "next-bucket" });
   });
 
+  it("an empty series is finalized right after the expiry, never sampled", () => {
+    const v = view({ empty: true });
+    expect(planSettlement(v, at(-10))).toEqual({ kind: "wait", untilMs: at(0) + 1_500, why: "expiry" });
+    expect(planSettlement(v, at(1))).toEqual({ kind: "wait", untilMs: at(0) + 1_500, why: "expiry" });
+    for (const s of [1.5, 20.6, 300, 5_000]) expect(planSettlement(v, at(s)), `t=${s}`).toEqual({ kind: "finalize" });
+    // samples someone else took change nothing; settled is done
+    expect(planSettlement(view({ empty: true, sampleCount: 2, lastSampleBucket: 1 }), at(41))).toEqual({ kind: "finalize" });
+    expect(planSettlement(view({ empty: true, status: 2 }), at(41))).toEqual({ kind: "done" });
+    // the same series with a position samples bucket 2
+    expect(planSettlement(view({ empty: false }), at(40.3))).toMatchObject({ kind: "sample", bucket: 2 });
+  });
+
   it("sample deadline is the end of the accept window minus the safety margin", () => {
     const p = planSettlement(view(), at(61));
     expect(p).toEqual({ kind: "sample", bucket: 3, late: false, deadlineMs: at(60) + 4_500 });

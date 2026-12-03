@@ -306,3 +306,130 @@ fn position_mint_metadata() {
     let ix = mint_ix(&env, "SOL", expiry, -200, Side::Long);
     expect_refused(&mut env, ix, UnwickedError::StrikeOffGrid);
 }
+
+/// Limits the keeper requests for its fixed-shape transactions
+/// (`services/keeper/src/ix.ts`, `KEEPER_CU`); each must keep 30% over the
+/// compute units measured here (compute-budget instruction included). Uses
+/// no debug instruction, so it also runs against the default build.
+const KEEPER_CU_CREATE_SERIES: u64 = 70_000;
+const KEEPER_CU_SET_RISK_PARAMS: u64 = 30_000;
+const KEEPER_CU_ALT_CREATE: u64 = 25_000;
+const KEEPER_CU_ALT_EXTEND: u64 = 25_000;
+/// Addresses per extend transaction (`EXTEND_CHUNK` in the keeper).
+const ALT_EXTEND_CHUNK: usize = 20;
+
+const ALT_PROGRAM: Pubkey = anchor_lang::pubkey!("AddressLookupTab1e1111111111111111111111111");
+
+fn with_headroom(cu: u64, limit: u64, what: &str) {
+    eprintln!("{what}: {cu} CU, limit {limit}");
+    assert!(
+        cu * 13 / 10 <= limit,
+        "{what}: {cu} CU leaves under 30% in {limit}"
+    );
+}
+
+#[test]
+fn keeper_tx_compute_units() {
+    let mut env = setup();
+    set_now(&mut env, T0);
+    let admin = env.admin;
+    let mut worst = 0;
+    for (expiry, kind, ev, cutoff) in [
+        (T0 + DAY, KIND_DAILY, 0, SALE_CUTOFF_DAILY_SECS),
+        (T0 + 7 * DAY, KIND_WEEKLY, 0, SALE_CUTOFF_LONG_SECS),
+        (
+            T0 + 3 * DAY,
+            KIND_EVENT,
+            T0 + 2 * DAY,
+            SALE_CUTOFF_LONG_SECS,
+        ),
+    ] {
+        let ix = create_ix(&env, admin, "SOL", expiry, kind, ev, cutoff);
+        let cu = send_ok(&mut env, vec![ix], "create_series").compute_units_consumed;
+        eprintln!("create_series kind {kind}: {cu} CU");
+        worst = worst.max(cu);
+    }
+    with_headroom(worst, KEEPER_CU_CREATE_SERIES, "create_series (worst kind)");
+
+    // set_risk_params by a separate risk authority (the step checks run)
+    let risk = env.ctx.add_signer("risk", 1_000_000_000);
+    let ckey = pda(&[CONFIG_SEED]);
+    let mut c: unwicked::state::Config =
+        AccountDeserialize::try_deserialize(&mut env.ctx.account_data(&ckey).as_slice()).unwrap();
+    c.risk_authority = risk;
+    store_acct(&mut env, &ckey, &c);
+    let m =
+        Market::try_deserialize(&mut env.ctx.account_data(&market_pda("SOL")).as_slice()).unwrap();
+    assert!(m.vol.sigma_atm_ppm > 0);
+    let ix = Instruction {
+        program_id: unwicked::ID,
+        accounts: unwicked::accounts::SetRiskParams {
+            signer: risk,
+            config: ckey,
+            market: market_pda("SOL"),
+        }
+        .to_account_metas(None),
+        data: unwicked::instruction::SetRiskParams {
+            vol: m.vol,
+            spread_bps: m.spread_bps,
+            min_fee_bps: m.min_fee_bps,
+            funding_ppm_per_hour: 300,
+        }
+        .data(),
+    };
+    let cu = env
+        .ctx
+        .try_send_instructions_with_metadata(vec![cu_limit_ix(), ix], "risk")
+        .expect("set_risk_params")
+        .compute_units_consumed;
+    with_headroom(cu, KEEPER_CU_SET_RISK_PARAMS, "set_risk_params");
+
+    // the keeper's lookup table: create, then extend by a full chunk (the
+    // keeper is authority and payer); LiteSVM runs the core-BPF ALT program
+    let slot = 0u64;
+    let (table, bump) =
+        Pubkey::find_program_address(&[admin.as_ref(), &slot.to_le_bytes()], &ALT_PROGRAM);
+    let metas = |table: Pubkey| {
+        vec![
+            anchor_lang::solana_program::instruction::AccountMeta::new(table, false),
+            anchor_lang::solana_program::instruction::AccountMeta::new_readonly(admin, true),
+            anchor_lang::solana_program::instruction::AccountMeta::new(admin, true),
+            anchor_lang::solana_program::instruction::AccountMeta::new_readonly(
+                system_program::ID,
+                false,
+            ),
+        ]
+    };
+    let mut data = 0u32.to_le_bytes().to_vec();
+    data.extend_from_slice(&slot.to_le_bytes());
+    data.push(bump);
+    let create = Instruction {
+        program_id: ALT_PROGRAM,
+        accounts: metas(table),
+        data,
+    };
+    let cu = send_ok(&mut env, vec![create], "create lookup table").compute_units_consumed;
+    with_headroom(cu, KEEPER_CU_ALT_CREATE, "lookup table create");
+    let mut worst = 0;
+    for round in 0..3u8 {
+        let mut data = 2u32.to_le_bytes().to_vec();
+        data.extend_from_slice(&(ALT_EXTEND_CHUNK as u64).to_le_bytes());
+        for i in 0..ALT_EXTEND_CHUNK {
+            data.extend_from_slice(pda(&[b"alt-test", &[round, i as u8]]).as_ref());
+        }
+        let extend = Instruction {
+            program_id: ALT_PROGRAM,
+            accounts: metas(table),
+            data,
+        };
+        warp_slots(&mut env, 1);
+        let cu = send_ok(&mut env, vec![extend], "extend lookup table").compute_units_consumed;
+        eprintln!("lookup table extend {ALT_EXTEND_CHUNK} (round {round}): {cu} CU");
+        worst = worst.max(cu);
+    }
+    with_headroom(worst, KEEPER_CU_ALT_EXTEND, "lookup table extend (worst)");
+    assert_eq!(
+        env.ctx.account_data(&table).len(),
+        56 + 32 * 3 * ALT_EXTEND_CHUNK
+    );
+}

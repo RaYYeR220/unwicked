@@ -5,14 +5,15 @@
  */
 import type { Address, TransactionSigner } from "@solana/kit";
 import { getAddressDecoder } from "@solana/kit";
-import { buildLookupTableIxs, lookupTableAddresses, type Protocol } from "@unwicked/sdk";
+import { buildLookupTableIxs, lookupTableAddresses, setComputeUnitLimitIx, type Protocol } from "@unwicked/sdk";
 import type { Chain } from "./chain.js";
-import { extendLookupTableIx } from "./ix.js";
+import { KEEPER_CU, extendLookupTableIx } from "./ix.js";
 import type { Store } from "./store.js";
 
 const KV_ALT = "alt.address";
 const LUT_HEADER = 56;
-const EXTEND_CHUNK = 20;
+/** Addresses per extend transaction (its compute limit, `KEEPER_CU.lookupTableExtend`, is measured at this size). */
+export const EXTEND_CHUNK = 20;
 const addrDec = getAddressDecoder();
 
 export interface LookupTableState {
@@ -65,7 +66,7 @@ export class LookupTableManager {
     if (!table) {
       const recentSlot = (await this.chain.rpc.getSlot({ commitment: "finalized" }).send()) as bigint;
       const built = await buildLookupTableIxs({ authority: this.keeper, payer: this.keeper, recentSlot, addresses: [] });
-      const res = await this.chain.send([built.create], this.keeper);
+      const res = await this.chain.send([setComputeUnitLimitIx(KEEPER_CU.lookupTableCreate), built.create], this.keeper);
       if (!res.ok) throw new Error(`lookup table create failed: ${res.error}`);
       table = built.lookupTable;
       this.store.setKv(KV_ALT, table);
@@ -75,7 +76,10 @@ export class LookupTableManager {
     const missing = missingFromTable(wanted, state.addresses);
     for (let i = 0; i < missing.length; i += EXTEND_CHUNK) {
       const chunk = missing.slice(i, i + EXTEND_CHUNK);
-      const res = await this.chain.send([extendLookupTableIx(table, this.keeper, this.keeper, chunk)], this.keeper);
+      const res = await this.chain.send(
+        [setComputeUnitLimitIx(KEEPER_CU.lookupTableExtend), extendLookupTableIx(table, this.keeper, this.keeper, chunk)],
+        this.keeper,
+      );
       if (!res.ok) throw new Error(`lookup table extend failed: ${res.error}`);
       this.log(`lookup table +${chunk.length} addresses`);
     }

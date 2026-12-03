@@ -2,6 +2,8 @@ import { describe, expect, it, vi } from "vitest";
 import { type Address, getAddressDecoder } from "@solana/kit";
 import { MEASURED_CU, type Protocol, type Series, updateSeriesCu } from "@unwicked/sdk";
 import { JobRunner, type Job, type JobContext, updateBatches, updateQueue, updateSeriesJob } from "../src/cranks.js";
+import { EXTEND_CHUNK } from "../src/alt.js";
+import { KEEPER_CU, KEEPER_MEASURED_CU } from "../src/ix.js";
 import type { Snapshot } from "../src/state.js";
 
 const dec = getAddressDecoder();
@@ -40,6 +42,17 @@ describe("update_series compute limit", () => {
   });
 });
 
+describe("fixed-shape keeper transactions", () => {
+  it("each compute limit keeps 30% over the units measured in LiteSVM", () => {
+    expect(KEEPER_CU.createSeries).toBeGreaterThanOrEqual(KEEPER_MEASURED_CU.createSeries * 1.3);
+    expect(KEEPER_CU.setRiskParams).toBeGreaterThanOrEqual(KEEPER_MEASURED_CU.setRiskParams * 1.3);
+    expect(KEEPER_CU.lookupTableCreate).toBeGreaterThanOrEqual(KEEPER_MEASURED_CU.lookupTableCreate * 1.3);
+    expect(KEEPER_CU.lookupTableExtend).toBeGreaterThanOrEqual(KEEPER_MEASURED_CU.lookupTableExtend20 * 1.3);
+    // the extend was measured at the chunk size the keeper uses
+    expect(EXTEND_CHUNK).toBe(20);
+  });
+});
+
 describe("update queue", () => {
   it("series with positions come first, then more slots, then older cache", () => {
     const snap = snapshot([
@@ -55,44 +68,81 @@ describe("update queue", () => {
     snap.series = [];
     expect(updateQueue(snap)[0]).toMatchObject({ usedSlots: 16, hasPositions: true });
   });
-  it("batches keep every transaction under 1M CU and put positions first", () => {
+  it("batches keep every transaction under 1M CU and hold only series with positions", () => {
     const snap = snapshot([
       ...Array.from({ length: 16 }, () => ({ used: 0, qty: 0n })),
       { used: 16, qty: 5n },
       { used: 12, qty: 5n },
       { used: 4, qty: 5n },
+      { used: 1, qty: 5n },
+      { used: 2, qty: 5n },
     ]);
     const batches = updateBatches(updateQueue(snap));
-    expect(batches.flat()).toHaveLength(19);
+    expect(batches.flat()).toHaveLength(5);
     for (const b of batches) {
       expect(b.length).toBeLessThanOrEqual(4);
       expect(b.reduce((a, s) => a + updateSeriesCu(s.usedSlots), 0)).toBeLessThanOrEqual(1_000_000);
     }
-    expect(batches[0]!.every((s) => s.hasPositions)).toBe(true);
+    expect(batches.flat().every((s) => s.hasPositions)).toBe(true);
+  });
+  it("emptiness is read from the quantities: used slots at zero quantity are empty", () => {
+    const snap = snapshot([{ used: 3, qty: 0n }, { used: 1, qty: 1n }]);
+    const q = updateQueue(snap);
+    expect(q.map((x) => [x.series, x.hasPositions])).toEqual([
+      [addr(11), true],
+      [addr(10), false],
+    ]);
+    expect(updateBatches(q).flat().map((x) => x.series)).toEqual([addr(11)]);
   });
 });
 
-describe("update_series job", () => {
-  it("sends each batch with the sized compute limit", async () => {
-    const snap = snapshot([{ used: 16, qty: 5n }, { used: 0, qty: 0n }, { used: 0, qty: 0n }]);
-    const sent: { limit: number; n: number }[] = [];
-    const ctx = {
-      state: { refresh: async () => snap },
-      keeper: {},
-      log: () => {},
-      chain: {
-        send: async (ixs: { data?: Uint8Array }[]) => {
-          const limit = new DataView(ixs[0]!.data!.buffer, ixs[0]!.data!.byteOffset).getUint32(1, true);
-          sent.push({ limit, n: ixs.length - 1 });
-          return { signature: "s" };
-        },
+/** A fake job context: `simulate` answers per batch (by its instruction count), `send` records the limit. */
+function jobCtx(snap: Snapshot, simulate: (n: number) => { ok: boolean; errorName?: string } = () => ({ ok: true })) {
+  const sent: { limit: number; n: number }[] = [];
+  const simulated: number[] = [];
+  const limitOf = (ixs: { data?: Uint8Array }[]) => new DataView(ixs[0]!.data!.buffer, ixs[0]!.data!.byteOffset).getUint32(1, true);
+  const ctx = {
+    state: { refresh: async () => snap },
+    keeper: { address: addr(99) },
+    log: () => {},
+    chain: {
+      simulate: async (ixs: { data?: Uint8Array; accounts?: { address: Address }[] }[]) => {
+        simulated.push(ixs.length - 1);
+        return simulate(ixs.length - 1);
       },
-    } as unknown as JobContext;
+      send: async (ixs: { data?: Uint8Array }[]) => {
+        sent.push({ limit: limitOf(ixs), n: ixs.length - 1 });
+        return { signature: "s" };
+      },
+    },
+  } as unknown as JobContext;
+  return { ctx, sent, simulated };
+}
+
+describe("update_series job", () => {
+  it("sends each batch of series with positions with the sized compute limit, and never an empty one", async () => {
+    const snap = snapshot([{ used: 16, qty: 5n }, { used: 0, qty: 0n }, { used: 2, qty: 0n }, { used: 1, qty: 3n }]);
+    const { ctx, sent, simulated } = jobCtx(snap);
     const msg = await updateSeriesJob(10_000).run(ctx);
-    expect(msg).toBe("updated 3/3");
+    expect(msg).toBe("updated 2/2 with positions, 2 empty left alone");
     const big = sent.find((s) => s.n === 1 && s.limit > 900_000);
     expect(big?.limit).toBe(updateSeriesCu(16));
-    expect(sent.reduce((a, s) => a + s.n, 0)).toBe(3);
+    expect(sent.reduce((a, s) => a + s.n, 0)).toBe(2);
+    expect(simulated).toHaveLength(sent.length);
+  });
+  it("only empty series: nothing simulated, nothing sent", async () => {
+    const { ctx, sent, simulated } = jobCtx(snapshot([{ used: 0, qty: 0n }, { used: 4, qty: 0n }]));
+    expect(await updateSeriesJob(10_000).run(ctx)).toBe("updated 0/0 with positions, 2 empty left alone");
+    expect([sent, simulated]).toEqual([[], []]);
+  });
+  it("a batch that fails the simulation is retried one by one; the failing series is skipped unsent", async () => {
+    const snap = snapshot([{ used: 1, qty: 5n }, { used: 1, qty: 5n }, { used: 1, qty: 5n }]);
+    let singles = 0;
+    // the batch of three fails; of the singles, the second fails
+    const { ctx, sent } = jobCtx(snap, (n) => (n > 1 ? { ok: false } : { ok: ++singles !== 2, errorName: "MarkStale" }));
+    const msg = await updateSeriesJob(10_000).run(ctx);
+    expect(msg).toBe("updated 2/3 with positions, 0 empty left alone, 1 skipped (simulation)");
+    expect(sent.map((s) => s.n)).toEqual([1, 1]);
   });
 });
 

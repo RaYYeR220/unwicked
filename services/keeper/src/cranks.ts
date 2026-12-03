@@ -11,6 +11,7 @@ import {
   marketSymbol,
   packUpdateBatches,
   refreshNavIx,
+  seriesIsEmpty,
   setComputeUnitLimitIx,
   updateSeriesCu,
   updateSeriesIx,
@@ -20,7 +21,7 @@ import type { Chain } from "./chain.js";
 import type { KeeperConfig } from "./config.js";
 import { type EventsFile, earningsFromMetadata, type Earnings } from "./events.js";
 import type { PhoenixRest } from "./collateral.js";
-import { createSeriesIx, setRiskParamsIx } from "./ix.js";
+import { KEEPER_CU, createSeriesIx, setRiskParamsIx } from "./ix.js";
 import { type OracleSource, decideRiskParams, realisedVolAnnualised, volSource } from "./oracle.js";
 import { type HedgeGate, collateralJob, hedgeJob, settleJob, sweepJob, syncHedgeJob } from "./ops-jobs.js";
 import type { ClockSkew, SettleTracker } from "./settlement.js";
@@ -179,7 +180,7 @@ export const oracleJob = (intervalMs: number): Job => ({
           sigmaAtmPpm: d.push.sigmaAtmPpm, skewPutPpm: d.push.skewPutPpm, skewCallPpm: d.push.skewCallPpm,
           spreadBps: d.push.spreadBps, minFeeBps: d.push.minFeeBps, fundingPpmPerHour: d.push.fundingPpmPerHour,
         });
-        const res = await ctx.chain.send([ix], ctx.keeper);
+        const res = await ctx.chain.send([setComputeUnitLimitIx(KEEPER_CU.setRiskParams), ix], ctx.keeper);
         nPushed++;
         status("pushed", `sigma ${d.push.sigmaAtmPpm} (raw ${d.push.rawSigmaPpm}), iv ${source === "realised+deribit" ? iv : "n/a"}`, { push: d.push, signature: res.signature, source });
       } catch (e) {
@@ -246,7 +247,7 @@ export const schedulerJob = (intervalMs: number): Job => ({
           expiryTs: p.expiryTs, kind: p.kind, label: p.label, eventTs: p.eventTs, eventVarPpm: p.eventVarPpm,
           saleCutoffSecs: p.saleCutoffSecs,
         });
-        const res = await ctx.chain.send([ix], ctx.keeper);
+        const res = await ctx.chain.send([setComputeUnitLimitIx(KEEPER_CU.createSeries), ix], ctx.keeper);
         created++;
         ctx.log(`[scheduler] created ${p.symbol} ${p.tag} exp ${new Date(p.expiryTs * 1000).toISOString()} ${res.signature}`);
       } catch (e) {
@@ -267,7 +268,7 @@ export interface UpdateItem {
   market: Address;
   series: Address;
   usedSlots: number;
-  /** Any strike slot with an open quantity: such series are updated first. */
+  /** Some strike slot holds an open quantity (`!seriesIsEmpty`): only such series are updated. */
   hasPositions: boolean;
   cacheSlot: bigint;
 }
@@ -282,7 +283,7 @@ export function updateQueue(snap: Snapshot): UpdateItem[] {
         ...l,
         // series account missing from the snapshot: assume the worst so the limit still fits
         usedSlots: s ? s.slots.filter((x) => x.used).length : MAX_STRIKE_SLOTS,
-        hasPositions: s ? s.slots.some((x) => x.used && (x.longQty > 0n || x.shortQty > 0n)) : true,
+        hasPositions: s ? !seriesIsEmpty(s) : true,
         cacheSlot: s?.cacheSlot ?? 0n,
       };
     })
@@ -294,16 +295,20 @@ export function updateQueue(snap: Snapshot): UpdateItem[] {
     );
 }
 
-/** Transactions for one update pass, in priority order: cheap series share a transaction, expensive ones go alone. */
+/**
+ * Transactions for one update pass: only series with positions (cheap ones share a transaction, expensive
+ * ones go alone). An empty series is never updated: the program counts it as 0 without its cache, and the
+ * first buy into it shows up as a position on the next pass.
+ */
 export function updateBatches(queue: UpdateItem[]): UpdateItem[][] {
-  const withPos = packUpdateBatches(queue.filter((q) => q.hasPositions));
-  const idle = packUpdateBatches(queue.filter((q) => !q.hasPositions));
-  return [...withPos, ...idle];
+  return packUpdateBatches(queue.filter((q) => q.hasPositions));
 }
 
 /**
- * Every live series' cache must stay inside the program's mark window (50 slots, about 20 s) for deposits and
- * withdrawals, so each series is updated once per pass and a pass starts every `intervalMs` (fixed rate).
+ * The caches of the series with positions must stay inside the program's mark window (50 slots, about 20 s)
+ * for deposits and withdrawals, so each is updated once per pass and a pass starts every `intervalMs` (fixed
+ * rate). Each transaction is simulated first and sent only if it would succeed; a batch that fails the
+ * simulation is retried one series at a time, and a series that still fails is skipped (no fee spent).
  */
 export const updateSeriesJob = (intervalMs: number): Job => ({
   name: "update_series",
@@ -313,28 +318,42 @@ export const updateSeriesJob = (intervalMs: number): Job => ({
   async run(ctx) {
     const snap = await ctx.state.refresh(0);
     const queue = updateQueue(snap);
+    const empty = queue.filter((q) => !q.hasPositions).length;
     let ok = 0;
+    let skipped = 0;
     let failed = 0;
     // one transaction per batch so a failing one cannot block the rest; a few at a time
     const batches = updateBatches(queue);
     await Promise.all(
       Array.from({ length: 5 }, async () => {
         for (let b = batches.shift(); b; b = batches.shift()) {
+          const tag = b.map((s) => s.series).join(",");
           try {
-            const ixs = await Promise.all(b.map((s) => updateSeriesIx(s.market, s.series, snap.protocol.phoenix)));
-            await ctx.chain.send(
-              [setComputeUnitLimitIx(b.reduce((a, s) => a + updateSeriesCu(s.usedSlots), 0)), ...ixs],
-              ctx.keeper,
-            );
+            const ixs = [
+              setComputeUnitLimitIx(b.reduce((a, s) => a + updateSeriesCu(s.usedSlots), 0)),
+              ...(await Promise.all(b.map((s) => updateSeriesIx(s.market, s.series, snap.protocol.phoenix)))),
+            ];
+            const sim = await ctx.chain.simulate(ixs, ctx.keeper.address);
+            if (!sim.ok) {
+              if (b.length > 1) {
+                batches.push(...b.map((s) => [s])); // find the one that fails
+              } else {
+                skipped++;
+                ctx.log(`[update_series] ${tag}: simulation failed (${sim.errorName ?? sim.error}), skipped`);
+              }
+              continue;
+            }
+            await ctx.chain.send(ixs, ctx.keeper);
             ok += b.length;
           } catch (e) {
             failed += b.length;
-            ctx.log(`[update_series] ${b.map((s) => s.series).join(",")}: ${(e as Error).message}`);
+            ctx.log(`[update_series] ${tag}: ${(e as Error).message}`);
           }
         }
       }),
     );
-    return `updated ${ok}/${queue.length}${failed ? `, ${failed} failed` : ""}`;
+    const held = queue.length - empty;
+    return `updated ${ok}/${held} with positions, ${empty} empty left alone${skipped ? `, ${skipped} skipped (simulation)` : ""}${failed ? `, ${failed} failed` : ""}`;
   },
 });
 

@@ -23,6 +23,28 @@ import {
   symbolBytes,
 } from "@unwicked/sdk";
 
+/**
+ * Compute units of the keeper's fixed-shape transactions, compute-budget instruction included, measured in
+ * LiteSVM (`keeper_tx_compute_units` in programs/unwicked/tests/series.rs): create_series at its worst kind,
+ * set_risk_params signed by a separate risk authority (the step checks run), the lookup table create, and an
+ * extend by a full chunk of 20 addresses (the core-BPF lookup-table program). The larger of the two program
+ * builds is kept: the default build measures 46,644 and 18,734, the localnet-debug build 47,073 and 19,148.
+ */
+export const KEEPER_MEASURED_CU = {
+  createSeries: 47_073,
+  setRiskParams: 19_148,
+  lookupTableCreate: 10_505,
+  lookupTableExtend20: 11_812,
+} as const;
+
+/** The limits these transactions request: each at least 1.3x its measured number (`KEEPER_MEASURED_CU`). */
+export const KEEPER_CU = {
+  createSeries: 70_000,
+  setRiskParams: 30_000,
+  lookupTableCreate: 25_000,
+  lookupTableExtend: 25_000,
+} as const;
+
 const disc: Record<string, Uint8Array> = Object.fromEntries(
   (idl.instructions as { name: string; discriminator: number[] }[]).map((i) => [i.name, Uint8Array.from(i.discriminator)]),
 );

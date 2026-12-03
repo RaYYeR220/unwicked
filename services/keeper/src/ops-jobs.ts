@@ -14,6 +14,7 @@ import {
   marketSymbol,
   moveCollateralTx,
   recordSampleTx,
+  seriesIsEmpty,
   setComputeUnitLimitIx,
   sweepCollateralTx,
   syncHedgeTx,
@@ -24,6 +25,7 @@ import type { Chain, SendOptions } from "./chain.js";
 import { decideCollateral, expectedPayouts24h } from "./collateral.js";
 import type { Job, JobContext } from "./cranks.js";
 import { markGate, markSlotSlice, parseMarkSlot, planSettlement } from "./settlement.js";
+import type { Snapshot } from "./state.js";
 
 // ------------------------------------------------------------------ helpers
 
@@ -69,21 +71,43 @@ async function tokenBalance(chain: Chain, account: Address): Promise<bigint> {
   }
 }
 
-const needsHedge = (m: Protocol["markets"][number]) => liveSeriesOf(m.market).length > 0 || m.market.hedgeBaseLots !== 0n;
+/**
+ * A market has something to hedge when it holds a recorded hedge (to steer, or unwind) or a live series with
+ * positions. With only empty series and no hedge the program's target and position are both 0: nothing to
+ * simulate. A series missing from the snapshot counts as holding positions.
+ */
+export function needsHedge(m: Protocol["markets"][number], snap: Pick<Snapshot, "series">): boolean {
+  if (m.market.hedgeBaseLots !== 0n) return true;
+  const bySeries = new Map(snap.series.map((s) => [s.address, s.series]));
+  return liveSeriesOf(m.market).some((a) => {
+    const s = bySeries.get(a);
+    return s === undefined || !seriesIsEmpty(s);
+  });
+}
 
 // -------------------------------------------------------------------- hedge
 
 export type HedgeOutcome = "sent" | "band" | "gated" | "idle";
 
-/** One `hedge` for a market; a gap inside the band is a quiet "band", not an error. */
+/**
+ * One `hedge` for a market, simulated first and sent only when the simulation succeeds (the gap is past the
+ * band); a gap inside the band is a quiet "band", not an error, and costs no fee. Any other simulation
+ * failure (a stale cache or mark) throws without sending.
+ */
 export async function hedgeMarket(ctx: JobContext, marketAddr: Address, opts?: SendOptions): Promise<HedgeOutcome> {
   const snap = await ctx.state.refresh(2_000);
   const entry = snap.protocol.markets.find((m) => m.address === marketAddr);
-  if (!entry || !needsHedge(entry)) return "idle";
+  if (!entry || !needsHedge(entry, snap)) return "idle";
   if (!ctx.hedgeGate.tryAcquire(marketAddr)) return "gated";
   try {
-    const ixs = await hedgeTx(snap.protocol, marketAddr);
-    await ctx.chain.send(ixs as Instruction[], ctx.keeper, opts ?? (await sendOptions(ctx, snap.protocol)));
+    const ixs = (await hedgeTx(snap.protocol, marketAddr)) as Instruction[];
+    const o = opts ?? (await sendOptions(ctx, snap.protocol));
+    const sim = await ctx.chain.simulate(ixs, ctx.keeper.address, o);
+    if (!sim.ok) {
+      if (sim.errorName === "HedgeBandNotExceeded") return "band";
+      throw new Error(`hedge simulation failed: ${sim.errorName ?? sim.error}`);
+    }
+    await ctx.chain.send(ixs, ctx.keeper, o);
     return "sent";
   } catch (e) {
     if (isBandRefusal(e)) return "band";
@@ -113,16 +137,23 @@ export const hedgeJob = (intervalMs: number): Job => ({
   },
 });
 
+/**
+ * Re-read every recorded hedge from Phoenix (a liquidation can shrink it between hedges). A market whose
+ * recorded hedge is 0 is skipped: only `hedge` opens a position there, and it records what it opened. A
+ * `hedge` also records the position after its own fill, so no sync is needed after one.
+ */
 export const syncHedgeJob = (intervalMs: number): Job => ({
   name: "sync_hedge",
   intervalMs,
   enabled: true,
   async run(ctx) {
     const snap = await ctx.state.refresh(2_000);
+    const hedged = snap.protocol.markets.filter((m) => m.market.hedgeBaseLots !== 0n);
+    if (hedged.length === 0) return `no recorded hedge, ${snap.protocol.markets.length} flat markets skipped`;
     const opts = await sendOptions(ctx, snap.protocol);
     let ok = 0;
     let failed = 0;
-    for (const m of snap.protocol.markets) {
+    for (const m of hedged) {
       try {
         await ctx.chain.send((await syncHedgeTx(snap.protocol, m.address)) as Instruction[], ctx.keeper, opts);
         ok++;
@@ -131,7 +162,8 @@ export const syncHedgeJob = (intervalMs: number): Job => ({
         ctx.log(`[sync_hedge] ${marketSymbol(m.market)}: ${(e as Error).message}`);
       }
     }
-    return `synced ${ok}/${snap.protocol.markets.length}${failed ? `, ${failed} failed` : ""}`;
+    const flat = snap.protocol.markets.length - hedged.length;
+    return `synced ${ok}/${hedged.length}${flat ? `, ${flat} flat skipped` : ""}${failed ? `, ${failed} failed` : ""}`;
   },
 });
 
@@ -248,8 +280,8 @@ export const settleJob = (intervalMs: number): Job => ({
     }
     for (const c of candidates) ctx.settle.watch(c.address, c.series.market);
     if (candidates.length === 0) return "idle";
-    // record_sample is refused while paused (redeem still works); finalize needs the samples, so there is nothing to send
-    if (snap.protocol.config.paused) return `paused: ${candidates.length} expired series wait for unpause (sampling is refused)`;
+    // record_sample is refused while paused; finalize is not (an empty series needs no samples)
+    const paused = snap.protocol.config.paused;
     await refreshClock(ctx);
     const now = ctx.clock.now(local);
     const fresh = await ctx.chain.loadSeries(candidates.map((c) => c.address));
@@ -259,13 +291,19 @@ export const settleJob = (intervalMs: number): Job => ({
       const entry = snap.protocol.markets.find((m) => m.address === series.market);
       if (!entry) continue;
       const tag = `${marketSymbol(entry.market)}@${series.expiryTs}`;
+      // no open quantity: finalized right after the expiry, never sampled
+      const empty = seriesIsEmpty(series);
       const plan = planSettlement(
         {
           expiryTs: Number(series.expiryTs), status: series.status, sampleCount: series.sampleCount,
-          lastSampleBucket: Number(series.lastSampleBucket), lastSampleMarkSlot: series.lastSampleMarkSlot,
+          lastSampleBucket: Number(series.lastSampleBucket), lastSampleMarkSlot: series.lastSampleMarkSlot, empty,
         },
         now,
       );
+      if (paused && plan.kind !== "finalize" && plan.kind !== "done") {
+        out.push(`${tag} paused: waits for unpause (sampling is refused)`);
+        continue;
+      }
       try {
         if (plan.kind === "sample") {
           const r = await ctx.chain.rpc
@@ -316,8 +354,9 @@ export const settleJob = (intervalMs: number): Job => ({
         } else if (plan.kind === "done") {
           if (ctx.settle.takeHousekeeping(address)) await afterFinalize(ctx, series.market);
         }
-        // keep the expired series' cache warm so refresh_nav and hedge do not stall on it (never ahead of a sample)
-        if ((plan.kind === "sample" || plan.kind === "wait") && Number(slot - series.cacheSlot) > 75 && ctx.settle.dueForUpdate(address, local)) {
+        // keep the expired series' cache warm so refresh_nav and hedge do not stall on it (never ahead of a sample);
+        // an empty series' cache is never read
+        if (!empty && (plan.kind === "sample" || plan.kind === "wait") && Number(slot - series.cacheSlot) > 75 && ctx.settle.dueForUpdate(address, local)) {
           const ix = await updateSeriesIx(series.market, address, snap.protocol.phoenix);
           await ctx.chain.send([setComputeUnitLimitIx(updateSeriesCu(series.slots.filter((x) => x.used).length)), ix], ctx.keeper);
         }
