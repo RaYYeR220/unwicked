@@ -54,7 +54,9 @@ export interface KeeperConfig {
   };
   /** Pace between calls to the same public API. */
   httpPaceMs: number;
-  /** Base URL of the placeholder position images served in /api/meta. */
+  /** The web app's origin: the program bakes `<origin>/api/meta/<mint>` into position mints, and /api/meta links back to it. */
+  webOrigin: string;
+  /** Base URL of the position images in /api/meta (default `<webOrigin>/img`: static SVGs shipped with the web app). */
   metaImageBase: string;
 }
 
@@ -66,8 +68,12 @@ const num = (v: string | undefined, d: number) => {
 };
 const home = (...p: string[]) => join(homedir(), ...p);
 
+/** Matches the metadata URI base compiled into the program. */
+export const DEFAULT_WEB_ORIGIN = "https://unwicked.vercel.app";
+
 export function loadConfig(env: Record<string, string | undefined> = process.env): KeeperConfig {
   const rpcUrl = env.KEEPER_RPC_URL ?? "https://api.mainnet-beta.solana.com";
+  const webOrigin = (env.WEB_ORIGIN || DEFAULT_WEB_ORIGIN).replace(/\/+$/, "");
   return {
     rpcUrl,
     wsUrl: env.KEEPER_WS_URL ?? rpcUrl.replace(/^http/, "ws"),
@@ -108,7 +114,8 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
       slippageBps: num(env.DEMO_SLIPPAGE_BPS, 100),
     },
     httpPaceMs: num(env.HTTP_PACE_MS, 1000),
-    metaImageBase: (env.META_IMAGE_BASE ?? "https://unwicked.app/img").replace(/\/$/, ""),
+    webOrigin,
+    metaImageBase: (env.META_IMAGE_BASE ?? `${webOrigin}/img`).replace(/\/$/, ""),
   };
 }
 

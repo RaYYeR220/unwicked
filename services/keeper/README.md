@@ -35,6 +35,7 @@ but sends nothing (signatures are fake), which is the way to watch a new deploym
 | `PHOENIX_API_BASE` | `https://perp-api.phoenix.trade` | Candles, funding, markets, mark price. |
 | `PHOENIX_CLUSTER` | `prod` | `beta` selects the beta Phoenix program addresses. |
 | `DERIBIT_API_BASE` | `https://www.deribit.com/api/v2` | Public, keyless. |
+| `WEB_ORIGIN` / `META_IMAGE_BASE` | `https://unwicked.vercel.app` / `<WEB_ORIGIN>/img` | Web origin used in `/api/meta` links and the image base (static SVGs shipped by the web app). |
 | `HTTP_PACE_MS` | `1000` | Spacing between calls to the public APIs. |
 | `EVENTS_PATH` | `services/keeper/events.json` | Event calendar. |
 | `CORS_ORIGINS` | `*` | Comma-separated origins allowed to call the API. |
@@ -105,7 +106,7 @@ JSON, CORS enabled. 64/128-bit integers are strings.
 - `GET /markets`, `GET /series`, `GET /vault` (with the refusal scoreboard)
 - `GET /positions/:owner` net Bought minus Closed and Redeemed from indexed events; the Token-2022 balance on chain is the source of truth
 - `GET /activity?type=hedge|refusal|settle|trade&limit=` newest first
-- `GET /api/meta/:mint` Token-2022 metadata JSON (name, symbol, description, image, attributes) for a position mint of a live series; image is a placeholder under `META_IMAGE_BASE`
+- `GET /api/meta/:mint` Token-2022 metadata JSON (name, symbol, description, image, attributes) for a position mint of a live series; name and symbol match the on-chain Token-2022 metadata (`SOL ↑ floor 135.00 · 05 Dec 21:00 UTC`, `UW-SOL`); `image` is a static SVG under `META_IMAGE_BASE` (default `<WEB_ORIGIN>/img`), `external_url` points at `WEB_ORIGIN` (default https://unwicked.vercel.app). The program bakes `https://unwicked.vercel.app/api/meta/<mint>` into the mints; the web app proxies that route to this endpoint
 - `POST /demo/try {market, side: "long"|"short", leverage}` buys $2 of margin from the demo wallet
 - `POST /demo/try-refused {market}` sends a deliberate over-leverage buy (21x, or cap+1) and returns the failed signature and error name
 
