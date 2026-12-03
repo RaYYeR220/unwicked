@@ -12,7 +12,7 @@ The headline numbers in the root README are rendered from `results/*.json` by `p
 - **Data**: Binance spot 1h klines for BTC, ETH, SOL (2023-01-01 to 2026-11-30); Phoenix mark-price 1h candles for NVDA (2025-11-14), TSLA (2025-11-21), SPY (2026-01-22), each to its last candle (2026-12-03).
 - **Positions**: opened at the close of every hourly bar, held 168 h, settled at the close 168 bars later. Margin X is normalised to 1. Leverage 5x, 10x, 20x, long and short.
 - **Vol**: trailing 720 h realised, annualised. Skew 0.25 (crypto) / 0.20 (equities), a stand-in for the on-chain risk table.
-- **Fixed a priori, not selected on any sample**: the skew values, the 720 h vol window, the 65% positive-week threshold and the spread grid {0, 500, 1000, 2000, 3000} bps (the grid includes the on-chain default of 2000).
+- **Set before the sweep, not tuned**: the skew values, the 720 h vol window, the 65% positive-week threshold and the spread grid {0, 500, 1000, 2000, 3000} bps (the grid includes the on-chain default of 2000).
 
 ## Definitions
 
@@ -47,6 +47,6 @@ pnpm render:numbers                           # refreshes the table in the root 
 - Binance spot stands in for Phoenix perp prices. One missing exchange hour per crypto series is filled with a flat bar.
 - Equities history is under 13 months and candles run 24/7; no earnings variance is priced. Crypto is the headline for that reason.
 - The underwriter profit comes from the spread and fees, not model edge, and depends on the skew table and the trailing-vol input. At 0 bps spread the 2023-24 positive-week rate is only 60.6%.
-- Unwicked does not beat the perp on average. Pooled crypto mean PnL, Unwicked vs perp, % of margin: 5x long +3.2 vs +2.4 (Unwicked ahead; mean loss 14.8 vs 15.7), 5x short -3.9 vs -3.2, 10x long +3.7 vs +4.3, 10x short -8.4 vs -3.5, 20x long +0.6 vs +6.2, 20x short -19.3 vs -2.1. At 10x and above, and for shorts at every leverage, Unwicked's mean PnL is below the perp's. Mean loss is lower only at 5x long (14.8 vs 15.7) and 10x long (29.2 vs 29.9); at 20x it is 56.0 vs 42.2 (long) and 60.0 vs 42.2 (short).
+- Unwicked does not beat the perp on average. Pooled crypto mean PnL, Unwicked vs perp, % of margin: 5x long +3.2 vs +2.4 (Unwicked ahead; mean loss 14.8 vs 15.7), 5x short -3.9 vs -3.2, 10x long +3.7 vs +4.3, 10x short -8.4 vs -3.5, 20x long +0.6 vs +6.2, 20x short -19.2 vs -2.1. At 10x and above, and for shorts at every leverage, Unwicked's mean PnL is below the perp's. Mean loss is lower only at 5x long (14.8 vs 15.7) and 10x long (29.2 vs 29.9); at 20x it is 56.0 vs 42.2 (long) and 60.0 vs 42.2 (short).
 - p95 loss is higher for Unwicked from 10x up (109% vs 80% at 10x long, 163% vs 76% at 20x long) because the full outlay (X plus fee) can be lost. The case for the product is wick survival, not a lower average cost; the 20x fee (38-41% of margin per week) is probably not sellable.
 - NVDA underwriting loses money in the short sample. The capital definition understates tail risk for low-vol assets.
