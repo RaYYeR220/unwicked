@@ -68,6 +68,11 @@ pub fn handle_create_series(
         .iter()
         .position(|k| *k == Pubkey::default())
         .ok_or(UnwickedError::SeriesNotOpen)?;
+    require!(
+        a.config.total_live_series < MAX_TOTAL_LIVE_SERIES,
+        UnwickedError::SeriesNotOpen
+    );
+    a.config.total_live_series += 1;
     let series_key = a.series.key();
     a.market.live_series[free] = series_key;
 
@@ -81,6 +86,9 @@ pub fn handle_create_series(
     s.ref_price = mark.price_fp;
     s.sale_cutoff_secs = sale_cutoff_secs;
     s.status = STATUS_OPEN;
+    s.spacing_bps = a.market.spacing_bps;
+    // no positions yet: the all-zero cache is exact as of now
+    s.cache_slot = clock.slot;
     s.bump = bump;
     emit!(SeriesCreated {
         series: series_key,
@@ -98,7 +106,7 @@ pub struct CreateSeries<'info> {
     /// Keeper or admin (checked in the handler); pays the series rent.
     #[account(mut)]
     pub signer: Signer<'info>,
-    #[account(seeds = [CONFIG_SEED], bump = config.bump)]
+    #[account(mut, seeds = [CONFIG_SEED], bump = config.bump)]
     pub config: Account<'info, Config>,
     #[account(mut, seeds = [MARKET_SEED, market.symbol.as_ref()], bump = market.bump)]
     pub market: Account<'info, Market>,

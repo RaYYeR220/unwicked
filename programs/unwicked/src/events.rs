@@ -89,7 +89,7 @@ pub struct Deposited {
     pub usdc_amount: u64,
     pub shares: u64,
     pub nav_usdc: u64,
-    pub total_shares: u64,
+    pub share_supply: u64,
 }
 
 #[event]
@@ -98,5 +98,5 @@ pub struct Withdrawn {
     pub shares: u64,
     pub usdc_amount: u64,
     pub nav_usdc: u64,
-    pub total_shares: u64,
+    pub share_supply: u64,
 }

@@ -11,6 +11,11 @@
 //!   (the total variance `w` of the mid evaluation is reused). A full gap
 //!   down (S = 0) prices calls at 0 and puts at K.
 //! - After expiry (`secs <= 0`) every value and delta is intrinsic.
+//!
+//! Anything that adjusts these fields incrementally (a trade adding its own
+//! delta, liability and stress) must use the identical convention:
+//! `strike_eval` at the mark for the mid and its `w`, then `pair_at` at
+//! `S * (1 +- gap)` with that same `w`, floors per side as here.
 
 use crate::constants::*;
 use crate::errors::UnwickedError;
@@ -57,7 +62,7 @@ impl CacheParams {
         Self {
             vol: market.vol,
             ref_price: series.ref_price,
-            spacing_bps: market.spacing_bps,
+            spacing_bps: series.spacing_bps,
             gap_bps: market.gap_bps,
             mark_fp,
             secs_to_expiry: series.expiry_ts.saturating_sub(now),
@@ -427,6 +432,7 @@ mod tests {
             sample_count: 0,
             last_sample_ts: 0,
             settle_price: 0,
+            spacing_bps: 50,
             bump: 0,
         };
         assert!(s.event_ahead(499));

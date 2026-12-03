@@ -13,7 +13,7 @@ pub struct StrikeSlot {
     pub short_qty: u64,
 }
 
-/// Plain Borsh account (500 bytes + 8 discriminator). Borsh avoids the 16-byte alignment
+/// Plain Borsh account (502 bytes + 8 discriminator). Borsh avoids the 16-byte alignment
 /// traps of u128/i128 in zero-copy; load it as `Box<Account<Series>>`.
 #[account]
 #[derive(InitSpace)]
@@ -39,6 +39,9 @@ pub struct Series {
     pub sample_count: u8,
     pub last_sample_ts: i64,
     pub settle_price: u128,
+    /// The market's strike spacing when the series was created: strikes of
+    /// a series never move when the market's spacing changes.
+    pub spacing_bps: u16,
     pub bump: u8,
 }
 
@@ -112,7 +115,7 @@ mod tests {
 
     #[test]
     fn series_size_pinned_and_round_trips_full() {
-        assert_eq!(Series::INIT_SPACE, 500);
+        assert_eq!(Series::INIT_SPACE, 502);
         let mut slots = [StrikeSlot::default(); MAX_STRIKE_SLOTS];
         for (i, s) in slots.iter_mut().enumerate() {
             *s = StrikeSlot {
@@ -142,6 +145,7 @@ mod tests {
             sample_count: 255,
             last_sample_ts: i64::MAX,
             settle_price: u128::MAX,
+            spacing_bps: u16::MAX,
             bump: 255,
         };
         let mut buf = Vec::new();
@@ -184,6 +188,7 @@ mod tests {
             sample_count: 11,
             last_sample_ts: 12,
             settle_price: 13,
+            spacing_bps: 15,
             bump: 14,
         };
         let mut buf = Vec::new();

@@ -133,7 +133,7 @@ pub fn handle_init_position_mint(
         UnwickedError::StrikeOffGrid
     );
     require!(a.series.status == STATUS_OPEN, UnwickedError::SeriesNotOpen);
-    let strike = strike_at(a.series.ref_price, strike_idx, a.market.spacing_bps)?;
+    let strike = strike_at(a.series.ref_price, strike_idx, a.series.spacing_bps)?;
     let name = position_name(&a.market.symbol, side, strike, a.series.expiry_ts);
     let symbol = position_symbol(&a.market.symbol);
     let uri = format!("{}{}", METADATA_URI_BASE, a.position_mint.key());

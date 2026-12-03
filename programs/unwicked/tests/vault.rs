@@ -8,13 +8,15 @@ mod common;
 
 use anchor_lang::solana_program::instruction::Instruction;
 use anchor_lang::solana_program::pubkey::Pubkey;
+use anchor_lang::{InstructionData, ToAccountMetas};
 use common::phoenix_fixture::*;
 use unwicked::constants::*;
 use unwicked::errors::UnwickedError;
 use unwicked::ix::cache::{compute_series_cache, CacheParams, SeriesCache};
+use unwicked::math::bs::Side;
 use unwicked::math::fixed::FP;
 use unwicked::phoenix::read::{parse_map_entry, qlpbl_to_fp};
-use unwicked::state::{Market, Series, StrikeSlot, Vault};
+use unwicked::state::{Config, Market, Series, StrikeSlot, Vault};
 
 const USDC: u64 = 1_000_000;
 const ASK: u8 = 1;
@@ -66,10 +68,54 @@ fn refresh(env: &mut Env) -> u64 {
 }
 
 /// Setup plus the clock's unix time (series expiries are relative to it).
+/// The hedger's USDC token account starts empty here (NAV counts it).
 fn setup_now() -> (Env, i64) {
-    let env = setup();
+    let mut env = setup();
+    let hedger_usdc = env.hedger_usdc;
+    set_token_amount(&mut env, &hedger_usdc, 0);
     let t0 = now_ts(&env);
     (env, t0)
+}
+
+fn pos_pda(series: &Pubkey, idx: i16, side: Side) -> Pubkey {
+    pda(&[POS_SEED, series.as_ref(), &idx.to_le_bytes(), &[side as u8]])
+}
+
+fn init_mint_ix(env: &Env, symbol: &str, expiry: i64, idx: i16, side: Side) -> Instruction {
+    let series = series_pda(symbol, expiry);
+    Instruction {
+        program_id: unwicked::ID,
+        accounts: unwicked::accounts::InitPositionMint {
+            payer: env.admin,
+            series,
+            market: market_pda(symbol),
+            position_mint: pos_pda(&series, idx, side),
+            token_2022_program: anchor_spl::token_2022::ID,
+            system_program: anchor_lang::system_program::ID,
+        }
+        .to_account_metas(None),
+        data: unwicked::instruction::InitPositionMint {
+            strike_idx: idx,
+            side,
+        }
+        .data(),
+    }
+}
+
+fn set_hedge_lots(env: &mut Env, symbol: &str, lots: i64) {
+    let key = market_pda(symbol);
+    let mut m: Market = load_acct(env, &key);
+    m.hedge_base_lots = lots;
+    store_acct(env, &key, &m);
+}
+
+/// Add `n` more markets mapped onto the fixture's SOL perp.
+fn add_mapped_markets(env: &mut Env, names: &[&str]) {
+    let ixs: Vec<Instruction> = names
+        .iter()
+        .map(|s| add_market_mapped_ix(env, s, "SOL", 0))
+        .collect();
+    send_ok(env, ixs, "add markets");
 }
 
 #[test]
@@ -77,6 +123,9 @@ fn update_series_empty_series_zero_cache() {
     let (mut env, t0) = setup_now();
     let e = t0 + DAY;
     new_series(&mut env, "SOL", e);
+    // a new series has an exactly-zero cache, stamped at creation
+    let s = series(&env, "SOL", e);
+    assert_eq!((s.liability_usdc, s.cache_slot), (0, current_slot(&env)));
     // garbage in the cache must be recomputed away
     let key = series_pda("SOL", e);
     let mut s = series(&env, "SOL", e);
@@ -229,24 +278,44 @@ fn refresh_nav_rejects_incomplete_series_set() {
 #[test]
 fn refresh_nav_requires_fresh_marks() {
     let (mut env, t0) = setup_now();
-    // no series at all: every registered market's mark still has to be fresh
-    refresh(&mut env);
-    warp_slots(&mut env, MARK_FRESH_SLOTS + 10);
-    let ix = refresh_nav_ix(&env);
-    expect_code(send(&mut env, vec![ix]), UnwickedError::MarkStale);
-    prime_market(&mut env.ctx);
-    refresh(&mut env);
-
-    // fresh caches, stale marks
+    // a market with a live series: fresh caches, stale mark
     let e = t0 + DAY;
     new_series(&mut env, "BTC", e);
     update(&mut env, "BTC", e);
+    refresh(&mut env);
     warp_slots(&mut env, MARK_FRESH_SLOTS + 10);
     const { assert!(MARK_FRESH_SLOTS + 10 <= CACHE_FRESH_SLOTS) };
     let ix = refresh_nav_ix(&env);
     expect_code(send(&mut env, vec![ix]), UnwickedError::MarkStale);
     prime_market(&mut env.ctx);
     refresh(&mut env);
+}
+
+#[test]
+fn inactive_market_stale_mark_does_not_halt_nav() {
+    let (mut env, t0) = setup_now();
+    // no series, no hedge anywhere: stale marks don't matter
+    warp_slots(&mut env, MARK_FRESH_SLOTS + 10);
+    refresh(&mut env);
+
+    // SOL active (a live series, fresh mark); BTC idle with a stale mark
+    let e = t0 + DAY;
+    let sol = env.ctx.market("SOL").initial_mark_price_atoms as f64 / 1_000.0;
+    env.ctx.move_market_price_usd("SOL", sol);
+    new_series(&mut env, "SOL", e);
+    update(&mut env, "SOL", e);
+    refresh(&mut env);
+
+    // a hedge on BTC makes it active again: its stale mark halts NAV
+    set_hedge_lots(&mut env, "BTC", 3);
+    let ix = refresh_nav_ix(&env);
+    expect_code(send(&mut env, vec![ix]), UnwickedError::MarkStale);
+    set_hedge_lots(&mut env, "BTC", 0);
+    refresh(&mut env);
+    // and SOL's own mark going stale halts it
+    warp_slots(&mut env, MARK_FRESH_SLOTS + 1);
+    let ix = refresh_nav_ix(&env);
+    expect_code(send(&mut env, vec![ix]), UnwickedError::MarkStale);
 }
 
 #[test]
@@ -266,7 +335,10 @@ fn deposit_withdraw_at_nav() {
     send_ok(&mut env, vec![ix], "deposit");
     assert_eq!(env.ctx.token_amount(&lp.shares), 1_000 * USDC);
     let v = vault(&env);
-    assert_eq!((v.total_shares, v.nav_usdc), (1_000 * USDC, 1_000 * USDC));
+    assert_eq!(
+        (share_supply(&env), v.nav_usdc),
+        (1_000 * USDC, 1_000 * USDC)
+    );
 
     // 100 USDC of income lands straight in vault-usdc
     let vault_usdc = pda(&[VAULT_USDC_SEED]);
@@ -284,7 +356,10 @@ fn deposit_withdraw_at_nav() {
     send_ok(&mut env, vec![ix], "lp2 deposit");
     assert_eq!(env.ctx.token_amount(&lp2.shares), 100 * USDC);
     let v = vault(&env);
-    assert_eq!((v.total_shares, v.nav_usdc), (1_100 * USDC, 1_210 * USDC));
+    assert_eq!(
+        (share_supply(&env), v.nav_usdc),
+        (1_100 * USDC, 1_210 * USDC)
+    );
     let ix = withdraw_ix(&lp2, 100 * USDC, 110 * USDC);
     send_ok(&mut env, vec![ix], "lp2 out");
     assert_eq!(env.ctx.token_amount(&lp2.usdc), 110 * USDC);
@@ -300,7 +375,7 @@ fn deposit_withdraw_at_nav() {
     assert_eq!(got, 1_100 * USDC);
     assert_eq!(env.ctx.token_amount(&lp.shares), 0);
     let v = vault(&env);
-    assert_eq!((v.total_shares, v.nav_usdc), (0, 0));
+    assert_eq!((share_supply(&env), v.nav_usdc), (0, 0));
     assert_eq!(env.ctx.token_amount(&vault_usdc), 0);
 }
 
@@ -398,10 +473,9 @@ fn withdraw_needs_idle_usdc() {
     send_ok(&mut env, vec![ix], "deposit");
     // collateral moves out of vault-usdc (stands in for move_collateral):
     // NAV holds through the Phoenix equity, idle USDC does not
-    let vault_usdc = pda(&[VAULT_USDC_SEED]);
-    let mut acc = env.ctx.svm.get_account(&vault_usdc).unwrap();
-    acc.data[64..72].copy_from_slice(&(400 * USDC).to_le_bytes());
-    env.ctx.svm.set_account(vault_usdc, acc).unwrap();
+    let (vault_usdc, hedger_usdc) = (pda(&[VAULT_USDC_SEED]), env.hedger_usdc);
+    set_token_amount(&mut env, &vault_usdc, 400 * USDC);
+    set_token_amount(&mut env, &hedger_usdc, 600 * USDC);
     let ix = debug_deposit_ix(&env, 600 * USDC);
     send_ok(&mut env, vec![ix], "hedger collateral in");
     refresh(&mut env);
@@ -418,7 +492,8 @@ fn withdraw_needs_idle_usdc() {
 
 /// The launch configuration: 10 markets (8 more mapped onto the fixture's
 /// three perps), GOLD and WTIOIL on isolated subs 1 and 2, two live series
-/// per market. refresh_nav has to fit one transaction.
+/// per market, then up to the live-series cap. refresh_nav has to fit one
+/// transaction.
 #[test]
 fn refresh_nav_cu_launch_size() {
     let (mut env, t0) = setup_now();
@@ -437,6 +512,8 @@ fn refresh_nav_cu_launch_size() {
         .map(|(s, p, sub)| add_market_mapped_ix(&env, s, p, *sub))
         .collect();
     send_ok(&mut env, ixs, "add launch markets");
+    let hedger_usdc = env.hedger_usdc;
+    set_token_amount(&mut env, &hedger_usdc, 10_000 * USDC);
     let ix = debug_deposit_ix(&env, 10_000 * USDC);
     send_ok(&mut env, vec![ix], "hedger collateral");
     for sub in [1u8, 2] {
@@ -490,29 +567,242 @@ fn refresh_nav_cu_launch_size() {
     // The binding limit is the transaction's account-lock limit, not CU:
     // 64 on mainnet (increase_tx_account_lock_limit is inactive). The keys
     // are the instruction accounts + fee payer + this program + the compute
-    // budget program. 39 live series fill it at the launch configuration.
-    for (i, sym) in symbols.iter().enumerate() {
-        let days: &[i64] = if i == 0 { &[2] } else { &[2, 3] };
-        for d in days {
-            new_series(&mut env, sym, t0 + d * DAY);
-        }
+    // budget program. At the live-series cap (32) the launch configuration
+    // uses 59.
+    for sym in symbols {
+        new_series(&mut env, sym, t0 + 2 * DAY);
     }
-    for chunk in symbols.chunks(3) {
-        let ixs: Vec<Instruction> = chunk
-            .iter()
-            .flat_map(|s| [1, 2, 3, 7].map(|d| (s, d)))
-            .filter(|(s, d)| !(**s == "SOL" && *d == 3))
-            .map(|(s, d)| update_series_ix(&env, s, t0 + d * DAY))
-            .collect();
-        send_ok(&mut env, ixs, "update series");
+    for sym in ["SOL", "BTC"] {
+        new_series(&mut env, sym, t0 + 3 * DAY);
+    }
+    let ix = create_series_ix(&env, "ETH", t0 + 3 * DAY);
+    expect_code(send(&mut env, vec![ix]), UnwickedError::SeriesNotOpen);
+    let ups: Vec<Instruction> = nav_accounts(&env)
+        .2
+        .iter()
+        .map(|k| {
+            let s: Series = load_acct(&env, k);
+            let m: Market = load_acct(&env, &s.market);
+            let sym = std::str::from_utf8(&m.symbol)
+                .unwrap()
+                .trim_end_matches('\0');
+            update_series_ix(&env, sym, s.expiry_ts)
+        })
+        .collect();
+    for chunk in ups.chunks(6) {
+        send_ok(&mut env, chunk.to_vec(), "update series");
     }
     let ix = refresh_nav_ix(&env);
     let keys = ix.accounts.len() + 3;
-    assert_eq!((nav_accounts(&env).2.len(), keys), (39, 64));
-    let meta = send_ok(&mut env, vec![ix], "refresh_nav 39 series");
+    assert_eq!(
+        (nav_accounts(&env).2.len(), keys),
+        (MAX_TOTAL_LIVE_SERIES as usize, 59)
+    );
+    let meta = send_ok(&mut env, vec![ix], "refresh_nav 32 series");
     eprintln!(
-        "refresh_nav: 39 series (max at 64 account locks) {} CU",
+        "refresh_nav: 32 series (live-series cap), {keys} tx keys, {} CU",
         meta.compute_units_consumed
     );
     assert!(meta.compute_units_consumed < 1_400_000);
+}
+
+#[test]
+fn total_live_series_capped() {
+    let (mut env, t0) = setup_now();
+    add_mapped_markets(&mut env, &["AA", "BB", "CC", "DD", "EE", "FF", "GG"]);
+    let symbols = ["SOL", "BTC", "AA", "BB", "CC", "DD", "EE", "FF"];
+    for sym in symbols {
+        let ixs: Vec<Instruction> = (1..=MAX_LIVE_SERIES as i64)
+            .map(|d| create_series_ix(&env, sym, t0 + d * DAY))
+            .collect();
+        send_ok(&mut env, ixs, "four series");
+    }
+    let cfg: Config = load_acct(&env, &pda(&[CONFIG_SEED]));
+    assert_eq!(cfg.total_live_series, MAX_TOTAL_LIVE_SERIES);
+    // GG has free slots, the protocol does not
+    let ix = create_series_ix(&env, "GG", t0 + DAY);
+    expect_code(send(&mut env, vec![ix]), UnwickedError::SeriesNotOpen);
+}
+
+#[test]
+fn spacing_frozen_per_series() {
+    let (mut env, t0) = setup_now();
+    let e = t0 + DAY;
+    new_series(&mut env, "SOL", e);
+    // pin the reference price to $150 so strikes are round numbers
+    let key = series_pda("SOL", e);
+    let mut s = series(&env, "SOL", e);
+    assert_eq!(s.spacing_bps, 50);
+    s.ref_price = 150 * FP;
+    store_acct(&mut env, &key, &s);
+    let slot = StrikeSlot {
+        idx: -20,
+        used: true,
+        long_qty: UNIT,
+        short_qty: UNIT,
+    };
+    seed_slots(&mut env, "SOL", e, &[slot]);
+    update(&mut env, "SOL", e);
+    let before = series(&env, "SOL", e);
+
+    let ix = update_market_ix(&env, "SOL", |a| a.spacing_bps = 100);
+    send_ok(&mut env, vec![ix], "respace");
+    update(&mut env, "SOL", e);
+    let after = series(&env, "SOL", e);
+    assert_eq!(
+        (
+            after.liability_usdc,
+            after.net_delta_fp,
+            after.stress_up_usdc
+        ),
+        (
+            before.liability_usdc,
+            before.net_delta_fp,
+            before.stress_up_usdc
+        )
+    );
+    // the position mint still names the series' own grid: idx -20 at 50 bps
+    let ix = init_mint_ix(&env, "SOL", e, -20, Side::Long);
+    send_ok(&mut env, vec![ix], "mint");
+    let data = env.ctx.account_data(&pos_pda(&key, -20, Side::Long));
+    let hay = String::from_utf8_lossy(&data);
+    assert!(hay.contains("floor 135.00"), "strike moved");
+    // a series created after the change uses the new spacing
+    new_series(&mut env, "SOL", e + DAY);
+    assert_eq!(series(&env, "SOL", e + DAY).spacing_bps, 100);
+}
+
+#[test]
+fn isolated_sub_change_refused_with_live_series() {
+    let (mut env, t0) = setup_now();
+    new_series(&mut env, "SOL", t0 + DAY);
+    let ix = update_market_ix(&env, "SOL", |a| a.isolated_sub = 1);
+    expect_code(send(&mut env, vec![ix]), UnwickedError::ParamOutOfBounds);
+    // other knobs still move
+    let ix = update_market_ix(&env, "SOL", |a| a.hedge_band_usdc = 7);
+    send_ok(&mut env, vec![ix], "band");
+    // an idle market can move its sub, until it holds a hedge
+    let ix = update_market_ix(&env, "BTC", |a| a.isolated_sub = 3);
+    send_ok(&mut env, vec![ix], "btc sub");
+    set_hedge_lots(&mut env, "BTC", -2);
+    let ix = update_market_ix(&env, "BTC", |a| a.isolated_sub = 0);
+    expect_code(send(&mut env, vec![ix]), UnwickedError::ParamOutOfBounds);
+}
+
+#[test]
+fn nav_counts_hedger_token_balances() {
+    let (mut env, _) = setup_now();
+    refresh(&mut env);
+    let base = vault(&env).nav_usdc;
+    let (usdc, collateral) = (env.hedger_usdc, env.hedger_collateral);
+    set_token_amount(&mut env, &usdc, 250 * USDC);
+    set_token_amount(&mut env, &collateral, 150 * USDC);
+    refresh(&mut env);
+    assert_eq!(vault(&env).nav_usdc, base + 400 * USDC);
+    // only the hedger's own associated accounts count
+    let fake = clone_account(&mut env, &usdc);
+    let mut ix = refresh_nav_ix(&env);
+    swap_key(&mut ix, usdc, fake);
+    let r = send(&mut env, vec![ix]);
+    let want = anchor_err(anchor_lang::error::ErrorCode::ConstraintAddress);
+    assert!(
+        format!("{:?}", r.expect_err("fake").err).contains(&want),
+        "foreign hedger USDC account"
+    );
+    let mut ix = refresh_nav_ix(&env);
+    swap_key(&mut ix, collateral, usdc);
+    assert!(send(&mut env, vec![ix]).is_err(), "accounts swapped");
+}
+
+#[test]
+fn withdraw_to_dust_refused() {
+    let (mut env, _) = setup_now();
+    let admin = env.admin;
+    let lp = new_lp(&mut env, admin, 5 * USDC);
+    refresh(&mut env);
+    let ix = deposit_ix(&lp, 5 * USDC, 0);
+    send_ok(&mut env, vec![ix], "deposit");
+    // leaving 1 share (or anything under 1e6) outstanding is refused
+    for out in [5 * USDC - 1, 4 * USDC + 1] {
+        let ix = withdraw_ix(&lp, out, 0);
+        expect_code(send(&mut env, vec![ix]), UnwickedError::BelowMinNotional);
+    }
+    let ix = withdraw_ix(&lp, 4 * USDC, 0);
+    send_ok(&mut env, vec![ix], "down to the minimum");
+    // shares burned outside the program don't strand the vault: the share
+    // price follows the mint supply
+    let share_mint = pda(&[SHARE_MINT_SEED]);
+    let ix = token2022_burn_ix(&lp.shares, &share_mint, &admin, USDC / 2);
+    send_ok(&mut env, vec![ix], "external burn");
+    assert_eq!(share_supply(&env), USDC / 2);
+    let before = env.ctx.token_amount(&lp.usdc);
+    let ix = withdraw_ix(&lp, USDC / 2, USDC);
+    send_ok(&mut env, vec![ix], "withdraw the rest");
+    assert_eq!(env.ctx.token_amount(&lp.usdc) - before, USDC);
+    assert_eq!(env.ctx.token_amount(&pda(&[VAULT_USDC_SEED])), 0);
+}
+
+#[test]
+fn deposit_refused_with_stale_series_cache() {
+    let (mut env, t0) = setup_now();
+    let admin = env.admin;
+    let lp = new_lp(&mut env, admin, 100 * USDC);
+    let e = t0 + DAY;
+    new_series(&mut env, "SOL", e);
+    // the cache ages past the mark window but stays inside the cache window
+    warp_slots(&mut env, MARK_FRESH_SLOTS + 10);
+    prime_market(&mut env.ctx);
+    refresh(&mut env);
+    let ix = deposit_ix(&lp, 10 * USDC, 0);
+    expect_code(send(&mut env, vec![ix]), UnwickedError::NavStale);
+    update(&mut env, "SOL", e);
+    refresh(&mut env);
+    let ix = deposit_ix(&lp, 10 * USDC, 0);
+    send_ok(&mut env, vec![ix], "deposit after update");
+    // the same holds for withdrawals
+    warp_slots(&mut env, MARK_FRESH_SLOTS + 10);
+    prime_market(&mut env.ctx);
+    refresh(&mut env);
+    let ix = withdraw_ix(&lp, 10 * USDC, 0);
+    expect_code(send(&mut env, vec![ix]), UnwickedError::NavStale);
+}
+
+#[test]
+fn deposit_refused_when_nav_older_than_2_slots() {
+    let (mut env, _) = setup_now();
+    let admin = env.admin;
+    let lp = new_lp(&mut env, admin, 100 * USDC);
+    refresh(&mut env);
+    warp_slots(&mut env, DEPOSIT_NAV_FRESH_SLOTS);
+    let ix = deposit_ix(&lp, 10 * USDC, 0);
+    send_ok(&mut env, vec![ix], "deposit 2 slots later");
+    warp_slots(&mut env, 1);
+    let ix = deposit_ix(&lp, 10 * USDC, 0);
+    expect_code(send(&mut env, vec![ix]), UnwickedError::NavStale);
+    let ix = withdraw_ix(&lp, 5 * USDC, 0);
+    expect_code(send(&mut env, vec![ix]), UnwickedError::NavStale);
+    // refresh and act in one transaction
+    let ixs = vec![refresh_nav_ix(&env), deposit_ix(&lp, 10 * USDC, 0)];
+    send_ok(&mut env, ixs, "refresh + deposit");
+}
+
+#[test]
+fn deposit_refused_when_paused_withdraw_allowed() {
+    let (mut env, _) = setup_now();
+    let admin = env.admin;
+    let lp = new_lp(&mut env, admin, 100 * USDC);
+    refresh(&mut env);
+    let ix = deposit_ix(&lp, 50 * USDC, 0);
+    send_ok(&mut env, vec![ix], "deposit");
+    let ix = set_paused_ix(&env, true);
+    send_ok(&mut env, vec![ix], "pause");
+    refresh(&mut env);
+    let ix = deposit_ix(&lp, 10 * USDC, 0);
+    expect_code(send(&mut env, vec![ix]), UnwickedError::Paused);
+    let ix = withdraw_ix(&lp, 20 * USDC, 0);
+    send_ok(&mut env, vec![ix], "withdraw while paused");
+    let ix = set_paused_ix(&env, false);
+    send_ok(&mut env, vec![ix], "unpause");
+    let ix = deposit_ix(&lp, 10 * USDC, 0);
+    send_ok(&mut env, vec![ix], "deposit after unpause");
 }

@@ -14,6 +14,9 @@ pub const POS_SEED: &[u8] = b"pos";
 pub const MARK_FRESH_SLOTS: u64 = 50;
 pub const CACHE_FRESH_SLOTS: u64 = 150;
 pub const NAV_FRESH_SLOTS: u64 = 150;
+/// Deposits and withdrawals need a NAV this recent (refresh in the same
+/// transaction in practice); sales keep `nav_fresh_slots`.
+pub const DEPOSIT_NAV_FRESH_SLOTS: u64 = 2;
 /// Risk params older than this (seconds) block sales.
 pub const PARAMS_STALE_SECS: i64 = 10_800;
 
@@ -28,6 +31,9 @@ pub const MAX_FUNDING_PPM_PER_HOUR: u64 = 500;
 
 // Capacity
 pub const MAX_LIVE_SERIES: usize = 4;
+/// Live series across all markets. `refresh_nav` passes every one of them in
+/// a single transaction (64 account locks on mainnet).
+pub const MAX_TOTAL_LIVE_SERIES: u16 = 32;
 pub const MAX_MARKETS: usize = 12;
 pub const MAX_STRIKE_SLOTS: usize = 16;
 pub const STRIKE_IDX_MAX: i16 = 200;

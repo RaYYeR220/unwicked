@@ -118,6 +118,7 @@ pub fn handle_init_config(ctx: Context<InitConfig>, p: InitConfigParams) -> Resu
     c.stress_cap_bps = p.stress_cap_bps;
     c.markets = [Pubkey::default(); MAX_MARKETS];
     c.market_count = 0;
+    c.total_live_series = 0;
     c.bump = ctx.bumps.config;
     emit!(ConfigInitialized {
         admin: c.admin,
@@ -130,9 +131,9 @@ pub fn handle_init_vault(ctx: Context<InitVault>) -> Result<()> {
     let v = &mut ctx.accounts.vault;
     v.usdc = ctx.accounts.vault_usdc.key();
     v.share_mint = ctx.accounts.share_mint.key();
-    v.total_shares = 0;
     v.nav_usdc = 0;
     v.nav_slot = 0;
+    v.nav_min_cache_slot = 0;
     v.pending_payouts = 0;
     v.stress_loss_usdc = 0;
     v.hedger_bump = Pubkey::find_program_address(&[HEDGER_SEED], &crate::ID).1;
@@ -235,6 +236,14 @@ pub fn handle_update_market(ctx: Context<UpdateMarket>, a: UpdateMarketArgs) -> 
         a.sigma_max_ppm,
     )?;
     let m = &mut ctx.accounts.market;
+    // the hedge's subaccount can't move under live series or an open hedge
+    if a.isolated_sub != m.isolated_sub {
+        let live = m.live_series.iter().any(|k| *k != Pubkey::default());
+        require!(
+            !live && m.hedge_base_lots == 0,
+            UnwickedError::ParamOutOfBounds
+        );
+    }
     // keep the stored sigma inside the new bounds
     require!(
         m.vol.sigma_atm_ppm >= a.sigma_min_ppm && m.vol.sigma_atm_ppm <= a.sigma_max_ppm,

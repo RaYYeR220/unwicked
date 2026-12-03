@@ -23,7 +23,7 @@ use phoenix_rise_litesvm_test::{
 };
 use std::sync::Once;
 use unwicked::constants::*;
-use unwicked::ix::admin::{AddMarketArgs, InitConfigParams};
+use unwicked::ix::admin::{AddMarketArgs, InitConfigParams, UpdateMarketArgs};
 use unwicked::math::bs::VolParams;
 use unwicked::phoenix::read::{parse_map_entry, MAP_SLOTS_USED_OFFSET};
 
@@ -724,6 +724,8 @@ pub fn refresh_nav_ix_with(
         vault: pda(&[VAULT_SEED]),
         vault_usdc: pda(&[VAULT_USDC_SEED]),
         trader_account: env.trader,
+        hedger_usdc: env.hedger_usdc,
+        hedger_collateral: env.hedger_collateral,
         perp_asset_map: addr(&a.perp_asset_map),
         global_config: addr(&a.global_config),
         phoenix_program: PHOENIX,
@@ -880,4 +882,81 @@ pub fn expect_code(
             e.meta.logs.join("\n")
         ),
     }
+}
+
+/// Overwrite the balance of an SPL token account (tests only).
+pub fn set_token_amount(env: &mut Env, account: &Pubkey, amount: u64) {
+    let mut acc = env.ctx.svm.get_account(account).unwrap();
+    acc.data[64..72].copy_from_slice(&amount.to_le_bytes());
+    env.ctx.svm.set_account(*account, acc).unwrap();
+}
+
+/// `update_market` with the market's current knobs, changed by `edit`.
+pub fn update_market_ix(
+    env: &Env,
+    symbol: &str,
+    edit: impl FnOnce(&mut UpdateMarketArgs),
+) -> Instruction {
+    let m: unwicked::state::Market = load_acct(env, &market_pda(symbol));
+    let mut args = UpdateMarketArgs {
+        isolated_sub: m.isolated_sub,
+        hedge_band_usdc: m.hedge_band_usdc,
+        max_hedge_step_lots: m.max_hedge_step_lots,
+        slippage_bps: m.slippage_bps,
+        max_lev: m.max_lev,
+        spacing_bps: m.spacing_bps,
+        gap_bps: m.gap_bps,
+        max_open_notional_usdc: m.max_open_notional_usdc,
+        sigma_min_ppm: m.sigma_min_ppm,
+        sigma_max_ppm: m.sigma_max_ppm,
+    };
+    edit(&mut args);
+    Instruction {
+        program_id: unwicked::ID,
+        accounts: unwicked::accounts::UpdateMarket {
+            admin: env.admin,
+            config: pda(&[CONFIG_SEED]),
+            market: market_pda(symbol),
+        }
+        .to_account_metas(None),
+        data: unwicked::instruction::UpdateMarket { args }.data(),
+    }
+}
+
+pub fn set_paused_ix(env: &Env, paused: bool) -> Instruction {
+    Instruction {
+        program_id: unwicked::ID,
+        accounts: unwicked::accounts::SetPaused {
+            admin: env.admin,
+            config: pda(&[CONFIG_SEED]),
+        }
+        .to_account_metas(None),
+        data: unwicked::instruction::SetPaused { paused }.data(),
+    }
+}
+
+/// Token-2022 `Burn` of `amount` from `account`, signed by its owner.
+pub fn token2022_burn_ix(
+    account: &Pubkey,
+    mint: &Pubkey,
+    owner: &Pubkey,
+    amount: u64,
+) -> Instruction {
+    let mut data = vec![8u8];
+    data.extend_from_slice(&amount.to_le_bytes());
+    Instruction {
+        program_id: anchor_spl::token_2022::ID,
+        accounts: vec![
+            AccountMeta::new(*account, false),
+            AccountMeta::new(*mint, false),
+            AccountMeta::new_readonly(*owner, true),
+        ],
+        data,
+    }
+}
+
+/// Share supply of the vault's Token-2022 share mint.
+pub fn share_supply(env: &Env) -> u64 {
+    let d = env.ctx.account_data(&pda(&[SHARE_MINT_SEED]));
+    u64::from_le_bytes(d[36..44].try_into().unwrap())
 }
