@@ -1,0 +1,1940 @@
+{
+ "markets": {
+  "BTC": {
+   "markets": [
+    "BTC"
+   ],
+   "n_positions": 33432,
+   "L5_long": {
+    "perp": {
+     "n": 33432,
+     "liq_rate_pct": 1.3071308925580283,
+     "liq_then_close_beyond_liq_price_in_favour_pct": 86.04118993135012,
+     "liq_then_close_in_profit_vs_entry_pct": 3.6613272311212817,
+     "wick_loss_rate_pct_of_all": 1.1246709739172052,
+     "mean_loss_pct_of_margin": 10.651931759049557,
+     "p95_loss_pct_of_margin": 47.77258003949084,
+     "mean_pnl_pct_of_margin": 2.6934858830012693,
+     "mean_loss_pct_given_liquidated": 93.92499999999997
+    },
+    "stop_loss": {
+     "n": 33432,
+     "stop_rate_pct": 0.9272553242402488,
+     "stopped_then_close_beyond_stop_in_favour_pct": 87.74193548387098,
+     "stopped_then_close_in_profit_vs_entry_pct": 0.0,
+     "wick_loss_rate_pct_of_all": 0.8135917683656377,
+     "mean_loss_pct_of_margin": 10.58891671789874,
+     "p95_loss_pct_of_margin": 47.34213287497924,
+     "mean_pnl_pct_of_margin": 2.757839119880108,
+     "mean_loss_pct_given_stopped": 100.35
+    },
+    "unwicked": {
+     "n": 33432,
+     "liquidation_rate_pct": 0.0,
+     "floor_touched_intrahold_rate_pct": 0.9272553242402488,
+     "touched_then_close_beyond_floor_in_favour_pct": 87.74193548387098,
+     "touched_then_close_in_profit_vs_entry_pct": 0.0,
+     "mean_loss_pct_of_margin": 10.236471129898858,
+     "p95_loss_pct_of_margin": 46.40832134502229,
+     "max_loss_pct_of_margin": 100.27716482060892,
+     "mean_pnl_pct_of_margin": 3.14442989159618,
+     "mean_all_in_cost_pct_of_margin": 100.28400704288694,
+     "mean_fee_over_intrinsic_pct_of_margin": 0.2840070428869348,
+     "mean_payoff_pct_of_margin": 103.42843693448312
+    }
+   },
+   "L5_short": {
+    "perp": {
+     "n": 33432,
+     "liq_rate_pct": 2.4078726968174204,
+     "liq_then_close_beyond_liq_price_in_favour_pct": 32.422360248447205,
+     "liq_then_close_in_profit_vs_entry_pct": 0.0,
+     "wick_loss_rate_pct_of_all": 0.780689160086145,
+     "mean_loss_pct_of_margin": 13.448997185644156,
+     "p95_loss_pct_of_margin": 60.18504328439092,
+     "mean_pnl_pct_of_margin": -3.503364295049168,
+     "mean_loss_pct_given_liquidated": 93.92499999999997
+    },
+    "stop_loss": {
+     "n": 33432,
+     "stop_rate_pct": 2.042952859535774,
+     "stopped_then_close_beyond_stop_in_favour_pct": 36.896046852122986,
+     "stopped_then_close_in_profit_vs_entry_pct": 0.0,
+     "wick_loss_rate_pct_of_all": 0.7537688442211055,
+     "mean_loss_pct_of_margin": 13.508088075915314,
+     "p95_loss_pct_of_margin": 59.749368760945714,
+     "mean_pnl_pct_of_margin": -3.5624551853203243,
+     "mean_loss_pct_given_stopped": 100.34999999999998
+    },
+    "unwicked": {
+     "n": 33432,
+     "liquidation_rate_pct": 0.0,
+     "floor_touched_intrahold_rate_pct": 2.042952859535774,
+     "touched_then_close_beyond_floor_in_favour_pct": 36.896046852122986,
+     "touched_then_close_in_profit_vs_entry_pct": 0.0,
+     "mean_loss_pct_of_margin": 13.434523952394862,
+     "p95_loss_pct_of_margin": 59.41380252179461,
+     "max_loss_pct_of_margin": 100.46903581494489,
+     "mean_pnl_pct_of_margin": -3.5091589649721615,
+     "mean_all_in_cost_pct_of_margin": 100.39219908226976,
+     "mean_fee_over_intrinsic_pct_of_margin": 0.3921990822697635,
+     "mean_payoff_pct_of_margin": 96.8830401172976
+    }
+   },
+   "L10_long": {
+    "perp": {
+     "n": 33432,
+     "liq_rate_pct": 13.851998085666429,
+     "liq_then_close_beyond_liq_price_in_favour_pct": 59.33923558626647,
+     "liq_then_close_in_profit_vs_entry_pct": 7.017922694882314,
+     "wick_loss_rate_pct_of_all": 8.219669777458723,
+     "mean_loss_pct_of_margin": 21.813113621162014,
+     "p95_loss_pct_of_margin": 87.85,
+     "mean_pnl_pct_of_margin": 4.4281529912633015,
+     "mean_loss_pct_given_liquidated": 87.85000000000001
+    },
+    "stop_loss": {
+     "n": 33432,
+     "stop_rate_pct": 10.953577410863844,
+     "stopped_then_close_beyond_stop_in_favour_pct": 61.79683233205898,
+     "stopped_then_close_in_profit_vs_entry_pct": 6.089568541780448,
+     "wick_loss_rate_pct_of_all": 6.7689638669538175,
+     "mean_loss_pct_of_margin": 22.18514905189811,
+     "p95_loss_pct_of_margin": 100.69999999999999,
+     "mean_pnl_pct_of_margin": 4.199508029503296,
+     "mean_loss_pct_given_stopped": 100.69999999999999
+    },
+    "unwicked": {
+     "n": 33432,
+     "liquidation_rate_pct": 0.0,
+     "floor_touched_intrahold_rate_pct": 10.953577410863844,
+     "touched_then_close_beyond_floor_in_favour_pct": 61.79683233205898,
+     "touched_then_close_in_profit_vs_entry_pct": 6.089568541780448,
+     "mean_loss_pct_of_margin": 20.34654947854344,
+     "p95_loss_pct_of_margin": 95.33173043807423,
+     "max_loss_pct_of_margin": 108.91795887765916,
+     "mean_pnl_pct_of_margin": 5.339875977386976,
+     "mean_all_in_cost_pct_of_margin": 102.69257052643364,
+     "mean_fee_over_intrinsic_pct_of_margin": 2.6925705264336193,
+     "mean_payoff_pct_of_margin": 108.03244650382058
+    }
+   },
+   "L10_short": {
+    "perp": {
+     "n": 33432,
+     "liq_rate_pct": 17.417444364680545,
+     "liq_then_close_beyond_liq_price_in_favour_pct": 43.48274085522926,
+     "liq_then_close_in_profit_vs_entry_pct": 2.3183925811437405,
+     "wick_loss_rate_pct_of_all": 7.5735821966977745,
+     "mean_loss_pct_of_margin": 24.673017174703958,
+     "p95_loss_pct_of_margin": 87.85,
+     "mean_pnl_pct_of_margin": -4.868069825876015,
+     "mean_loss_pct_given_liquidated": 87.85000000000001
+    },
+    "stop_loss": {
+     "n": 33432,
+     "stop_rate_pct": 12.670495333811918,
+     "stopped_then_close_beyond_stop_in_favour_pct": 40.769593956562794,
+     "stopped_then_close_in_profit_vs_entry_pct": 2.1954674220963173,
+     "wick_loss_rate_pct_of_all": 5.165709499880354,
+     "mean_loss_pct_of_margin": 25.066162942557305,
+     "p95_loss_pct_of_margin": 100.7000000000001,
+     "mean_pnl_pct_of_margin": -5.241911009692048,
+     "mean_loss_pct_given_stopped": 100.70000000000007
+    },
+    "unwicked": {
+     "n": 33432,
+     "liquidation_rate_pct": 0.0,
+     "floor_touched_intrahold_rate_pct": 12.670495333811918,
+     "touched_then_close_beyond_floor_in_favour_pct": 40.769593956562794,
+     "touched_then_close_in_profit_vs_entry_pct": 2.1954674220963173,
+     "mean_loss_pct_of_margin": 25.21128790635501,
+     "p95_loss_pct_of_margin": 102.23719158042708,
+     "max_loss_pct_of_margin": 111.21313803910755,
+     "mean_pnl_pct_of_margin": -6.646772064779529,
+     "mean_all_in_cost_pct_of_margin": 103.67961994745659,
+     "mean_fee_over_intrinsic_pct_of_margin": 3.6796199474565827,
+     "mean_payoff_pct_of_margin": 97.03284788267706
+    }
+   },
+   "L20_long": {
+    "perp": {
+     "n": 33432,
+     "liq_rate_pct": 48.16941852117731,
+     "liq_then_close_beyond_liq_price_in_favour_pct": 56.61326378539493,
+     "liq_then_close_in_profit_vs_entry_pct": 21.795827123695975,
+     "wick_loss_rate_pct_of_all": 27.270279971284992,
+     "mean_loss_pct_of_margin": 39.001134432274995,
+     "p95_loss_pct_of_margin": 75.7,
+     "mean_pnl_pct_of_margin": 6.987027550625754,
+     "mean_loss_pct_given_liquidated": 75.70000000000002
+    },
+    "stop_loss": {
+     "n": 33432,
+     "stop_rate_pct": 35.47499401770759,
+     "stopped_then_close_beyond_stop_in_favour_pct": 57.13322091062395,
+     "stopped_then_close_in_profit_vs_entry_pct": 16.231028667790895,
+     "wick_loss_rate_pct_of_all": 20.268006700167504,
+     "mean_loss_pct_of_margin": 42.19522865225579,
+     "p95_loss_pct_of_margin": 101.4000000000002,
+     "mean_pnl_pct_of_margin": 7.211903807563293,
+     "mean_loss_pct_given_stopped": 101.40000000000008
+    },
+    "unwicked": {
+     "n": 33432,
+     "liquidation_rate_pct": 0.0,
+     "floor_touched_intrahold_rate_pct": 35.47499401770759,
+     "touched_then_close_beyond_floor_in_favour_pct": 57.13322091062395,
+     "touched_then_close_in_profit_vs_entry_pct": 16.231028667790895,
+     "mean_loss_pct_of_margin": 39.817452815337504,
+     "p95_loss_pct_of_margin": 124.0767924237492,
+     "max_loss_pct_of_margin": 145.4402401244917,
+     "mean_pnl_pct_of_margin": 5.033020454138488,
+     "mean_all_in_cost_pct_of_margin": 119.34919102597404,
+     "mean_fee_over_intrinsic_pct_of_margin": 19.34919102597405,
+     "mean_payoff_pct_of_margin": 124.38221148011255
+    }
+   },
+   "L20_short": {
+    "perp": {
+     "n": 33432,
+     "liq_rate_pct": 49.647044747547255,
+     "liq_then_close_beyond_liq_price_in_favour_pct": 49.15652488251597,
+     "liq_then_close_in_profit_vs_entry_pct": 17.080371129051695,
+     "wick_loss_rate_pct_of_all": 24.404761904761905,
+     "mean_loss_pct_of_margin": 40.264103918065295,
+     "p95_loss_pct_of_margin": 75.7,
+     "mean_pnl_pct_of_margin": -4.842614834495502,
+     "mean_loss_pct_given_liquidated": 75.7
+    },
+    "stop_loss": {
+     "n": 33432,
+     "stop_rate_pct": 37.78715003589375,
+     "stopped_then_close_beyond_stop_in_favour_pct": 48.25457136072192,
+     "stopped_then_close_in_profit_vs_entry_pct": 11.232486345286155,
+     "wick_loss_rate_pct_of_all": 18.23402727925341,
+     "mean_loss_pct_of_margin": 44.51091126896642,
+     "p95_loss_pct_of_margin": 101.4000000000002,
+     "mean_pnl_pct_of_margin": -6.684079899857329,
+     "mean_loss_pct_given_stopped": 101.40000000000009
+    },
+    "unwicked": {
+     "n": 33432,
+     "liquidation_rate_pct": 0.0,
+     "floor_touched_intrahold_rate_pct": 37.78715003589375,
+     "touched_then_close_beyond_floor_in_favour_pct": 48.25457136072192,
+     "touched_then_close_in_profit_vs_entry_pct": 11.232486345286155,
+     "mean_loss_pct_of_margin": 46.031452709720455,
+     "p95_loss_pct_of_margin": 129.52070846991424,
+     "max_loss_pct_of_margin": 147.83762129987176,
+     "mean_pnl_pct_of_margin": -14.608381956538215,
+     "mean_all_in_cost_pct_of_margin": 121.50449655177951,
+     "mean_fee_over_intrinsic_pct_of_margin": 21.504496551779514,
+     "mean_payoff_pct_of_margin": 106.89611459524131
+    }
+   },
+   "data": {
+    "rows": 34320,
+    "first": "2023-01-01 00:00:00",
+    "last": "2026-11-30 23:00:00",
+    "filled_missing_hours": 1,
+    "max_lev_tier": 40,
+    "grid_bps": 50,
+    "skew": 0.25,
+    "price_source": "Binance spot 1h OHLC"
+   }
+  },
+  "ETH": {
+   "markets": [
+    "ETH"
+   ],
+   "n_positions": 33432,
+   "L5_long": {
+    "perp": {
+     "n": 33432,
+     "liq_rate_pct": 5.832735104091888,
+     "liq_then_close_beyond_liq_price_in_favour_pct": 75.07692307692308,
+     "liq_then_close_in_profit_vs_entry_pct": 0.0,
+     "wick_loss_rate_pct_of_all": 4.379038047379756,
+     "mean_loss_pct_of_margin": 15.673109693792124,
+     "p95_loss_pct_of_margin": 90.17500000000001,
+     "mean_pnl_pct_of_margin": 0.7976788362630315,
+     "mean_loss_pct_given_liquidated": 90.175
+    },
+    "stop_loss": {
+     "n": 33432,
+     "stop_rate_pct": 4.582435989471166,
+     "stopped_then_close_beyond_stop_in_favour_pct": 77.15404699738903,
+     "stopped_then_close_in_profit_vs_entry_pct": 0.0,
+     "wick_loss_rate_pct_of_all": 3.535534816941852,
+     "mean_loss_pct_of_margin": 15.835480153919411,
+     "p95_loss_pct_of_margin": 77.60508462101855,
+     "mean_pnl_pct_of_margin": 0.6353083761357416,
+     "mean_loss_pct_given_stopped": 100.34999999999997
+    },
+    "unwicked": {
+     "n": 33432,
+     "liquidation_rate_pct": 0.0,
+     "floor_touched_intrahold_rate_pct": 4.582435989471166,
+     "touched_then_close_beyond_floor_in_favour_pct": 77.15404699738903,
+     "touched_then_close_in_profit_vs_entry_pct": 0.0,
+     "mean_loss_pct_of_margin": 14.774563912760582,
+     "p95_loss_pct_of_margin": 64.16243120471448,
+     "max_loss_pct_of_margin": 102.37424591198719,
+     "mean_pnl_pct_of_margin": 1.6292217040148473,
+     "mean_all_in_cost_pct_of_margin": 100.4905233305814,
+     "mean_fee_over_intrinsic_pct_of_margin": 0.4905233305813963,
+     "mean_payoff_pct_of_margin": 102.11974503459625
+    }
+   },
+   "L5_short": {
+    "perp": {
+     "n": 33432,
+     "liq_rate_pct": 4.773869346733668,
+     "liq_then_close_beyond_liq_price_in_favour_pct": 34.962406015037594,
+     "liq_then_close_in_profit_vs_entry_pct": 0.0,
+     "wick_loss_rate_pct_of_all": 1.669059583632448,
+     "mean_loss_pct_of_margin": 15.810768031312241,
+     "p95_loss_pct_of_margin": 79.4904598164648,
+     "mean_pnl_pct_of_margin": -1.2402940308490389,
+     "mean_loss_pct_given_liquidated": 90.175
+    },
+    "stop_loss": {
+     "n": 33432,
+     "stop_rate_pct": 3.6432160804020097,
+     "stopped_then_close_beyond_stop_in_favour_pct": 27.339901477832512,
+     "stopped_then_close_in_profit_vs_entry_pct": 0.0,
+     "wick_loss_rate_pct_of_all": 0.9960516870064609,
+     "mean_loss_pct_of_margin": 15.978529915831134,
+     "p95_loss_pct_of_margin": 74.28717314591924,
+     "mean_pnl_pct_of_margin": -1.4080559153679302,
+     "mean_loss_pct_given_stopped": 100.34999999999998
+    },
+    "unwicked": {
+     "n": 33432,
+     "liquidation_rate_pct": 0.0,
+     "floor_touched_intrahold_rate_pct": 3.6432160804020097,
+     "touched_then_close_beyond_floor_in_favour_pct": 27.339901477832512,
+     "touched_then_close_in_profit_vs_entry_pct": 0.0,
+     "mean_loss_pct_of_margin": 16.106549678077776,
+     "p95_loss_pct_of_margin": 73.03935897102453,
+     "max_loss_pct_of_margin": 102.81910220791927,
+     "mean_pnl_pct_of_margin": -1.8328962511070732,
+     "mean_all_in_cost_pct_of_margin": 100.95557212449621,
+     "mean_fee_over_intrinsic_pct_of_margin": 0.9555721244962326,
+     "mean_payoff_pct_of_margin": 99.12267587338916
+    }
+   },
+   "L10_long": {
+    "perp": {
+     "n": 33432,
+     "liq_rate_pct": 29.382029193586984,
+     "liq_then_close_beyond_liq_price_in_favour_pct": 53.65977807187213,
+     "liq_then_close_in_profit_vs_entry_pct": 9.630459126539753,
+     "wick_loss_rate_pct_of_all": 15.766331658291458,
+     "mean_loss_pct_of_margin": 29.539584941275404,
+     "p95_loss_pct_of_margin": 80.35,
+     "mean_pnl_pct_of_margin": 2.313299797565625,
+     "mean_loss_pct_given_liquidated": 80.35000000000001
+    },
+    "stop_loss": {
+     "n": 33432,
+     "stop_rate_pct": 21.326872457525724,
+     "stopped_then_close_beyond_stop_in_favour_pct": 56.05890603085554,
+     "stopped_then_close_in_profit_vs_entry_pct": 6.437587657784011,
+     "wick_loss_rate_pct_of_all": 11.955611390284757,
+     "mean_loss_pct_of_margin": 30.820055444508274,
+     "p95_loss_pct_of_margin": 100.70000000000002,
+     "mean_pnl_pct_of_margin": 1.5898893413612214,
+     "mean_loss_pct_given_stopped": 100.69999999999997
+    },
+    "unwicked": {
+     "n": 33432,
+     "liquidation_rate_pct": 0.0,
+     "floor_touched_intrahold_rate_pct": 21.326872457525724,
+     "touched_then_close_beyond_floor_in_favour_pct": 56.05890603085554,
+     "touched_then_close_in_profit_vs_entry_pct": 6.437587657784011,
+     "mean_loss_pct_of_margin": 28.73425812340477,
+     "p95_loss_pct_of_margin": 107.78666934244208,
+     "max_loss_pct_of_margin": 124.29407771585086,
+     "mean_pnl_pct_of_margin": 1.5378010870359795,
+     "mean_all_in_cost_pct_of_margin": 106.34543857687741,
+     "mean_fee_over_intrinsic_pct_of_margin": 6.345438576877431,
+     "mean_payoff_pct_of_margin": 107.8832396639134
+    }
+   },
+   "L10_short": {
+    "perp": {
+     "n": 33432,
+     "liq_rate_pct": 30.572505384063177,
+     "liq_then_close_beyond_liq_price_in_favour_pct": 51.893161138831815,
+     "liq_then_close_in_profit_vs_entry_pct": 8.766265531748362,
+     "wick_loss_rate_pct_of_all": 15.865039483129936,
+     "mean_loss_pct_of_margin": 30.135069756000874,
+     "p95_loss_pct_of_margin": 80.35,
+     "mean_pnl_pct_of_margin": -2.018957825761194,
+     "mean_loss_pct_given_liquidated": 80.35000000000001
+    },
+    "stop_loss": {
+     "n": 33432,
+     "stop_rate_pct": 21.48839435271596,
+     "stopped_then_close_beyond_stop_in_favour_pct": 50.66815144766147,
+     "stopped_then_close_in_profit_vs_entry_pct": 4.287305122494432,
+     "wick_loss_rate_pct_of_all": 10.887772194304858,
+     "mean_loss_pct_of_margin": 30.937070546438395,
+     "p95_loss_pct_of_margin": 100.70000000000012,
+     "mean_pnl_pct_of_margin": -2.158993548663951,
+     "mean_loss_pct_given_stopped": 100.70000000000007
+    },
+    "unwicked": {
+     "n": 33432,
+     "liquidation_rate_pct": 0.0,
+     "floor_touched_intrahold_rate_pct": 21.48839435271596,
+     "touched_then_close_beyond_floor_in_favour_pct": 50.66815144766147,
+     "touched_then_close_in_profit_vs_entry_pct": 4.287305122494432,
+     "mean_loss_pct_of_margin": 30.391522775269998,
+     "p95_loss_pct_of_margin": 107.24218552706074,
+     "max_loss_pct_of_margin": 123.58058727264718,
+     "mean_pnl_pct_of_margin": -4.768763922795135,
+     "mean_all_in_cost_pct_of_margin": 108.34816973811434,
+     "mean_fee_over_intrinsic_pct_of_margin": 8.348169738114349,
+     "mean_payoff_pct_of_margin": 103.57940581531922
+    }
+   },
+   "L20_long": {
+    "perp": {
+     "n": 33432,
+     "liq_rate_pct": 66.41840153146686,
+     "liq_then_close_beyond_liq_price_in_favour_pct": 52.18194100427832,
+     "liq_then_close_in_profit_vs_entry_pct": 28.984462958793067,
+     "wick_loss_rate_pct_of_all": 34.658411103134725,
+     "mean_loss_pct_of_margin": 40.91150550824162,
+     "p95_loss_pct_of_margin": 60.699999999999996,
+     "mean_pnl_pct_of_margin": 5.828464086826684,
+     "mean_loss_pct_given_liquidated": 60.7
+    },
+    "stop_loss": {
+     "n": 33432,
+     "stop_rate_pct": 47.33488872936109,
+     "stopped_then_close_beyond_stop_in_favour_pct": 50.91943127962085,
+     "stopped_then_close_in_profit_vs_entry_pct": 17.61137440758294,
+     "wick_loss_rate_pct_of_all": 24.102656137832017,
+     "mean_loss_pct_of_margin": 51.61172963158308,
+     "p95_loss_pct_of_margin": 101.4000000000002,
+     "mean_pnl_pct_of_margin": 6.934876490721469,
+     "mean_loss_pct_given_stopped": 101.40000000000009
+    },
+    "unwicked": {
+     "n": 33432,
+     "liquidation_rate_pct": 0.0,
+     "floor_touched_intrahold_rate_pct": 47.33488872936109,
+     "touched_then_close_beyond_floor_in_favour_pct": 50.91943127962085,
+     "touched_then_close_in_profit_vs_entry_pct": 17.61137440758294,
+     "mean_loss_pct_of_margin": 54.34285623449382,
+     "p95_loss_pct_of_margin": 147.45229913459053,
+     "max_loss_pct_of_margin": 186.18114647243823,
+     "mean_pnl_pct_of_margin": -2.6811865252681875,
+     "mean_all_in_cost_pct_of_margin": 133.87297709801197,
+     "mean_fee_over_intrinsic_pct_of_margin": 33.87297709801196,
+     "mean_payoff_pct_of_margin": 131.19179057274377
+    }
+   },
+   "L20_short": {
+    "perp": {
+     "n": 33432,
+     "liq_rate_pct": 66.37951663077291,
+     "liq_then_close_beyond_liq_price_in_favour_pct": 51.554614275414565,
+     "liq_then_close_in_profit_vs_entry_pct": 29.55118961788032,
+     "wick_loss_rate_pct_of_all": 34.221703756879634,
+     "mean_loss_pct_of_margin": 40.80826127028365,
+     "p95_loss_pct_of_margin": 60.699999999999996,
+     "mean_pnl_pct_of_margin": -0.4039274215327611,
+     "mean_loss_pct_given_liquidated": 60.7
+    },
+    "stop_loss": {
+     "n": 33432,
+     "stop_rate_pct": 50.0897343862168,
+     "stopped_then_close_beyond_stop_in_favour_pct": 52.549862653768066,
+     "stopped_then_close_in_profit_vs_entry_pct": 19.091126239101875,
+     "wick_loss_rate_pct_of_all": 26.32208662359416,
+     "mean_loss_pct_of_margin": 53.657983473818376,
+     "p95_loss_pct_of_margin": 101.40000000000022,
+     "mean_pnl_pct_of_margin": -3.1433622902528593,
+     "mean_loss_pct_given_stopped": 101.40000000000009
+    },
+    "unwicked": {
+     "n": 33432,
+     "liquidation_rate_pct": 0.0,
+     "floor_touched_intrahold_rate_pct": 50.0897343862168,
+     "touched_then_close_beyond_floor_in_favour_pct": 52.549862653768066,
+     "touched_then_close_in_profit_vs_entry_pct": 19.091126239101875,
+     "mean_loss_pct_of_margin": 56.299058603958905,
+     "p95_loss_pct_of_margin": 151.42617512511063,
+     "max_loss_pct_of_margin": 180.04159150229933,
+     "mean_pnl_pct_of_margin": -13.468208493496158,
+     "mean_all_in_cost_pct_of_margin": 137.1144044158499,
+     "mean_fee_over_intrinsic_pct_of_margin": 37.114404415849904,
+     "mean_payoff_pct_of_margin": 123.64619592235375
+    }
+   },
+   "data": {
+    "rows": 34320,
+    "first": "2023-01-01 00:00:00",
+    "last": "2026-11-30 23:00:00",
+    "filled_missing_hours": 1,
+    "max_lev_tier": 25,
+    "grid_bps": 50,
+    "skew": 0.25,
+    "price_source": "Binance spot 1h OHLC"
+   }
+  },
+  "SOL": {
+   "markets": [
+    "SOL"
+   ],
+   "n_positions": 33432,
+   "L5_long": {
+    "perp": {
+     "n": 33432,
+     "liq_rate_pct": 9.966499162479062,
+     "liq_then_close_beyond_liq_price_in_favour_pct": 70.61824729891957,
+     "liq_then_close_in_profit_vs_entry_pct": 7.713085234093637,
+     "wick_loss_rate_pct_of_all": 7.038167025604211,
+     "mean_loss_pct_of_margin": 20.735758052302387,
+     "p95_loss_pct_of_margin": 90.17500000000001,
+     "mean_pnl_pct_of_margin": 3.5753906577937857,
+     "mean_loss_pct_given_liquidated": 90.175
+    },
+    "stop_loss": {
+     "n": 33432,
+     "stop_rate_pct": 7.199688920794449,
+     "stopped_then_close_beyond_stop_in_favour_pct": 71.91524719567927,
+     "stopped_then_close_in_profit_vs_entry_pct": 6.273369339426672,
+     "wick_loss_rate_pct_of_all": 5.177674084709261,
+     "mean_loss_pct_of_margin": 20.48052221870409,
+     "p95_loss_pct_of_margin": 100.34999999999997,
+     "mean_pnl_pct_of_margin": 4.005287084845333,
+     "mean_loss_pct_given_stopped": 100.34999999999998
+    },
+    "unwicked": {
+     "n": 33432,
+     "liquidation_rate_pct": 0.0,
+     "floor_touched_intrahold_rate_pct": 7.199688920794449,
+     "touched_then_close_beyond_floor_in_favour_pct": 71.91524719567927,
+     "touched_then_close_in_profit_vs_entry_pct": 6.273369339426672,
+     "mean_loss_pct_of_margin": 19.312821106904323,
+     "p95_loss_pct_of_margin": 80.52325011600735,
+     "max_loss_pct_of_margin": 106.28596696544254,
+     "mean_pnl_pct_of_margin": 4.748449774922552,
+     "mean_all_in_cost_pct_of_margin": 101.5850070938519,
+     "mean_fee_over_intrinsic_pct_of_margin": 1.5850070938519094,
+     "mean_payoff_pct_of_margin": 106.33345686877446
+    }
+   },
+   "L5_short": {
+    "perp": {
+     "n": 33432,
+     "liq_rate_pct": 13.857980378080882,
+     "liq_then_close_beyond_liq_price_in_favour_pct": 42.6505503993093,
+     "liq_then_close_in_profit_vs_entry_pct": 2.050507230736024,
+     "wick_loss_rate_pct_of_all": 5.91050490547978,
+     "mean_loss_pct_of_margin": 23.388337825291856,
+     "p95_loss_pct_of_margin": 90.17500000000001,
+     "mean_pnl_pct_of_margin": -4.723165174878585,
+     "mean_loss_pct_given_liquidated": 90.17500000000001
+    },
+    "stop_loss": {
+     "n": 33432,
+     "stop_rate_pct": 11.40524048815506,
+     "stopped_then_close_beyond_stop_in_favour_pct": 44.295830055074745,
+     "stopped_then_close_in_profit_vs_entry_pct": 2.1243115656963023,
+     "wick_loss_rate_pct_of_all": 5.0520459440057435,
+     "mean_loss_pct_of_margin": 23.916384481314573,
+     "p95_loss_pct_of_margin": 100.34999999999998,
+     "mean_pnl_pct_of_margin": -5.241192133159828,
+     "mean_loss_pct_given_stopped": 100.34999999999997
+    },
+    "unwicked": {
+     "n": 33432,
+     "liquidation_rate_pct": 0.0,
+     "floor_touched_intrahold_rate_pct": 11.40524048815506,
+     "touched_then_close_beyond_floor_in_favour_pct": 44.295830055074745,
+     "touched_then_close_in_profit_vs_entry_pct": 2.1243115656963023,
+     "mean_loss_pct_of_margin": 23.772778728573495,
+     "p95_loss_pct_of_margin": 101.33168867184384,
+     "max_loss_pct_of_margin": 110.5871082667203,
+     "mean_pnl_pct_of_margin": -6.440351314497591,
+     "mean_all_in_cost_pct_of_margin": 103.16425826593807,
+     "mean_fee_over_intrinsic_pct_of_margin": 3.164258265938078,
+     "mean_payoff_pct_of_margin": 96.72390695144048
+    }
+   },
+   "L10_long": {
+    "perp": {
+     "n": 33432,
+     "liq_rate_pct": 42.78236420196219,
+     "liq_then_close_beyond_liq_price_in_favour_pct": 55.12829476333636,
+     "liq_then_close_in_profit_vs_entry_pct": 15.744948612179263,
+     "wick_loss_rate_pct_of_all": 23.585187843981814,
+     "mean_loss_pct_of_margin": 38.43345635046299,
+     "p95_loss_pct_of_margin": 80.35,
+     "mean_pnl_pct_of_margin": 6.1173127713246895,
+     "mean_loss_pct_given_liquidated": 80.35000000000002
+    },
+    "stop_loss": {
+     "n": 33432,
+     "stop_rate_pct": 33.049174443646805,
+     "stopped_then_close_beyond_stop_in_favour_pct": 57.733731559417144,
+     "stopped_then_close_in_profit_vs_entry_pct": 11.376595166983437,
+     "wick_loss_rate_pct_of_all": 19.08052165589854,
+     "mean_loss_pct_of_margin": 40.65987086744929,
+     "p95_loss_pct_of_margin": 100.70000000000002,
+     "mean_pnl_pct_of_margin": 6.26667036071209,
+     "mean_loss_pct_given_stopped": 100.69999999999996
+    },
+    "unwicked": {
+     "n": 33432,
+     "liquidation_rate_pct": 0.0,
+     "floor_touched_intrahold_rate_pct": 33.049174443646805,
+     "touched_then_close_beyond_floor_in_favour_pct": 57.733731559417144,
+     "touched_then_close_in_profit_vs_entry_pct": 11.376595166983437,
+     "mean_loss_pct_of_margin": 38.63727332656215,
+     "p95_loss_pct_of_margin": 122.14652933916611,
+     "max_loss_pct_of_margin": 138.9309757106855,
+     "mean_pnl_pct_of_margin": 4.169845970286451,
+     "mean_all_in_cost_pct_of_margin": 114.91535673037698,
+     "mean_fee_over_intrinsic_pct_of_margin": 14.91535673037698,
+     "mean_payoff_pct_of_margin": 119.08520270066343
+    }
+   },
+   "L10_short": {
+    "perp": {
+     "n": 33432,
+     "liq_rate_pct": 44.379636276621206,
+     "liq_then_close_beyond_liq_price_in_favour_pct": 45.966165666913795,
+     "liq_then_close_in_profit_vs_entry_pct": 13.189997978027904,
+     "wick_loss_rate_pct_of_all": 20.399617133285474,
+     "mean_loss_pct_of_margin": 38.53658974306539,
+     "p95_loss_pct_of_margin": 80.35,
+     "mean_pnl_pct_of_margin": -3.5996635752721406,
+     "mean_loss_pct_given_liquidated": 80.35000000000001
+    },
+    "stop_loss": {
+     "n": 33432,
+     "stop_rate_pct": 35.63053362048337,
+     "stopped_then_close_beyond_stop_in_favour_pct": 47.06178643384822,
+     "stopped_then_close_in_profit_vs_entry_pct": 7.8240429818670245,
+     "wick_loss_rate_pct_of_all": 16.76836563771237,
+     "mean_loss_pct_of_margin": 41.56190096206913,
+     "p95_loss_pct_of_margin": 100.70000000000014,
+     "mean_pnl_pct_of_margin": -5.194430497327197,
+     "mean_loss_pct_given_stopped": 100.70000000000007
+    },
+    "unwicked": {
+     "n": 33432,
+     "liquidation_rate_pct": 0.0,
+     "floor_touched_intrahold_rate_pct": 35.63053362048337,
+     "touched_then_close_beyond_floor_in_favour_pct": 47.06178643384822,
+     "touched_then_close_in_profit_vs_entry_pct": 7.8240429818670245,
+     "mean_loss_pct_of_margin": 43.110635470237305,
+     "p95_loss_pct_of_margin": 126.59205805416285,
+     "max_loss_pct_of_margin": 148.02394038736776,
+     "mean_pnl_pct_of_margin": -13.83577324023346,
+     "mean_all_in_cost_pct_of_margin": 118.67747677509439,
+     "mean_fee_over_intrinsic_pct_of_margin": 18.6774767750944,
+     "mean_payoff_pct_of_margin": 104.84170353486093
+    }
+   },
+   "L20_long": {
+    "perp": {
+     "n": 33432,
+     "liq_rate_pct": 76.43275903326155,
+     "liq_then_close_beyond_liq_price_in_favour_pct": 50.397213634406924,
+     "liq_then_close_in_profit_vs_entry_pct": 35.28744178765702,
+     "wick_loss_rate_pct_of_all": 38.519980856664276,
+     "mean_loss_pct_of_margin": 46.615023578509714,
+     "p95_loss_pct_of_margin": 60.699999999999996,
+     "mean_pnl_pct_of_margin": 5.799677702907235,
+     "mean_loss_pct_given_liquidated": 60.7
+    },
+    "stop_loss": {
+     "n": 33432,
+     "stop_rate_pct": 61.94663795166308,
+     "stopped_then_close_beyond_stop_in_favour_pct": 52.41912119748914,
+     "stopped_then_close_in_profit_vs_entry_pct": 25.89570255915017,
+     "wick_loss_rate_pct_of_all": 32.47188322565207,
+     "mean_loss_pct_of_margin": 64.1764012709196,
+     "p95_loss_pct_of_margin": 101.40000000000022,
+     "mean_pnl_pct_of_margin": 9.119818112410766,
+     "mean_loss_pct_given_stopped": 101.40000000000009
+    },
+    "unwicked": {
+     "n": 33432,
+     "liquidation_rate_pct": 0.0,
+     "floor_touched_intrahold_rate_pct": 61.94663795166308,
+     "touched_then_close_beyond_floor_in_favour_pct": 52.41912119748914,
+     "touched_then_close_in_profit_vs_entry_pct": 25.89570255915017,
+     "mean_loss_pct_of_margin": 73.86008485853559,
+     "p95_loss_pct_of_margin": 197.82280929391544,
+     "max_loss_pct_of_margin": 223.63112553631132,
+     "mean_pnl_pct_of_margin": -0.6257278778435799,
+     "mean_all_in_cost_pct_of_margin": 159.831769542359,
+     "mean_fee_over_intrinsic_pct_of_margin": 59.831769542359005,
+     "mean_payoff_pct_of_margin": 159.20604166451545
+    }
+   },
+   "L20_short": {
+    "perp": {
+     "n": 33432,
+     "liq_rate_pct": 74.45561139028476,
+     "liq_then_close_beyond_liq_price_in_favour_pct": 48.13192993732926,
+     "liq_then_close_in_profit_vs_entry_pct": 34.94697091434999,
+     "wick_loss_rate_pct_of_all": 35.836922708782005,
+     "mean_loss_pct_of_margin": 45.41089387522179,
+     "p95_loss_pct_of_margin": 60.699999999999996,
+     "mean_pnl_pct_of_margin": -1.0745749284876083,
+     "mean_loss_pct_given_liquidated": 60.70000000000002
+    },
+    "stop_loss": {
+     "n": 33432,
+     "stop_rate_pct": 59.85283560660445,
+     "stopped_then_close_beyond_stop_in_favour_pct": 45.97701149425287,
+     "stopped_then_close_in_profit_vs_entry_pct": 24.087956021989005,
+     "wick_loss_rate_pct_of_all": 27.518545106484805,
+     "mean_loss_pct_of_margin": 61.95200307251656,
+     "p95_loss_pct_of_margin": 101.40000000000025,
+     "mean_pnl_pct_of_margin": -2.2007738619157546,
+     "mean_loss_pct_given_stopped": 101.40000000000009
+    },
+    "unwicked": {
+     "n": 33432,
+     "liquidation_rate_pct": 0.0,
+     "floor_touched_intrahold_rate_pct": 59.85283560660445,
+     "touched_then_close_beyond_floor_in_favour_pct": 45.97701149425287,
+     "touched_then_close_in_profit_vs_entry_pct": 24.087956021989005,
+     "mean_loss_pct_of_margin": 77.52721362209418,
+     "p95_loss_pct_of_margin": 193.31769522025516,
+     "max_loss_pct_of_margin": 233.14773087431328,
+     "mean_pnl_pct_of_margin": -29.672701265578265,
+     "mean_all_in_cost_pct_of_margin": 164.75472174367124,
+     "mean_fee_over_intrinsic_pct_of_margin": 64.75472174367127,
+     "mean_payoff_pct_of_margin": 135.082020478093
+    }
+   },
+   "data": {
+    "rows": 34320,
+    "first": "2023-01-01 00:00:00",
+    "last": "2026-11-30 23:00:00",
+    "filled_missing_hours": 1,
+    "max_lev_tier": 25,
+    "grid_bps": 50,
+    "skew": 0.25,
+    "price_source": "Binance spot 1h OHLC"
+   }
+  },
+  "NVDA": {
+   "markets": [
+    "NVDA"
+   ],
+   "n_positions": 8332,
+   "L5_long": {
+    "perp": {
+     "n": 8332,
+     "liq_rate_pct": 3.324531925108017,
+     "liq_then_close_beyond_liq_price_in_favour_pct": 72.56317689530685,
+     "liq_then_close_in_profit_vs_entry_pct": 9.386281588447654,
+     "wick_loss_rate_pct_of_all": 2.412385981757081,
+     "mean_loss_pct_of_margin": 12.209480931241599,
+     "p95_loss_pct_of_margin": 48.7284814144003,
+     "mean_pnl_pct_of_margin": -2.011737265170059,
+     "mean_loss_pct_given_liquidated": 87.675
+    },
+    "stop_loss": {
+     "n": 8332,
+     "stop_rate_pct": 2.2803648583773404,
+     "stopped_then_close_beyond_stop_in_favour_pct": 91.05263157894737,
+     "stopped_then_close_in_profit_vs_entry_pct": 8.947368421052632,
+     "wick_loss_rate_pct_of_all": 2.0763322131541044,
+     "mean_loss_pct_of_margin": 12.032026430213367,
+     "p95_loss_pct_of_margin": 44.96707305487303,
+     "mean_pnl_pct_of_margin": -1.8210559562844668,
+     "mean_loss_pct_given_stopped": 100.35
+    },
+    "unwicked": {
+     "n": 8332,
+     "liquidation_rate_pct": 0.0,
+     "floor_touched_intrahold_rate_pct": 2.2803648583773404,
+     "touched_then_close_beyond_floor_in_favour_pct": 91.05263157894737,
+     "touched_then_close_in_profit_vs_entry_pct": 8.947368421052632,
+     "mean_loss_pct_of_margin": 11.288037064738758,
+     "p95_loss_pct_of_margin": 43.349692432189684,
+     "max_loss_pct_of_margin": 100.35782922173975,
+     "mean_pnl_pct_of_margin": -0.9969902812250748,
+     "mean_all_in_cost_pct_of_margin": 100.27290588064497,
+     "mean_fee_over_intrinsic_pct_of_margin": 0.27290588064496335,
+     "mean_payoff_pct_of_margin": 99.27591559941989
+    }
+   },
+   "L5_short": {
+    "perp": {
+     "n": 8332,
+     "liq_rate_pct": 1.0441670667306768,
+     "liq_then_close_beyond_liq_price_in_favour_pct": 98.85057471264368,
+     "liq_then_close_in_profit_vs_entry_pct": 0.0,
+     "wick_loss_rate_pct_of_all": 1.0321651464234276,
+     "mean_loss_pct_of_margin": 10.873724955726244,
+     "p95_loss_pct_of_margin": 43.83310929312869,
+     "mean_pnl_pct_of_margin": 0.1178107341927615,
+     "mean_loss_pct_given_liquidated": 87.675
+    },
+    "stop_loss": {
+     "n": 8332,
+     "stop_rate_pct": 0.900144023043687,
+     "stopped_then_close_beyond_stop_in_favour_pct": 100.0,
+     "stopped_then_close_in_profit_vs_entry_pct": 0.0,
+     "wick_loss_rate_pct_of_all": 0.900144023043687,
+     "mean_loss_pct_of_margin": 10.918788668697312,
+     "p95_loss_pct_of_margin": 43.570685839498665,
+     "mean_pnl_pct_of_margin": 0.07274702122169649,
+     "mean_loss_pct_given_stopped": 100.35
+    },
+    "unwicked": {
+     "n": 8332,
+     "liquidation_rate_pct": 0.0,
+     "floor_touched_intrahold_rate_pct": 0.900144023043687,
+     "touched_then_close_beyond_floor_in_favour_pct": 100.0,
+     "touched_then_close_in_profit_vs_entry_pct": 0.0,
+     "mean_loss_pct_of_margin": 10.602921970720779,
+     "p95_loss_pct_of_margin": 43.29850891224438,
+     "max_loss_pct_of_margin": 97.1404023852684,
+     "mean_pnl_pct_of_margin": 0.41088302631912255,
+     "mean_all_in_cost_pct_of_margin": 100.32180886947282,
+     "mean_fee_over_intrinsic_pct_of_margin": 0.32180886947282183,
+     "mean_payoff_pct_of_margin": 100.73269189579194
+    }
+   },
+   "L10_long": {
+    "perp": {
+     "n": 8332,
+     "liq_rate_pct": 18.01488238118099,
+     "liq_then_close_beyond_liq_price_in_favour_pct": 56.295802798134574,
+     "liq_then_close_in_profit_vs_entry_pct": 5.796135909393738,
+     "wick_loss_rate_pct_of_all": 10.14162265962554,
+     "mean_loss_pct_of_margin": 22.589910811411034,
+     "p95_loss_pct_of_margin": 75.35,
+     "mean_pnl_pct_of_margin": -2.4636903342198737,
+     "mean_loss_pct_given_liquidated": 75.35000000000001
+    },
+    "stop_loss": {
+     "n": 8332,
+     "stop_rate_pct": 8.84541526644263,
+     "stopped_then_close_beyond_stop_in_favour_pct": 56.30936227951153,
+     "stopped_then_close_in_profit_vs_entry_pct": 7.191316146540028,
+     "wick_loss_rate_pct_of_all": 4.980796927508401,
+     "mean_loss_pct_of_margin": 22.881092614873893,
+     "p95_loss_pct_of_margin": 100.69999999999996,
+     "mean_pnl_pct_of_margin": -2.643362090939569,
+     "mean_loss_pct_given_stopped": 100.69999999999997
+    },
+    "unwicked": {
+     "n": 8332,
+     "liquidation_rate_pct": 0.0,
+     "floor_touched_intrahold_rate_pct": 8.84541526644263,
+     "touched_then_close_beyond_floor_in_favour_pct": 56.30936227951153,
+     "touched_then_close_in_profit_vs_entry_pct": 7.191316146540028,
+     "mean_loss_pct_of_margin": 21.327783853843282,
+     "p95_loss_pct_of_margin": 88.81434598970517,
+     "max_loss_pct_of_margin": 119.28853946929073,
+     "mean_pnl_pct_of_margin": -1.306562652062032,
+     "mean_all_in_cost_pct_of_margin": 101.64269976429689,
+     "mean_fee_over_intrinsic_pct_of_margin": 1.6426997642969152,
+     "mean_payoff_pct_of_margin": 100.33613711223488
+    }
+   },
+   "L10_short": {
+    "perp": {
+     "n": 8332,
+     "liq_rate_pct": 17.246759481517042,
+     "liq_then_close_beyond_liq_price_in_favour_pct": 59.2205984690327,
+     "liq_then_close_in_profit_vs_entry_pct": 9.324982602644399,
+     "wick_loss_rate_pct_of_all": 10.213634181469034,
+     "mean_loss_pct_of_margin": 22.72280700298186,
+     "p95_loss_pct_of_margin": 75.35,
+     "mean_pnl_pct_of_margin": -1.228414645118827,
+     "mean_loss_pct_given_liquidated": 75.35000000000002
+    },
+    "stop_loss": {
+     "n": 8332,
+     "stop_rate_pct": 7.057129140662506,
+     "stopped_then_close_beyond_stop_in_favour_pct": 51.53061224489795,
+     "stopped_then_close_in_profit_vs_entry_pct": 5.1020408163265305,
+     "wick_loss_rate_pct_of_all": 3.6365818530964953,
+     "mean_loss_pct_of_margin": 21.95882231325912,
+     "p95_loss_pct_of_margin": 100.70000000000003,
+     "mean_pnl_pct_of_margin": -0.04319242342257038,
+     "mean_loss_pct_given_stopped": 100.70000000000007
+    },
+    "unwicked": {
+     "n": 8332,
+     "liquidation_rate_pct": 0.0,
+     "floor_touched_intrahold_rate_pct": 7.057129140662506,
+     "touched_then_close_beyond_floor_in_favour_pct": 51.53061224489795,
+     "touched_then_close_in_profit_vs_entry_pct": 5.1020408163265305,
+     "mean_loss_pct_of_margin": 21.26535012783848,
+     "p95_loss_pct_of_margin": 88.09891788806729,
+     "max_loss_pct_of_margin": 113.10586791934183,
+     "mean_pnl_pct_of_margin": 0.05115311986600009,
+     "mean_all_in_cost_pct_of_margin": 102.24029446800522,
+     "mean_fee_over_intrinsic_pct_of_margin": 2.2402944680052275,
+     "mean_payoff_pct_of_margin": 102.2914475878712
+    }
+   },
+   "L20_long": {
+    "perp": {
+     "n": 8332,
+     "liq_rate_pct": 59.3254920787326,
+     "liq_then_close_beyond_liq_price_in_favour_pct": 46.36860206352418,
+     "liq_then_close_in_profit_vs_entry_pct": 26.016589115921505,
+     "wick_loss_rate_pct_of_all": 27.508401344215073,
+     "mean_loss_pct_of_margin": 31.196332459144333,
+     "p95_loss_pct_of_margin": 50.7,
+     "mean_pnl_pct_of_margin": 0.9264762098572392,
+     "mean_loss_pct_given_liquidated": 50.699999999999996
+    },
+    "stop_loss": {
+     "n": 8332,
+     "stop_rate_pct": 35.201632261161784,
+     "stopped_then_close_beyond_stop_in_favour_pct": 53.051483123082164,
+     "stopped_then_close_in_profit_vs_entry_pct": 11.114899420388682,
+     "wick_loss_rate_pct_of_all": 18.674987998079693,
+     "mean_loss_pct_of_margin": 42.52805137396753,
+     "p95_loss_pct_of_margin": 101.40000000000018,
+     "mean_pnl_pct_of_margin": -3.348514868458346,
+     "mean_loss_pct_given_stopped": 101.40047330337272
+    },
+    "unwicked": {
+     "n": 8332,
+     "liquidation_rate_pct": 0.0,
+     "floor_touched_intrahold_rate_pct": 35.201632261161784,
+     "touched_then_close_beyond_floor_in_favour_pct": 53.051483123082164,
+     "touched_then_close_in_profit_vs_entry_pct": 11.114899420388682,
+     "mean_loss_pct_of_margin": 39.4175798393356,
+     "p95_loss_pct_of_margin": 115.938607621616,
+     "max_loss_pct_of_margin": 174.52422537987832,
+     "mean_pnl_pct_of_margin": -4.347264298869738,
+     "mean_all_in_cost_pct_of_margin": 113.75720584830431,
+     "mean_fee_over_intrinsic_pct_of_margin": 13.757205848304322,
+     "mean_payoff_pct_of_margin": 109.40994154943459
+    }
+   },
+   "L20_short": {
+    "perp": {
+     "n": 8332,
+     "liq_rate_pct": 66.64666346615459,
+     "liq_then_close_beyond_liq_price_in_favour_pct": 54.15090941833244,
+     "liq_then_close_in_profit_vs_entry_pct": 31.2443724113092,
+     "wick_loss_rate_pct_of_all": 36.08977436389822,
+     "mean_loss_pct_of_margin": 34.66652425113252,
+     "p95_loss_pct_of_margin": 50.7,
+     "mean_pnl_pct_of_margin": -6.952136392430399,
+     "mean_loss_pct_given_liquidated": 50.699999999999996
+    },
+    "stop_loss": {
+     "n": 8332,
+     "stop_rate_pct": 35.741718674988,
+     "stopped_then_close_beyond_stop_in_favour_pct": 51.27602417730021,
+     "stopped_then_close_in_profit_vs_entry_pct": 17.092008059100067,
+     "wick_loss_rate_pct_of_all": 18.326932309169468,
+     "mean_loss_pct_of_margin": 43.490707056205366,
+     "p95_loss_pct_of_margin": 101.4000000000002,
+     "mean_pnl_pct_of_margin": -4.177089645093922,
+     "mean_loss_pct_given_stopped": 101.40000000000008
+    },
+    "unwicked": {
+     "n": 8332,
+     "liquidation_rate_pct": 0.0,
+     "floor_touched_intrahold_rate_pct": 35.741718674988,
+     "touched_then_close_beyond_floor_in_favour_pct": 51.27602417730021,
+     "touched_then_close_in_profit_vs_entry_pct": 17.092008059100067,
+     "mean_loss_pct_of_margin": 40.40140015140263,
+     "p95_loss_pct_of_margin": 116.22952172832917,
+     "max_loss_pct_of_margin": 182.91429874571358,
+     "mean_pnl_pct_of_margin": -2.6270621790298905,
+     "mean_all_in_cost_pct_of_margin": 115.44330455625263,
+     "mean_fee_over_intrinsic_pct_of_margin": 15.443304556252643,
+     "mean_payoff_pct_of_margin": 112.81624237722276
+    }
+   },
+   "data": {
+    "rows": 9220,
+    "first": "2025-11-14 06:00:00",
+    "last": "2026-12-03 09:00:00",
+    "filled_missing_hours": 0,
+    "max_lev_tier": 20,
+    "grid_bps": 50,
+    "skew": 0.2,
+    "price_source": "Phoenix candles_v2 1h mark-price OHLC"
+   }
+  },
+  "TSLA": {
+   "markets": [
+    "TSLA"
+   ],
+   "n_positions": 8161,
+   "L5_long": {
+    "perp": {
+     "n": 8161,
+     "liq_rate_pct": 2.021811052567087,
+     "liq_then_close_beyond_liq_price_in_favour_pct": 38.18181818181819,
+     "liq_then_close_in_profit_vs_entry_pct": 0.0,
+     "wick_loss_rate_pct_of_all": 0.7719642200710697,
+     "mean_loss_pct_of_margin": 11.984824644355134,
+     "p95_loss_pct_of_margin": 44.25159390159387,
+     "mean_pnl_pct_of_margin": -1.2719179942292653,
+     "mean_loss_pct_given_liquidated": 87.67499999999998
+    },
+    "stop_loss": {
+     "n": 8161,
+     "stop_rate_pct": 0.39210881019482907,
+     "stopped_then_close_beyond_stop_in_favour_pct": 90.625,
+     "stopped_then_close_in_profit_vs_entry_pct": 0.0,
+     "wick_loss_rate_pct_of_all": 0.35534860923906386,
+     "mean_loss_pct_of_margin": 12.020556469325495,
+     "p95_loss_pct_of_margin": 44.19919628822072,
+     "mean_pnl_pct_of_margin": -1.3076498191996262,
+     "mean_loss_pct_given_stopped": 100.34999999999997
+    },
+    "unwicked": {
+     "n": 8161,
+     "liquidation_rate_pct": 0.0,
+     "floor_touched_intrahold_rate_pct": 0.39210881019482907,
+     "touched_then_close_beyond_floor_in_favour_pct": 90.625,
+     "touched_then_close_in_profit_vs_entry_pct": 0.0,
+     "mean_loss_pct_of_margin": 11.953044893591745,
+     "p95_loss_pct_of_margin": 44.10149582415078,
+     "max_loss_pct_of_margin": 100.25276586475627,
+     "mean_pnl_pct_of_margin": -1.1991516078100757,
+     "mean_all_in_cost_pct_of_margin": 100.25892242174007,
+     "mean_fee_over_intrinsic_pct_of_margin": 0.2589224217400556,
+     "mean_payoff_pct_of_margin": 99.05977081392999
+    }
+   },
+   "L5_short": {
+    "perp": {
+     "n": 8161,
+     "liq_rate_pct": 0.6861904178409509,
+     "liq_then_close_beyond_liq_price_in_favour_pct": 94.64285714285714,
+     "liq_then_close_in_profit_vs_entry_pct": 0.0,
+     "wick_loss_rate_pct_of_all": 0.6494302168851857,
+     "mean_loss_pct_of_margin": 11.18672559273076,
+     "p95_loss_pct_of_margin": 47.43737864077672,
+     "mean_pnl_pct_of_margin": 0.44406157322208883,
+     "mean_loss_pct_given_liquidated": 87.67499999999998
+    },
+    "stop_loss": {
+     "n": 8161,
+     "stop_rate_pct": 0.0,
+     "stopped_then_close_beyond_stop_in_favour_pct": null,
+     "stopped_then_close_in_profit_vs_entry_pct": null,
+     "wick_loss_rate_pct_of_all": 0.0,
+     "mean_loss_pct_of_margin": 11.040008837556705,
+     "p95_loss_pct_of_margin": 47.16193480815413,
+     "mean_pnl_pct_of_margin": 0.5907783283961431,
+     "mean_loss_pct_given_stopped": null
+    },
+    "unwicked": {
+     "n": 8161,
+     "liquidation_rate_pct": 0.0,
+     "floor_touched_intrahold_rate_pct": 0.0,
+     "touched_then_close_beyond_floor_in_favour_pct": null,
+     "touched_then_close_in_profit_vs_entry_pct": null,
+     "mean_loss_pct_of_margin": 11.024613260907547,
+     "p95_loss_pct_of_margin": 47.16885046408055,
+     "max_loss_pct_of_margin": 91.1570133604939,
+     "mean_pnl_pct_of_margin": 0.637549440476767,
+     "mean_all_in_cost_pct_of_margin": 100.30322888791936,
+     "mean_fee_over_intrinsic_pct_of_margin": 0.30322888791937685,
+     "mean_payoff_pct_of_margin": 100.94077832839614
+    }
+   },
+   "L10_long": {
+    "perp": {
+     "n": 8161,
+     "liq_rate_pct": 19.47065310623698,
+     "liq_then_close_beyond_liq_price_in_favour_pct": 63.310258023914415,
+     "liq_then_close_in_profit_vs_entry_pct": 8.244178728760227,
+     "wick_loss_rate_pct_of_all": 12.326920720499938,
+     "mean_loss_pct_of_margin": 25.131060936590185,
+     "p95_loss_pct_of_margin": 75.35,
+     "mean_pnl_pct_of_margin": -3.9866727037103344,
+     "mean_loss_pct_given_liquidated": 75.35000000000001
+    },
+    "stop_loss": {
+     "n": 8161,
+     "stop_rate_pct": 7.964710207082465,
+     "stopped_then_close_beyond_stop_in_favour_pct": 54.15384615384615,
+     "stopped_then_close_in_profit_vs_entry_pct": 5.6923076923076925,
+     "wick_loss_rate_pct_of_all": 4.31319691214312,
+     "mean_loss_pct_of_margin": 24.090574127631506,
+     "p95_loss_pct_of_margin": 100.69999999999995,
+     "mean_pnl_pct_of_margin": -2.7387984969952766,
+     "mean_loss_pct_given_stopped": 100.69999999999996
+    },
+    "unwicked": {
+     "n": 8161,
+     "liquidation_rate_pct": 0.0,
+     "floor_touched_intrahold_rate_pct": 7.964710207082465,
+     "touched_then_close_beyond_floor_in_favour_pct": 54.15384615384615,
+     "touched_then_close_in_profit_vs_entry_pct": 5.6923076923076925,
+     "mean_loss_pct_of_margin": 22.85282979117248,
+     "p95_loss_pct_of_margin": 89.24046685727637,
+     "max_loss_pct_of_margin": 105.83799006570275,
+     "mean_pnl_pct_of_margin": -2.115480781462362,
+     "mean_all_in_cost_pct_of_margin": 101.98234861548347,
+     "mean_fee_over_intrinsic_pct_of_margin": 1.9823486154834784,
+     "mean_payoff_pct_of_margin": 99.86686783402111
+    }
+   },
+   "L10_short": {
+    "perp": {
+     "n": 8161,
+     "liq_rate_pct": 18.24531307437814,
+     "liq_then_close_beyond_liq_price_in_favour_pct": 53.19006044325051,
+     "liq_then_close_in_profit_vs_entry_pct": 1.2760241773002015,
+     "wick_loss_rate_pct_of_all": 9.70469305232202,
+     "mean_loss_pct_of_margin": 21.722882312796855,
+     "p95_loss_pct_of_margin": 75.35,
+     "mean_pnl_pct_of_margin": 1.5139437310065988,
+     "mean_loss_pct_given_liquidated": 75.35000000000002
+    },
+    "stop_loss": {
+     "n": 8161,
+     "stop_rate_pct": 10.403136870481559,
+     "stopped_then_close_beyond_stop_in_favour_pct": 56.8904593639576,
+     "stopped_then_close_in_profit_vs_entry_pct": 0.0,
+     "wick_loss_rate_pct_of_all": 5.918392353878201,
+     "mean_loss_pct_of_margin": 22.69695376270188,
+     "p95_loss_pct_of_margin": 100.70000000000007,
+     "mean_pnl_pct_of_margin": 0.5646205692038148,
+     "mean_loss_pct_given_stopped": 100.70000000000007
+    },
+    "unwicked": {
+     "n": 8161,
+     "liquidation_rate_pct": 0.0,
+     "floor_touched_intrahold_rate_pct": 10.403136870481559,
+     "touched_then_close_beyond_floor_in_favour_pct": 56.8904593639576,
+     "touched_then_close_in_profit_vs_entry_pct": 0.0,
+     "mean_loss_pct_of_margin": 21.90819596697856,
+     "p95_loss_pct_of_margin": 97.82314925769614,
+     "max_loss_pct_of_margin": 108.98113915849805,
+     "mean_pnl_pct_of_margin": 0.4146544978386855,
+     "mean_all_in_cost_pct_of_margin": 102.78126071415564,
+     "mean_fee_over_intrinsic_pct_of_margin": 2.7812607141556374,
+     "mean_payoff_pct_of_margin": 103.19591521199432
+    }
+   },
+   "L20_long": {
+    "perp": {
+     "n": 8161,
+     "liq_rate_pct": 67.8593309643426,
+     "liq_then_close_beyond_liq_price_in_favour_pct": 48.176236908631275,
+     "liq_then_close_in_profit_vs_entry_pct": 24.647887323943664,
+     "wick_loss_rate_pct_of_all": 32.692072049993875,
+     "mean_loss_pct_of_margin": 34.80388636397627,
+     "p95_loss_pct_of_margin": 50.7,
+     "mean_pnl_pct_of_margin": -3.639892283966944,
+     "mean_loss_pct_given_liquidated": 50.699999999999996
+    },
+    "stop_loss": {
+     "n": 8161,
+     "stop_rate_pct": 41.78409508638647,
+     "stopped_then_close_beyond_stop_in_favour_pct": 55.51319648093842,
+     "stopped_then_close_in_profit_vs_entry_pct": 11.759530791788857,
+     "wick_loss_rate_pct_of_all": 23.195686803087856,
+     "mean_loss_pct_of_margin": 48.64095367201005,
+     "p95_loss_pct_of_margin": 101.4000000000002,
+     "mean_pnl_pct_of_margin": -8.320469832620024,
+     "mean_loss_pct_given_stopped": 101.40000000000009
+    },
+    "unwicked": {
+     "n": 8161,
+     "liquidation_rate_pct": 0.0,
+     "floor_touched_intrahold_rate_pct": 41.78409508638647,
+     "touched_then_close_beyond_floor_in_favour_pct": 55.51319648093842,
+     "touched_then_close_in_profit_vs_entry_pct": 11.759530791788857,
+     "mean_loss_pct_of_margin": 44.02979215233361,
+     "p95_loss_pct_of_margin": 118.16506093338117,
+     "max_loss_pct_of_margin": 134.44007847630155,
+     "mean_pnl_pct_of_margin": -8.617392582655151,
+     "mean_all_in_cost_pct_of_margin": 116.95438258747987,
+     "mean_fee_over_intrinsic_pct_of_margin": 16.954382587479895,
+     "mean_payoff_pct_of_margin": 108.33699000482473
+    }
+   },
+   "L20_short": {
+    "perp": {
+     "n": 8161,
+     "liq_rate_pct": 64.96752848915574,
+     "liq_then_close_beyond_liq_price_in_favour_pct": 53.300641267446245,
+     "liq_then_close_in_profit_vs_entry_pct": 30.950584685024516,
+     "wick_loss_rate_pct_of_all": 34.62810930033084,
+     "mean_loss_pct_of_margin": 33.30875520946577,
+     "p95_loss_pct_of_margin": 50.7,
+     "mean_pnl_pct_of_margin": -1.2318477886042956,
+     "mean_loss_pct_given_liquidated": 50.699999999999996
+    },
+    "stop_loss": {
+     "n": 8161,
+     "stop_rate_pct": 39.01482661438549,
+     "stopped_then_close_beyond_stop_in_favour_pct": 53.32914572864321,
+     "stopped_then_close_in_profit_vs_entry_pct": 11.275125628140703,
+     "wick_loss_rate_pct_of_all": 20.806273740963118,
+     "mean_loss_pct_of_margin": 43.91053384705061,
+     "p95_loss_pct_of_margin": 101.4000000000002,
+     "mean_pnl_pct_of_margin": 0.9714590147155884,
+     "mean_loss_pct_given_stopped": 101.40007453175916
+    },
+    "unwicked": {
+     "n": 8161,
+     "liquidation_rate_pct": 0.0,
+     "floor_touched_intrahold_rate_pct": 39.01482661438549,
+     "touched_then_close_beyond_floor_in_favour_pct": 53.32914572864321,
+     "touched_then_close_in_profit_vs_entry_pct": 11.275125628140703,
+     "mean_loss_pct_of_margin": 41.58331181009069,
+     "p95_loss_pct_of_margin": 125.48838313566893,
+     "max_loss_pct_of_margin": 141.04733572624622,
+     "mean_pnl_pct_of_margin": -3.1190549588506924,
+     "mean_all_in_cost_pct_of_margin": 118.96417782880381,
+     "mean_fee_over_intrinsic_pct_of_margin": 18.96417782880381,
+     "mean_payoff_pct_of_margin": 115.8451228699531
+    }
+   },
+   "data": {
+    "rows": 9049,
+    "first": "2025-11-21 09:00:00",
+    "last": "2026-12-03 09:00:00",
+    "filled_missing_hours": 0,
+    "max_lev_tier": 20,
+    "grid_bps": 50,
+    "skew": 0.2,
+    "price_source": "Phoenix candles_v2 1h mark-price OHLC"
+   }
+  },
+  "SPY": {
+   "markets": [
+    "SPY"
+   ],
+   "n_positions": 6666,
+   "L5_long": {
+    "perp": {
+     "n": 6666,
+     "liq_rate_pct": 0.0,
+     "liq_then_close_beyond_liq_price_in_favour_pct": null,
+     "liq_then_close_in_profit_vs_entry_pct": null,
+     "wick_loss_rate_pct_of_all": 0.0,
+     "mean_loss_pct_of_margin": 3.5809915267364056,
+     "p95_loss_pct_of_margin": 14.218933945458392,
+     "mean_pnl_pct_of_margin": 0.5480679259861093,
+     "mean_loss_pct_given_liquidated": null
+    },
+    "stop_loss": {
+     "n": 6666,
+     "stop_rate_pct": 0.0,
+     "stopped_then_close_beyond_stop_in_favour_pct": null,
+     "stopped_then_close_in_profit_vs_entry_pct": null,
+     "wick_loss_rate_pct_of_all": 0.0,
+     "mean_loss_pct_of_margin": 3.5809915267364056,
+     "p95_loss_pct_of_margin": 14.218933945458406,
+     "mean_pnl_pct_of_margin": 0.5480679259861101,
+     "mean_loss_pct_given_stopped": null
+    },
+    "unwicked": {
+     "n": 6666,
+     "liquidation_rate_pct": 0.0,
+     "floor_touched_intrahold_rate_pct": 0.0,
+     "touched_then_close_beyond_floor_in_favour_pct": null,
+     "touched_then_close_in_profit_vs_entry_pct": null,
+     "mean_loss_pct_of_margin": 3.5320289620113186,
+     "p95_loss_pct_of_margin": 14.118933945873941,
+     "max_loss_pct_of_margin": 42.71008592796972,
+     "mean_pnl_pct_of_margin": 0.648067925385396,
+     "mean_all_in_cost_pct_of_margin": 100.25000000060069,
+     "mean_fee_over_intrinsic_pct_of_margin": 0.25000000060071426,
+     "mean_payoff_pct_of_margin": 100.89806792598613
+    }
+   },
+   "L5_short": {
+    "perp": {
+     "n": 6666,
+     "liq_rate_pct": 0.0,
+     "liq_then_close_beyond_liq_price_in_favour_pct": null,
+     "liq_then_close_in_profit_vs_entry_pct": null,
+     "wick_loss_rate_pct_of_all": 0.0,
+     "mean_loss_pct_of_margin": 4.49513950882877,
+     "p95_loss_pct_of_margin": 18.984523803286894,
+     "mean_pnl_pct_of_margin": -1.248067925986111,
+     "mean_loss_pct_given_liquidated": null
+    },
+    "stop_loss": {
+     "n": 6666,
+     "stop_rate_pct": 0.0,
+     "stopped_then_close_beyond_stop_in_favour_pct": null,
+     "stopped_then_close_in_profit_vs_entry_pct": null,
+     "wick_loss_rate_pct_of_all": 0.0,
+     "mean_loss_pct_of_margin": 4.49513950882877,
+     "p95_loss_pct_of_margin": 18.984523803286933,
+     "mean_pnl_pct_of_margin": -1.2480679259861107,
+     "mean_loss_pct_given_stopped": null
+    },
+    "unwicked": {
+     "n": 6666,
+     "liquidation_rate_pct": 0.0,
+     "floor_touched_intrahold_rate_pct": 0.0,
+     "touched_then_close_beyond_floor_in_favour_pct": null,
+     "touched_then_close_in_profit_vs_entry_pct": null,
+     "mean_loss_pct_of_margin": 4.441587132068775,
+     "p95_loss_pct_of_margin": 18.884524589289477,
+     "max_loss_pct_of_margin": 30.349465880722715,
+     "mean_pnl_pct_of_margin": -1.1480680787256092,
+     "mean_all_in_cost_pct_of_margin": 100.25000015273949,
+     "mean_fee_over_intrinsic_pct_of_margin": 0.2500001527394994,
+     "mean_payoff_pct_of_margin": 99.1019320740139
+    }
+   },
+   "L10_long": {
+    "perp": {
+     "n": 6666,
+     "liq_rate_pct": 1.05010501050105,
+     "liq_then_close_beyond_liq_price_in_favour_pct": 92.85714285714286,
+     "liq_then_close_in_profit_vs_entry_pct": 0.0,
+     "wick_loss_rate_pct_of_all": 0.9750975097509751,
+     "mean_loss_pct_of_margin": 7.26790417670236,
+     "p95_loss_pct_of_margin": 28.437867890916785,
+     "mean_pnl_pct_of_margin": 0.9902147287426699,
+     "mean_loss_pct_given_liquidated": 75.35000000000004
+    },
+    "stop_loss": {
+     "n": 6666,
+     "stop_rate_pct": 0.0,
+     "stopped_then_close_beyond_stop_in_favour_pct": null,
+     "stopped_then_close_in_profit_vs_entry_pct": null,
+     "wick_loss_rate_pct_of_all": 0.0,
+     "mean_loss_pct_of_margin": 7.161983053472811,
+     "p95_loss_pct_of_margin": 28.437867890916813,
+     "mean_pnl_pct_of_margin": 1.0961358519722202,
+     "mean_loss_pct_given_stopped": null
+    },
+    "unwicked": {
+     "n": 6666,
+     "liquidation_rate_pct": 0.0,
+     "floor_touched_intrahold_rate_pct": 0.0,
+     "touched_then_close_beyond_floor_in_favour_pct": null,
+     "touched_then_close_in_profit_vs_entry_pct": null,
+     "mean_loss_pct_of_margin": 7.064296345720091,
+     "p95_loss_pct_of_margin": 28.239903189061625,
+     "max_loss_pct_of_margin": 85.4207317352815,
+     "mean_pnl_pct_of_margin": 1.2945861411969126,
+     "mean_all_in_cost_pct_of_margin": 100.50154971077532,
+     "mean_fee_over_intrinsic_pct_of_margin": 0.5015497107753074,
+     "mean_payoff_pct_of_margin": 101.79613585197222
+    }
+   },
+   "L10_short": {
+    "perp": {
+     "n": 6666,
+     "liq_rate_pct": 0.3000300030003,
+     "liq_then_close_beyond_liq_price_in_favour_pct": 100.0,
+     "liq_then_close_in_profit_vs_entry_pct": 0.0,
+     "wick_loss_rate_pct_of_all": 0.3000300030003,
+     "mean_loss_pct_of_margin": 9.092851033237281,
+     "p95_loss_pct_of_margin": 38.317136727916726,
+     "mean_pnl_pct_of_margin": -2.598707867551963,
+     "mean_loss_pct_given_liquidated": 75.34999999999998
+    },
+    "stop_loss": {
+     "n": 6666,
+     "stop_rate_pct": 0.0,
+     "stopped_then_close_beyond_stop_in_favour_pct": null,
+     "stopped_then_close_in_profit_vs_entry_pct": null,
+     "wick_loss_rate_pct_of_all": 0.0,
+     "mean_loss_pct_of_margin": 8.99027901765754,
+     "p95_loss_pct_of_margin": 37.96904760657387,
+     "mean_pnl_pct_of_margin": -2.4961358519722214,
+     "mean_loss_pct_given_stopped": null
+    },
+    "unwicked": {
+     "n": 6666,
+     "liquidation_rate_pct": 0.0,
+     "floor_touched_intrahold_rate_pct": 0.0,
+     "touched_then_close_beyond_floor_in_favour_pct": null,
+     "touched_then_close_in_profit_vs_entry_pct": null,
+     "mean_loss_pct_of_margin": 8.886960985886278,
+     "p95_loss_pct_of_margin": 37.79145332581985,
+     "max_loss_pct_of_margin": 60.73342394739423,
+     "mean_pnl_pct_of_margin": -2.300728255317065,
+     "mean_all_in_cost_pct_of_margin": 100.50459240334484,
+     "mean_fee_over_intrinsic_pct_of_margin": 0.504592403344847,
+     "mean_payoff_pct_of_margin": 98.20386414802779
+    }
+   },
+   "L20_long": {
+    "perp": {
+     "n": 6666,
+     "liq_rate_pct": 23.05730573057306,
+     "liq_then_close_beyond_liq_price_in_favour_pct": 70.52700065061809,
+     "liq_then_close_in_profit_vs_entry_pct": 20.754716981132077,
+     "wick_loss_rate_pct_of_all": 16.26162616261626,
+     "mean_loss_pct_of_margin": 17.079767902703896,
+     "p95_loss_pct_of_margin": 50.7,
+     "mean_pnl_pct_of_margin": -2.9022713375589158,
+     "mean_loss_pct_given_liquidated": 50.699999999999996
+    },
+    "stop_loss": {
+     "n": 6666,
+     "stop_rate_pct": 2.7752775277527753,
+     "stopped_then_close_beyond_stop_in_favour_pct": 50.810810810810814,
+     "stopped_then_close_in_profit_vs_entry_pct": 0.0,
+     "wick_loss_rate_pct_of_all": 1.4101410141014101,
+     "mean_loss_pct_of_margin": 14.67537309833259,
+     "p95_loss_pct_of_margin": 60.893341098220624,
+     "mean_pnl_pct_of_margin": 1.8408647125574724,
+     "mean_loss_pct_given_stopped": 101.40000000000008
+    },
+    "unwicked": {
+     "n": 6666,
+     "liquidation_rate_pct": 0.0,
+     "floor_touched_intrahold_rate_pct": 2.7752775277527753,
+     "touched_then_close_beyond_floor_in_favour_pct": 50.810810810810814,
+     "touched_then_close_in_profit_vs_entry_pct": 0.0,
+     "mean_loss_pct_of_margin": 13.875318504297768,
+     "p95_loss_pct_of_margin": 56.74272124388863,
+     "max_loss_pct_of_margin": 101.60134810906823,
+     "mean_pnl_pct_of_margin": 2.552228596790197,
+     "mean_all_in_cost_pct_of_margin": 101.43164282110537,
+     "mean_fee_over_intrinsic_pct_of_margin": 1.4316428211053758,
+     "mean_payoff_pct_of_margin": 103.98387141789559
+    }
+   },
+   "L20_short": {
+    "perp": {
+     "n": 6666,
+     "liq_rate_pct": 19.29192919291929,
+     "liq_then_close_beyond_liq_price_in_favour_pct": 34.68118195956454,
+     "liq_then_close_in_profit_vs_entry_pct": 2.5660964230171075,
+     "wick_loss_rate_pct_of_all": 6.690669066906691,
+     "mean_loss_pct_of_margin": 16.090940291475015,
+     "p95_loss_pct_of_margin": 50.7,
+     "mean_pnl_pct_of_margin": -3.267747581732848,
+     "mean_loss_pct_given_liquidated": 50.699999999999996
+    },
+    "stop_loss": {
+     "n": 6666,
+     "stop_rate_pct": 2.6252625262526252,
+     "stopped_then_close_beyond_stop_in_favour_pct": 74.28571428571429,
+     "stopped_then_close_in_profit_vs_entry_pct": 0.0,
+     "wick_loss_rate_pct_of_all": 1.9501950195019502,
+     "mean_loss_pct_of_margin": 18.272218806331193,
+     "p95_loss_pct_of_margin": 78.76499552114177,
+     "mean_pnl_pct_of_margin": -5.283932474960551,
+     "mean_loss_pct_given_stopped": 101.40000000000008
+    },
+    "unwicked": {
+     "n": 6666,
+     "liquidation_rate_pct": 0.0,
+     "floor_touched_intrahold_rate_pct": 2.6252625262526252,
+     "touched_then_close_beyond_floor_in_favour_pct": 74.28571428571429,
+     "touched_then_close_in_profit_vs_entry_pct": 0.0,
+     "mean_loss_pct_of_margin": 18.097788500378684,
+     "p95_loss_pct_of_margin": 77.27799556543567,
+     "max_loss_pct_of_margin": 103.58384933969928,
+     "mean_pnl_pct_of_margin": -5.102202729854465,
+     "mean_all_in_cost_pct_of_margin": 101.55683733902774,
+     "mean_fee_over_intrinsic_pct_of_margin": 1.5568373390277417,
+     "mean_payoff_pct_of_margin": 96.45463460917328
+    }
+   },
+   "data": {
+    "rows": 7554,
+    "first": "2026-01-22 16:00:00",
+    "last": "2026-12-03 09:00:00",
+    "filled_missing_hours": 0,
+    "max_lev_tier": 20,
+    "grid_bps": 25,
+    "skew": 0.2,
+    "price_source": "Phoenix candles_v2 1h mark-price OHLC"
+   }
+  }
+ },
+ "pooled_crypto": {
+  "markets": [
+   "BTC",
+   "ETH",
+   "SOL"
+  ],
+  "n_positions": 100296,
+  "L5_long": {
+   "perp": {
+    "n": 100296,
+    "liq_rate_pct": 5.70212171970966,
+    "liq_then_close_beyond_liq_price_in_favour_pct": 73.3170134638923,
+    "liq_then_close_in_profit_vs_entry_pct": 4.773561811505508,
+    "wick_loss_rate_pct_of_all": 4.180625348967058,
+    "mean_loss_pct_of_margin": 15.686933168381355,
+    "p95_loss_pct_of_margin": 90.17500000000001,
+    "mean_pnl_pct_of_margin": 2.355518459019361,
+    "mean_loss_pct_given_liquidated": 90.46154485049831
+   },
+   "stop_loss": {
+    "n": 100296,
+    "stop_rate_pct": 4.236460078168621,
+    "stopped_then_close_beyond_stop_in_favour_pct": 74.95881383855024,
+    "stopped_then_close_in_profit_vs_entry_pct": 3.5537773593786772,
+    "wick_loss_rate_pct_of_all": 3.175600223338917,
+    "mean_loss_pct_of_margin": 15.63497303017408,
+    "p95_loss_pct_of_margin": 74.70547009901313,
+    "mean_pnl_pct_of_margin": 2.46614486028706,
+    "mean_loss_pct_given_stopped": 100.34999999999998
+   },
+   "unwicked": {
+    "n": 100296,
+    "liquidation_rate_pct": 0.0,
+    "floor_touched_intrahold_rate_pct": 4.236460078168621,
+    "touched_then_close_beyond_floor_in_favour_pct": 74.95881383855024,
+    "touched_then_close_in_profit_vs_entry_pct": 3.5537773593786772,
+    "mean_loss_pct_of_margin": 14.774618716521253,
+    "p95_loss_pct_of_margin": 65.3576087066947,
+    "max_loss_pct_of_margin": 106.28596696544254,
+    "mean_pnl_pct_of_margin": 3.174033790177861,
+    "mean_all_in_cost_pct_of_margin": 100.78651248910676,
+    "mean_fee_over_intrinsic_pct_of_margin": 0.7865124891067468,
+    "mean_payoff_pct_of_margin": 103.96054627928461
+   }
+  },
+  "L5_short": {
+   "perp": {
+    "n": 100296,
+    "liq_rate_pct": 7.013240807210656,
+    "liq_then_close_beyond_liq_price_in_favour_pct": 39.735570088143305,
+    "liq_then_close_in_profit_vs_entry_pct": 1.350582883139039,
+    "wick_loss_rate_pct_of_all": 2.7867512163994577,
+    "mean_loss_pct_of_margin": 17.549367680749416,
+    "p95_loss_pct_of_margin": 90.17500000000001,
+    "mean_pnl_pct_of_margin": -3.155607833592264,
+    "mean_loss_pct_given_liquidated": 90.60416548194483
+   },
+   "stop_loss": {
+    "n": 100296,
+    "stop_rate_pct": 5.697136476030948,
+    "stopped_then_close_beyond_stop_in_favour_pct": 39.796989849492476,
+    "stopped_then_close_in_profit_vs_entry_pct": 1.4175708785439272,
+    "wick_loss_rate_pct_of_all": 2.26728882507777,
+    "mean_loss_pct_of_margin": 17.80100082435367,
+    "p95_loss_pct_of_margin": 100.34999999999994,
+    "mean_pnl_pct_of_margin": -3.403901077949361,
+    "mean_loss_pct_given_stopped": 100.34999999999998
+   },
+   "unwicked": {
+    "n": 100296,
+    "liquidation_rate_pct": 0.0,
+    "floor_touched_intrahold_rate_pct": 5.697136476030948,
+    "touched_then_close_beyond_floor_in_favour_pct": 39.796989849492476,
+    "touched_then_close_in_profit_vs_entry_pct": 1.4175708785439272,
+    "mean_loss_pct_of_margin": 17.771284119682043,
+    "p95_loss_pct_of_margin": 84.80373394334444,
+    "max_loss_pct_of_margin": 110.5871082667203,
+    "mean_pnl_pct_of_margin": -3.927468843525609,
+    "mean_all_in_cost_pct_of_margin": 101.50400982423469,
+    "mean_fee_over_intrinsic_pct_of_margin": 1.5040098242346915,
+    "mean_payoff_pct_of_margin": 97.57654098070908
+   }
+  },
+  "L10_long": {
+   "perp": {
+    "n": 100296,
+    "liq_rate_pct": 28.672130493738536,
+    "liq_then_close_beyond_liq_price_in_favour_pct": 55.304795354174644,
+    "liq_then_close_in_profit_vs_entry_pct": 12.25093020829711,
+    "wick_loss_rate_pct_of_all": 15.857063093243998,
+    "mean_loss_pct_of_margin": 29.928718304300137,
+    "p95_loss_pct_of_margin": 80.35,
+    "mean_pnl_pct_of_margin": 4.28625518671787,
+    "mean_loss_pct_given_liquidated": 81.55779288521056
+   },
+   "stop_loss": {
+    "n": 100296,
+    "stop_rate_pct": 21.776541437345458,
+    "stopped_then_close_beyond_stop_in_favour_pct": 57.86822947667232,
+    "stopped_then_close_in_profit_vs_entry_pct": 8.877798635593608,
+    "wick_loss_rate_pct_of_all": 12.601698971045705,
+    "mean_loss_pct_of_margin": 31.221691787951894,
+    "p95_loss_pct_of_margin": 100.70000000000002,
+    "mean_pnl_pct_of_margin": 4.018689243858868,
+    "mean_loss_pct_given_stopped": 100.69999999999996
+   },
+   "unwicked": {
+    "n": 100296,
+    "liquidation_rate_pct": 0.0,
+    "floor_touched_intrahold_rate_pct": 21.776541437345458,
+    "touched_then_close_beyond_floor_in_favour_pct": 57.86822947667232,
+    "touched_then_close_in_profit_vs_entry_pct": 8.877798635593608,
+    "mean_loss_pct_of_margin": 29.239360309503454,
+    "p95_loss_pct_of_margin": 108.63145763245184,
+    "max_loss_pct_of_margin": 138.9309757106855,
+    "mean_pnl_pct_of_margin": 3.682507678236467,
+    "mean_all_in_cost_pct_of_margin": 107.98445527789599,
+    "mean_fee_over_intrinsic_pct_of_margin": 7.984455277896009,
+    "mean_payoff_pct_of_margin": 111.6669629561325
+   }
+  },
+  "L10_short": {
+   "perp": {
+    "n": 100296,
+    "liq_rate_pct": 30.78986200845497,
+    "liq_then_close_beyond_liq_price_in_favour_pct": 47.45960299213108,
+    "liq_then_close_in_profit_vs_entry_pct": 9.675852465917554,
+    "wick_loss_rate_pct_of_all": 14.612746271037727,
+    "mean_loss_pct_of_margin": 31.11489222459008,
+    "p95_loss_pct_of_margin": 87.85,
+    "mean_pnl_pct_of_margin": -3.4955637423031165,
+    "mean_loss_pct_given_liquidated": 81.76421909912244
+   },
+   "stop_loss": {
+    "n": 100296,
+    "stop_rate_pct": 23.26314110233708,
+    "stopped_then_close_beyond_stop_in_favour_pct": 47.02983027601577,
+    "stopped_then_close_in_profit_vs_entry_pct": 5.7131836104920275,
+    "wick_loss_rate_pct_of_all": 10.940615777299193,
+    "mean_loss_pct_of_margin": 32.52171148368828,
+    "p95_loss_pct_of_margin": 100.70000000000012,
+    "mean_pnl_pct_of_margin": -4.198445018561066,
+    "mean_loss_pct_given_stopped": 100.7000000000001
+   },
+   "unwicked": {
+    "n": 100296,
+    "liquidation_rate_pct": 0.0,
+    "floor_touched_intrahold_rate_pct": 23.26314110233708,
+    "touched_then_close_beyond_floor_in_favour_pct": 47.02983027601577,
+    "touched_then_close_in_profit_vs_entry_pct": 5.7131836104920275,
+    "mean_loss_pct_of_margin": 32.90448205062077,
+    "p95_loss_pct_of_margin": 114.43322392649311,
+    "max_loss_pct_of_margin": 148.02394038736776,
+    "mean_pnl_pct_of_margin": -8.41710307593604,
+    "mean_all_in_cost_pct_of_margin": 110.23508882022179,
+    "mean_fee_over_intrinsic_pct_of_margin": 10.235088820221776,
+    "mean_payoff_pct_of_margin": 101.81798574428575
+   }
+  },
+  "L20_long": {
+   "perp": {
+    "n": 100296,
+    "liq_rate_pct": 63.67352636196857,
+    "liq_then_close_beyond_liq_price_in_favour_pct": 52.58526197112524,
+    "liq_then_close_in_profit_vs_entry_pct": 29.693714572045977,
+    "wick_loss_rate_pct_of_all": 33.48289064369466,
+    "mean_loss_pct_of_margin": 42.17588783967545,
+    "p95_loss_pct_of_margin": 75.7,
+    "mean_pnl_pct_of_margin": 6.205056446786554,
+    "mean_loss_pct_given_liquidated": 64.48253108264697
+   },
+   "stop_loss": {
+    "n": 100296,
+    "stop_rate_pct": 48.25217356624392,
+    "stopped_then_close_beyond_stop_in_favour_pct": 53.0839962806075,
+    "stopped_then_close_in_profit_vs_entry_pct": 20.81826634982953,
+    "wick_loss_rate_pct_of_all": 25.614182021217196,
+    "mean_loss_pct_of_margin": 52.66111985158615,
+    "p95_loss_pct_of_margin": 101.4000000000002,
+    "mean_pnl_pct_of_margin": 7.755532803565177,
+    "mean_loss_pct_given_stopped": 101.40000000000012
+   },
+   "unwicked": {
+    "n": 100296,
+    "liquidation_rate_pct": 0.0,
+    "floor_touched_intrahold_rate_pct": 48.25217356624392,
+    "touched_then_close_beyond_floor_in_favour_pct": 53.0839962806075,
+    "touched_then_close_in_profit_vs_entry_pct": 20.81826634982953,
+    "mean_loss_pct_of_margin": 56.00679796945564,
+    "p95_loss_pct_of_margin": 163.4181108823882,
+    "max_loss_pct_of_margin": 223.63112553631132,
+    "mean_pnl_pct_of_margin": 0.575368683675575,
+    "mean_all_in_cost_pct_of_margin": 137.6846458887817,
+    "mean_fee_over_intrinsic_pct_of_margin": 37.684645888781674,
+    "mean_payoff_pct_of_margin": 138.26001457245724
+   }
+  },
+  "L20_short": {
+   "perp": {
+    "n": 100296,
+    "liq_rate_pct": 63.49405758953498,
+    "liq_then_close_beyond_liq_price_in_favour_pct": 49.591721365535,
+    "liq_then_close_in_profit_vs_entry_pct": 28.40991174900286,
+    "wick_loss_rate_pct_of_all": 31.487796123474514,
+    "mean_loss_pct_of_margin": 42.16108635452358,
+    "p95_loss_pct_of_margin": 75.7,
+    "mean_pnl_pct_of_margin": -2.1070390615052936,
+    "mean_loss_pct_given_liquidated": 64.60958198549042
+   },
+   "stop_loss": {
+    "n": 100296,
+    "stop_rate_pct": 49.24324000957167,
+    "stopped_then_close_beyond_stop_in_favour_pct": 48.78819170260584,
+    "stopped_then_close_in_profit_vs_entry_pct": 19.1054688290915,
+    "wick_loss_rate_pct_of_all": 24.024886336444126,
+    "mean_loss_pct_of_margin": 53.37363260510046,
+    "p95_loss_pct_of_margin": 101.40000000000022,
+    "mean_pnl_pct_of_margin": -4.009405350675315,
+    "mean_loss_pct_given_stopped": 101.4000000000001
+   },
+   "unwicked": {
+    "n": 100296,
+    "liquidation_rate_pct": 0.0,
+    "floor_touched_intrahold_rate_pct": 49.24324000957167,
+    "touched_then_close_beyond_floor_in_favour_pct": 48.78819170260584,
+    "touched_then_close_in_profit_vs_entry_pct": 19.1054688290915,
+    "mean_loss_pct_of_margin": 59.95257497859118,
+    "p95_loss_pct_of_margin": 169.79446200683697,
+    "max_loss_pct_of_margin": 233.14773087431328,
+    "mean_pnl_pct_of_margin": -19.249763905204215,
+    "mean_all_in_cost_pct_of_margin": 141.1245409037669,
+    "mean_fee_over_intrinsic_pct_of_margin": 41.12454090376689,
+    "mean_payoff_pct_of_margin": 121.87477699856268
+   }
+  }
+ },
+ "pooled_equities": {
+  "markets": [
+   "NVDA",
+   "TSLA",
+   "SPY"
+  ],
+  "n_positions": 23159,
+  "L5_long": {
+   "perp": {
+    "n": 23159,
+    "liq_rate_pct": 1.9085452739755604,
+    "liq_then_close_beyond_liq_price_in_favour_pct": 59.72850678733032,
+    "liq_then_close_in_profit_vs_entry_pct": 5.88235294117647,
+    "wick_loss_rate_pct_of_all": 1.1399455935057645,
+    "mean_loss_pct_of_margin": 9.646722162395273,
+    "p95_loss_pct_of_margin": 39.53437343797387,
+    "mean_pnl_pct_of_margin": -1.014227594010042,
+    "mean_loss_pct_given_liquidated": 87.67499999999998
+   },
+   "stop_loss": {
+    "n": 23159,
+    "stop_rate_pct": 0.9585906127207565,
+    "stopped_then_close_beyond_stop_in_favour_pct": 90.990990990991,
+    "stopped_then_close_in_profit_vs_entry_pct": 7.657657657657657,
+    "wick_loss_rate_pct_of_all": 0.872231098061229,
+    "mean_loss_pct_of_margin": 9.595470231008594,
+    "p95_loss_pct_of_margin": 39.10422990932408,
+    "mean_pnl_pct_of_margin": -0.958217004517765,
+    "mean_loss_pct_given_stopped": 100.34999999999998
+   },
+   "unwicked": {
+    "n": 23159,
+    "liquidation_rate_pct": 0.0,
+    "floor_touched_intrahold_rate_pct": 0.9585906127207565,
+    "touched_then_close_beyond_floor_in_favour_pct": 90.990990990991,
+    "touched_then_close_in_profit_vs_entry_pct": 7.657657657657657,
+    "mean_loss_pct_of_margin": 9.289918790136577,
+    "p95_loss_pct_of_margin": 38.68630364495757,
+    "max_loss_pct_of_margin": 100.35782922173975,
+    "mean_pnl_pct_of_margin": -0.5947225054573304,
+    "mean_all_in_cost_pct_of_margin": 100.2613851066695,
+    "mean_fee_over_intrinsic_pct_of_margin": 0.26138510666949305,
+    "mean_payoff_pct_of_margin": 99.66666260121215
+   }
+  },
+  "L5_short": {
+   "perp": {
+    "n": 23159,
+    "liq_rate_pct": 0.6174705298156224,
+    "liq_then_close_beyond_liq_price_in_favour_pct": 97.2027972027972,
+    "liq_then_close_in_profit_vs_entry_pct": 0.0,
+    "wick_loss_rate_pct_of_all": 0.600198626883717,
+    "mean_loss_pct_of_margin": 9.148035055884943,
+    "p95_loss_pct_of_margin": 39.29244757042393,
+    "mean_pnl_pct_of_margin": -0.16037114116601986,
+    "mean_loss_pct_given_liquidated": 87.67499999999998
+   },
+   "stop_loss": {
+    "n": 23159,
+    "stop_rate_pct": 0.32384817997322857,
+    "stopped_then_close_beyond_stop_in_favour_pct": 100.0,
+    "stopped_then_close_in_profit_vs_entry_pct": 0.0,
+    "wick_loss_rate_pct_of_all": 0.32384817997322857,
+    "mean_loss_pct_of_margin": 9.112546279059496,
+    "p95_loss_pct_of_margin": 39.052907498350606,
+    "mean_pnl_pct_of_margin": -0.12488236434057261,
+    "mean_loss_pct_given_stopped": 100.35
+   },
+   "unwicked": {
+    "n": 23159,
+    "liquidation_rate_pct": 0.0,
+    "floor_touched_intrahold_rate_pct": 0.32384817997322857,
+    "touched_then_close_beyond_floor_in_favour_pct": 100.0,
+    "touched_then_close_in_profit_vs_entry_pct": 0.0,
+    "mean_loss_pct_of_margin": 8.978066173180295,
+    "p95_loss_pct_of_margin": 38.987936277275296,
+    "max_loss_pct_of_margin": 97.1404023852684,
+    "mean_pnl_pct_of_margin": 0.042035344627873346,
+    "mean_all_in_cost_pct_of_margin": 100.29459231715181,
+    "mean_fee_over_intrinsic_pct_of_margin": 0.2945923171518238,
+    "mean_payoff_pct_of_margin": 100.33662766177972
+   }
+  },
+  "L10_long": {
+   "perp": {
+    "n": 23159,
+    "liq_rate_pct": 13.644803316205362,
+    "liq_then_close_beyond_liq_price_in_favour_pct": 60.63291139240506,
+    "liq_then_close_in_profit_vs_entry_pct": 6.89873417721519,
+    "wick_loss_rate_pct_of_all": 8.273241504382746,
+    "mean_loss_pct_of_margin": 19.075157581332835,
+    "p95_loss_pct_of_margin": 75.35,
+    "mean_pnl_pct_of_margin": -2.006214966876868,
+    "mean_loss_pct_given_liquidated": 75.35000000000002
+   },
+   "stop_loss": {
+    "n": 23159,
+    "stop_rate_pct": 5.98903234163824,
+    "stopped_then_close_beyond_stop_in_favour_pct": 55.29920692141312,
+    "stopped_then_close_in_profit_vs_entry_pct": 6.4888248017303525,
+    "wick_loss_rate_pct_of_all": 3.311887387192884,
+    "mean_loss_pct_of_margin": 18.78277206084804,
+    "p95_loss_pct_of_margin": 100.69999999999992,
+    "mean_pnl_pct_of_margin": -1.6006298150369243,
+    "mean_loss_pct_given_stopped": 100.69999999999997
+   },
+   "unwicked": {
+    "n": 23159,
+    "liquidation_rate_pct": 0.0,
+    "floor_touched_intrahold_rate_pct": 5.98903234163824,
+    "touched_then_close_beyond_floor_in_favour_pct": 55.29920692141312,
+    "touched_then_close_in_profit_vs_entry_pct": 6.4888248017303525,
+    "mean_loss_pct_of_margin": 17.759645858480546,
+    "p95_loss_pct_of_margin": 78.71276617339433,
+    "max_loss_pct_of_margin": 119.28853946929073,
+    "mean_pnl_pct_of_margin": -0.8429123648377121,
+    "mean_all_in_cost_pct_of_margin": 101.43392425662208,
+    "mean_fee_over_intrinsic_pct_of_margin": 1.4339242566220802,
+    "mean_payoff_pct_of_margin": 100.59101189178436
+   }
+  },
+  "L10_short": {
+   "perp": {
+    "n": 23159,
+    "liq_rate_pct": 12.72075650934842,
+    "liq_then_close_beyond_liq_price_in_favour_pct": 56.44942294636795,
+    "liq_then_close_in_profit_vs_entry_pct": 5.193482688391039,
+    "wick_loss_rate_pct_of_all": 7.1807936439397215,
+    "mean_loss_pct_of_margin": 18.447247959373883,
+    "p95_loss_pct_of_margin": 75.35,
+    "mean_pnl_pct_of_margin": -0.6564550576228063,
+    "mean_loss_pct_given_liquidated": 75.35000000000001
+   },
+   "stop_loss": {
+    "n": 23159,
+    "stop_rate_pct": 6.204931128287059,
+    "stopped_then_close_beyond_stop_in_favour_pct": 54.69728601252609,
+    "stopped_then_close_in_profit_vs_entry_pct": 2.0876826722338206,
+    "wick_loss_rate_pct_of_all": 3.3939289261194356,
+    "mean_loss_pct_of_margin": 18.486115423947073,
+    "p95_loss_pct_of_margin": 100.70000000000003,
+    "mean_pnl_pct_of_margin": -0.5350512714681688,
+    "mean_loss_pct_given_stopped": 100.70000000000007
+   },
+   "unwicked": {
+    "n": 23159,
+    "liquidation_rate_pct": 0.0,
+    "floor_touched_intrahold_rate_pct": 6.204931128287059,
+    "touched_then_close_beyond_floor_in_favour_pct": 54.69728601252609,
+    "touched_then_close_in_profit_vs_entry_pct": 2.0876826722338206,
+    "mean_loss_pct_of_margin": 17.928933308155802,
+    "p95_loss_pct_of_margin": 80.50444018530453,
+    "max_loss_pct_of_margin": 113.10586791934183,
+    "mean_pnl_pct_of_margin": -0.4977093742544382,
+    "mean_all_in_cost_pct_of_margin": 101.93132756838985,
+    "mean_fee_over_intrinsic_pct_of_margin": 1.9313275683898468,
+    "mean_payoff_pct_of_margin": 101.43361819413539
+   }
+  },
+  "L20_long": {
+   "perp": {
+    "n": 23159,
+    "liq_rate_pct": 51.89343235891014,
+    "liq_then_close_beyond_liq_price_in_favour_pct": 50.29122982193377,
+    "liq_then_close_in_profit_vs_entry_pct": 24.71293060409386,
+    "wick_loss_rate_pct_of_all": 26.097845330109244,
+    "mean_loss_pct_of_margin": 28.40433919881795,
+    "p95_loss_pct_of_margin": 50.7,
+    "mean_pnl_pct_of_margin": -1.7847187652787873,
+    "mean_loss_pct_given_liquidated": 50.69999999999999
+   },
+   "stop_loss": {
+    "n": 23159,
+    "stop_rate_pct": 28.187745584869813,
+    "stopped_then_close_beyond_stop_in_favour_pct": 54.27389705882353,
+    "stopped_then_close_in_profit_vs_entry_pct": 11.136642156862745,
+    "wick_loss_rate_pct_of_all": 15.298588021935316,
+    "mean_loss_pct_of_margin": 36.66516620055514,
+    "p95_loss_pct_of_margin": 101.40000000000018,
+    "mean_pnl_pct_of_margin": -3.6068904535644397,
+    "mean_loss_pct_given_stopped": 101.4002126530013
+   },
+   "unwicked": {
+    "n": 23159,
+    "liquidation_rate_pct": 0.0,
+    "floor_touched_intrahold_rate_pct": 28.187745584869813,
+    "touched_then_close_beyond_floor_in_favour_pct": 54.27389705882353,
+    "touched_then_close_in_profit_vs_entry_pct": 11.136642156862745,
+    "mean_loss_pct_of_margin": 33.69088829941655,
+    "p95_loss_pct_of_margin": 116.17097965989225,
+    "max_loss_pct_of_margin": 174.52422537987832,
+    "mean_pnl_pct_of_margin": -3.866090555681502,
+    "mean_all_in_cost_pct_of_margin": 111.33611496480779,
+    "mean_fee_over_intrinsic_pct_of_margin": 11.336114964807784,
+    "mean_payoff_pct_of_margin": 107.47002440912627
+   }
+  },
+  "L20_short": {
+   "perp": {
+    "n": 23159,
+    "liq_rate_pct": 52.42454337406623,
+    "liq_then_close_beyond_liq_price_in_favour_pct": 51.71732147269582,
+    "liq_then_close_in_profit_vs_entry_pct": 28.07841199242237,
+    "wick_loss_rate_pct_of_all": 27.112569627358695,
+    "mean_loss_pct_of_margin": 28.84133336101985,
+    "p95_loss_pct_of_margin": 50.7,
+    "mean_pnl_pct_of_margin": -3.8758631894451807,
+    "mean_loss_pct_given_liquidated": 50.699999999999996
+   },
+   "stop_loss": {
+    "n": 23159,
+    "stop_rate_pct": 27.363012219871326,
+    "stopped_then_close_beyond_stop_in_favour_pct": 52.94303298090579,
+    "stopped_then_close_in_profit_vs_entry_pct": 13.697333122928832,
+    "wick_loss_rate_pct_of_all": 14.486808584135758,
+    "mean_loss_pct_of_margin": 36.3798544186315,
+    "p95_loss_pct_of_margin": 101.40000000000018,
+    "mean_pnl_pct_of_margin": -2.681382088255785,
+    "mean_loss_pct_given_stopped": 101.40003744818077
+   },
+   "unwicked": {
+    "n": 23159,
+    "liquidation_rate_pct": 0.0,
+    "floor_touched_intrahold_rate_pct": 27.363012219871326,
+    "touched_then_close_beyond_floor_in_favour_pct": 52.94303298090579,
+    "touched_then_close_in_profit_vs_entry_pct": 13.697333122928832,
+    "mean_loss_pct_of_margin": 34.398105785533104,
+    "p95_loss_pct_of_margin": 120.6555549301806,
+    "max_loss_pct_of_margin": 182.91429874571358,
+    "mean_pnl_pct_of_margin": -3.512870719464027,
+    "mean_all_in_cost_pct_of_margin": 112.6869962660531,
+    "mean_fee_over_intrinsic_pct_of_margin": 12.686996266053105,
+    "mean_payoff_pct_of_margin": 109.17412554658907
+   }
+  }
+ }
+}
