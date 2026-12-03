@@ -1,0 +1,32 @@
+# build
+target/
+node_modules/
+.anchor/
+test-ledger/
+dist/
+.next/
+.turbo/
+*.tsbuildinfo
+# secrets
+.env
+.env.*
+!.env.example
+keys/
+*-keypair.json
+# data
+backtest/data/
+services/keeper/data/
+# working files (not part of the product)
+.agents/
+.remember/
+*-internal/
+BRIEF.md
+ALTERNATIVES.md
+MEMORY.md
+ui-prototypes/
+mockups/
+variants/
+design-ref/
+*.bundle
+*-backup*
+.playwright-mcp/
