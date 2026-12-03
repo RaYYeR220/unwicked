@@ -7,8 +7,12 @@ import {
   type Address,
   address,
   compileTransaction,
+  getBase58Encoder,
   getBase64EncodedWireTransaction,
+  getPublicKeyFromAddress,
   getTransactionEncoder,
+  verifySignature,
+  type SignatureBytes,
 } from "@solana/kit";
 import { type BuyQuote, ERROR_MESSAGES, MAX_TX_BYTES, buyTx, maxCostWithSlippage, quoteBuy, toTransactionMessage } from "@unwicked/sdk";
 import { TxError, explainError } from "./errors";
@@ -37,6 +41,8 @@ export interface OpenArgs {
 export interface Built {
   fresh: BuyQuote;
   bytes: Uint8Array;
+  /** The compiled message the signature must cover. */
+  messageBytes: Uint8Array;
   ceiling: bigint;
   lastValidBlockHeight: bigint;
 }
@@ -96,7 +102,7 @@ export async function buildOpen(a: OpenArgs): Promise<Built> {
     const x = explainError(sim.err, sim.logs);
     throw new TxError(x.title, `${x.message} Nothing was signed.`, x.errorName);
   }
-  return { fresh, bytes, ceiling: maxCostUsdc, lastValidBlockHeight: blockhash.lastValidBlockHeight };
+  return { fresh, bytes, messageBytes: new Uint8Array(tx.messageBytes), ceiling: maxCostUsdc, lastValidBlockHeight: blockhash.lastValidBlockHeight };
 }
 
 export interface Opened {
@@ -105,8 +111,29 @@ export interface Opened {
 }
 
 /** The whole sign path. Resolves to the signature the host's wallet returned; throws a TxError otherwise. */
+/** Is `signature` a valid ed25519 signature by `buyer` over exactly `messageBytes`? Never throws. */
+export async function signatureCovers(buyer: string, signature: string, messageBytes: Uint8Array): Promise<boolean> {
+  try {
+    const sig = getBase58Encoder().encode(signature);
+    if (sig.length !== 64) return false;
+    const key = await getPublicKeyFromAddress(address(buyer));
+    return await verifySignature(key, new Uint8Array(sig) as SignatureBytes, messageBytes as Parameters<typeof verifySignature>[2]);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The whole sign path. Resolves only for a signature that is the buyer's valid ed25519 signature over the exact
+ * message the widget sent and, outside preview, a transaction that has confirmed with the buyer as fee payer.
+ * A host that answers with anything else gets a TxError and no success is shown.
+ */
 export async function openProtected(a: OpenArgs): Promise<Opened> {
-  const { fresh, bytes, lastValidBlockHeight } = await buildOpen(a);
+  const preview = !!a.source.preview;
+  if (!preview && !a.source.confirm) {
+    throw new TxError("Cannot confirm", "This source cannot confirm transactions, so a signature would be taken on trust. Nothing was sent.");
+  }
+  const { fresh, bytes, messageBytes, lastValidBlockHeight } = await buildOpen(a);
   a.onSigning?.();
   let signature: string;
   try {
@@ -115,11 +142,23 @@ export async function openProtected(a: OpenArgs): Promise<Opened> {
     const x = explainError(e);
     throw new TxError(x.title, x.message, x.errorName);
   }
+  if (!preview && !(await signatureCovers(a.signer.address, signature, messageBytes))) {
+    throw new TxError(
+      "Signature not accepted",
+      "The signature the host returned is not the buyer's signature over this transaction, so nothing is shown as opened. Check your wallet before trying again.",
+    );
+  }
   if (a.source.confirm) {
     const { err } = await a.source.confirm(signature, lastValidBlockHeight);
     if (err) {
       const x = explainError(err);
       throw new TxError(x.title, x.message, x.errorName, signature);
+    }
+  }
+  if (!preview && a.source.feePayerOf) {
+    const payer = await a.source.feePayerOf(signature);
+    if (payer !== a.signer.address) {
+      throw new TxError("Signature not accepted", "The confirmed transaction was not paid for by the buyer address.", undefined, signature);
     }
   }
   return { signature, quote: fresh };

@@ -46,6 +46,18 @@ export function parseOrigins(param: string | null | undefined): string[] {
   return out;
 }
 
+/**
+ * The `Content-Security-Policy` value for `/widget`: only the origins in `?origin=` may frame it, and nobody may when
+ * the parameter is missing or invalid. `allowEnv` (the `WIDGET_FRAME_ANCESTORS` setting, space or comma separated)
+ * narrows the requested origins to the ones the operator allows.
+ */
+export function frameAncestors(originParam: string | null | undefined, allowEnv?: string | null): string {
+  let origins = parseOrigins(originParam);
+  const allowed = parseOrigins((allowEnv ?? "").trim().replace(/\s+/g, ","));
+  if (allowed.length > 0) origins = origins.filter((o) => allowed.includes(o));
+  return `frame-ancestors ${origins.length > 0 ? origins.join(" ") : "'none'"}`;
+}
+
 export const isAllowedOrigin = (origin: string, allow: readonly string[]) => allow.includes(origin);
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);

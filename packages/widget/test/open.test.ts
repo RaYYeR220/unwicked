@@ -90,3 +90,66 @@ describe("render", () => {
     expect(html.toLowerCase()).not.toContain("select wallet");
   });
 });
+
+import { generateKeyPairSigner, getBase58Decoder, signBytes } from "@solana/kit";
+import { signatureCovers } from "../src/open";
+
+describe("signature verification (live mode)", () => {
+  async function live() {
+    const t = await setup();
+    const buyer = await generateKeyPairSigner();
+    const source = Object.assign(Object.create(t.source), { preview: false, confirm: vi.fn(async () => ({ err: null })) });
+    return { t, buyer, source };
+  }
+  const b58 = getBase58Decoder();
+
+  it("rejects a random, well-formed signature and shows no success", async () => {
+    const { t, buyer, source } = await live();
+    const random = b58.decode(crypto.getRandomValues(new Uint8Array(64)));
+    const signer = { address: buyer.address, signAndSend: async () => random };
+    await expect(openProtected({ ...t.args, source, signer })).rejects.toMatchObject({ title: "Signature not accepted" });
+    expect(source.confirm).not.toHaveBeenCalled();
+  });
+
+  it("accepts the buyer's real signature over the exact message the widget sent", async () => {
+    const { t, buyer, source } = await live();
+    let sent: Uint8Array | undefined;
+    const signer = {
+      address: buyer.address,
+      signAndSend: async (tx: Uint8Array) => {
+        sent = tx;
+        // wire format: 1 length byte, 64 signature bytes, then the message
+        const message = tx.slice(1 + 64);
+        return b58.decode(await signBytes(buyer.keyPair.privateKey, message));
+      },
+    };
+    const done = await openProtected({ ...t.args, source, signer });
+    expect(sent).toBeTruthy();
+    expect(done.signature.length).toBeGreaterThan(60);
+    expect(source.confirm).toHaveBeenCalledTimes(1);
+  });
+
+  it("rejects a valid signature over different bytes, and one from a different key", async () => {
+    const { buyer } = await live();
+    const other = await generateKeyPairSigner();
+    const msg = new Uint8Array([1, 2, 3]);
+    const good = b58.decode(await signBytes(buyer.keyPair.privateKey, msg));
+    expect(await signatureCovers(buyer.address, good, msg)).toBe(true);
+    expect(await signatureCovers(buyer.address, good, new Uint8Array([1, 2, 4]))).toBe(false);
+    expect(await signatureCovers(other.address, good, msg)).toBe(false);
+    expect(await signatureCovers(buyer.address, "not base58!", msg)).toBe(false);
+  });
+
+  it("refuses to run without confirm outside preview, and checks the fee payer when it can", async () => {
+    const { t, buyer, source } = await live();
+    const noConfirm = Object.assign(Object.create(t.source), { preview: false, confirm: undefined });
+    const signer = { address: buyer.address, signAndSend: async () => SIG };
+    await expect(openProtected({ ...t.args, source: noConfirm, signer })).rejects.toMatchObject({ title: "Cannot confirm" });
+    const withPayer = Object.assign(source, { feePayerOf: async () => OWNER });
+    const real = {
+      address: buyer.address,
+      signAndSend: async (tx: Uint8Array) => b58.decode(await signBytes(buyer.keyPair.privateKey, tx.slice(65))),
+    };
+    await expect(openProtected({ ...t.args, source: withPayer, signer: real })).rejects.toMatchObject({ title: "Signature not accepted" });
+  });
+});

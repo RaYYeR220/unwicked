@@ -30,6 +30,9 @@ const toBase64 = (bytes: Uint8Array) => {
   return btoa(s);
 };
 
+const newId = (n: number) =>
+  typeof crypto !== "undefined" && typeof crypto.randomUUID === "function" ? crypto.randomUUID() : `s${Date.now().toString(36)}${n.toString(36)}${Math.random().toString(36).slice(2, 10)}`;
+
 export function createBridge(o: BridgeOptions): Bridge {
   const listeners = new Set<() => void>();
   const pending = new Map<string, { resolve(sig: string): void; reject(e: Error): void; timer: ReturnType<typeof setTimeout> }>();
@@ -50,7 +53,7 @@ export function createBridge(o: BridgeOptions): Bridge {
         address: from,
         signAndSend: (tx: Uint8Array) =>
           new Promise<string>((resolve, reject) => {
-            const id = `s${Date.now().toString(36)}${(seq++).toString(36)}`;
+            const id = newId(seq++);
             const timer = setTimeout(() => {
               pending.delete(id);
               reject(new Error("The host wallet did not answer. Nothing was sent."));

@@ -113,7 +113,7 @@ Host to frame:
 | `unwicked:signed` | `id`, `signature` (base58) | The host's wallet signed and sent the transaction in `sign-request` `id`. The frame shows the signature. |
 | `unwicked:rejected` | `id`, `reason?` | The person declined, or signing failed. The frame shows "Cancelled". |
 
-A sign request that gets no answer for two minutes fails with "The host wallet did not answer. Nothing was sent."
+Request ids are random UUIDs. A sign request that gets no answer for two minutes fails with "The host wallet did not answer. Nothing was sent."
 
 ## Security notes
 
@@ -123,7 +123,10 @@ A sign request that gets no answer for two minutes fails with "The host wallet d
 - **Always pass `widgetOrigin` and the frame's window when you send.** `sendToWidget` addresses the widget's origin only; never post with `"*"`.
 - **Replies are bound to a request.** `unwicked:signed` must carry the `id` of a pending request; a stray or repeated reply is ignored.
 - **Verify what you sign.** The host sees the whole transaction. A host that wants to check it can decode `tx` and look for the Unwicked program and its own address; the frame's own checks (ceiling, re-quote, simulation) are there to stop a mistake, not to replace the host's review.
-- **Frame-embedding.** Serve `/widget` with a `Content-Security-Policy: frame-ancestors` that lists the hosts you want, and nothing else, in production.
+- **Frame-embedding.** The app answers `/widget` with `Content-Security-Policy: frame-ancestors <the origins in ?origin=>`, or `'none'` when `origin` is missing or invalid, so the allowlist also decides who may embed the frame. Set `WIDGET_FRAME_ANCESTORS` (space or comma separated origins) on the server to narrow it further; it can only remove origins, never add them.
+- **Signatures are verified.** On `unwicked:signed` the frame checks that the signature is the buyer's ed25519 signature over the exact message bytes it sent. Anything else (a random base58 string, a signature over a different transaction or from another key) is refused and nothing is shown as opened, and `onSigned` does not fire. Outside preview the frame also requires the transaction to confirm (a source without `confirm` is refused), and, where the source provides `feePayerOf`, that the confirmed fee payer is the buyer.
+- **The host must sign and submit exactly the requested transaction** and return that transaction's signature. A host that changes the transaction, or returns another signature, will fail the check above.
+- **Changing wallet.** A second `unwicked:connect` with a different address replaces the address the frame uses for the next request; a request already sent keeps the address it was built for, and its signature is checked against that address. Send `unwicked:disconnect` first if you want the frame to stop offering to sign in between.
 - **Eligibility.** The attestation is stored in the frame's `localStorage` under the same key as the app (`unwicked.eligibility.v1`). Where third-party storage is blocked it holds for the session. Hosts remain responsible for their own jurisdiction rules.
 
 ## Development

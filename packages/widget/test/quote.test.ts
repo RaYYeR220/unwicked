@@ -97,3 +97,47 @@ describe("quote -> event", () => {
     expect(parseWidgetMessage({ type: "unwicked:quote", ...ev })).toMatchObject({ type: "unwicked:quote", market: "SOL", side: "long" });
   });
 });
+
+import { PARAMS_STALE_SECS, Side, quoteBuy } from "@unwicked/sdk";
+import { BUY_SLIPPAGE_BPS as APP_SLIPPAGE } from "../../../apps/web/lib/config";
+import { effectiveLeverage as appEffective } from "../../../apps/web/lib/ticket";
+import { effectiveLeverage } from "../src/ticket";
+
+describe("parity with the app", () => {
+  it("uses the app's 50 bps signed-ceiling constant", () => {
+    expect(BUY_SLIPPAGE_BPS).toBe(APP_SLIPPAGE);
+  });
+
+  it("clamps leverage the same way for every kind and cap", () => {
+    for (const kind of [0, 1, 2]) for (const cap of [5, 10, 20]) for (const chosen of [2, 3, 5, 10, 20]) expect(effectiveLeverage(chosen, kind, cap)).toBe(appEffective(chosen, kind, cap));
+  });
+
+  it("quotes exactly what the app's call to quoteBuy returns", async () => {
+    const { data, series, mark } = await load();
+    const marginUsdc = 75_000_000n;
+    const t = now();
+    const ours = computeQuote({ data, series, mark, now: t, side: "short", leverage: 10, marginUsdc }).q!;
+    const theirs = quoteBuy({
+      config: { paused: data.paused, paramsStaleSecs: BigInt(PARAMS_STALE_SECS) },
+      market: data.market, series: series.series, mark, now: t, side: Side.Short,
+      leverage: effectiveLeverage(10, series.series.kind, data.market.maxLev), marginUsdc, strict: false,
+    });
+    expect(ours).toEqual(theirs);
+  });
+
+  it("minimum notional: $25 to open a new strike, $1 to add to an existing one", async () => {
+    const { data, series, mark } = await load();
+    const seen = new Set<boolean>();
+    for (const lev of [2, 3, 5, 10]) for (const side of ["long", "short"] as const) {
+      const first = computeQuote({ data, series, mark, now: now(), side, leverage: lev, marginUsdc: 100_000n }).q!;
+      expect(first.belowMinimum).toBe(true);
+      const at = computeQuote({ data, series, mark, now: now(), side, leverage: lev, marginUsdc: first.minMarginUsdc }).q!;
+      expect(at.belowMinimum).toBe(false);
+      seen.add(at.opensNewSlot);
+      expect(at.notionalUsdc).toBeGreaterThanOrEqual(at.opensNewSlot ? 25_000_000n : 1_000_000n);
+      const under = computeQuote({ data, series, mark, now: now(), side, leverage: lev, marginUsdc: first.minMarginUsdc - 10_000n }).q!;
+      expect(under.belowMinimum).toBe(true);
+    }
+    expect(seen.size).toBeGreaterThan(0);
+  });
+});

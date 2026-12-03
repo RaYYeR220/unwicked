@@ -127,3 +127,39 @@ describe("bridge", () => {
     expect(spy).not.toHaveBeenCalled();
   });
 });
+
+import { frameAncestors } from "../src/protocol";
+
+describe("frame-ancestors", () => {
+  it("lists the requested origins, or 'none' without a valid one", () => {
+    expect(frameAncestors("https://a.example")).toBe("frame-ancestors https://a.example");
+    expect(frameAncestors("https://a.example,http://localhost:3000")).toBe("frame-ancestors https://a.example http://localhost:3000");
+    for (const bad of [null, undefined, "", "*", "null", "https://a.example/path", "javascript:1"]) expect(frameAncestors(bad)).toBe("frame-ancestors 'none'");
+  });
+  it("WIDGET_FRAME_ANCESTORS narrows the request and never widens it", () => {
+    expect(frameAncestors("https://a.example,https://b.example", "https://b.example https://c.example")).toBe("frame-ancestors https://b.example");
+    expect(frameAncestors("https://a.example", "https://b.example")).toBe("frame-ancestors 'none'");
+    expect(frameAncestors("https://a.example", "")).toBe("frame-ancestors https://a.example");
+    expect(frameAncestors(null, "https://b.example")).toBe("frame-ancestors 'none'");
+  });
+});
+
+describe("second connect", () => {
+  it("replaces the address; a request already sent keeps the address it was built for", async () => {
+    const h = harness(["https://host.example"]);
+    h.deliver({ type: "unwicked:connect", address: ADDR });
+    const first = h.bridge.signer!;
+    h.deliver({ type: "unwicked:connect", address: "11111111111111111111111111111113" });
+    expect(h.bridge.signer?.address).toBe("11111111111111111111111111111113");
+    expect(first.address).toBe(ADDR);
+  });
+  it("request ids are unique uuids", () => {
+    const h = harness(["https://host.example"]);
+    h.deliver({ type: "unwicked:connect", address: ADDR });
+    void h.bridge.signer!.signAndSend(new Uint8Array([1])).catch(() => undefined);
+    void h.bridge.signer!.signAndSend(new Uint8Array([1])).catch(() => undefined);
+    const ids = h.sent.filter((s) => s.msg.type === "unwicked:sign-request").map((s) => s.msg.id);
+    expect(new Set(ids).size).toBe(2);
+    expect(ids[0]).toMatch(/^[0-9a-f-]{36}$/);
+  });
+});

@@ -12,7 +12,16 @@ const RECORD = () => {
   });
 };
 
-test("widget_emits_quote_message", async ({ page }) => {
+test("widget_emits_quote_message", async ({ page, baseURL }) => {
+  // the frame-ancestors header would stop the two frames below from loading at all (see widget_frame_ancestors_header);
+  // strip it here so this test exercises the postMessage allowlist on its own
+  const origin0 = new URL(baseURL!).origin;
+  await page.route((url) => url.pathname === "/widget" && !url.searchParams.get("origin")?.startsWith(origin0), async (route) => {
+    const res = await route.fetch();
+    const headers = { ...res.headers() };
+    delete headers["content-security-policy"];
+    await route.fulfill({ response: res, headers });
+  });
   await page.goto("/embed");
   await page.evaluate(RECORD);
   const host = await page.evaluate(() => window.location.origin);
@@ -99,4 +108,14 @@ test("widget_host_decline_shows_cancelled", async ({ page }) => {
   await page.getByTestId("host-decline").click();
   await expect(frame.getByTestId("uw-fail")).toContainText("Cancelled");
   await expect(frame.getByTestId("uw-signature")).toHaveCount(0);
+});
+
+test("widget_frame_ancestors_header", async ({ request, baseURL }) => {
+  const csp = async (qs: string) => (await request.get(`/widget?market=SOL${qs}`)).headers()["content-security-policy"];
+  const origin = new URL(baseURL!).origin;
+  expect(await csp(`&origin=${encodeURIComponent(origin)}`)).toBe(`frame-ancestors ${origin}`);
+  expect(await csp(`&origin=${encodeURIComponent(origin + ",https://b.example")}`)).toBe(`frame-ancestors ${origin} https://b.example`);
+  expect(await csp("")).toBe("frame-ancestors 'none'");
+  expect(await csp("&origin=*")).toBe("frame-ancestors 'none'");
+  expect(await csp("&origin=https%3A%2F%2Fb.example%2Fpath")).toBe("frame-ancestors 'none'");
 });

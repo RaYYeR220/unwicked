@@ -34,7 +34,10 @@ export interface ChainReads {
   positionMintExists(series: Address, strikeIdx: number, side: Side): Promise<boolean>;
   latestBlockhash(): Promise<{ blockhash: Blockhash; lastValidBlockHeight: bigint }>;
   simulate(wireBase64: string): Promise<{ err: unknown; logs: readonly string[] }>;
+  /** Required outside preview: a signature is only shown as success once it has confirmed. */
   confirm?(signature: string, lastValidBlockHeight: bigint): Promise<{ err: unknown }>;
+  /** Optional: the fee payer of a confirmed transaction (base58). When present it must equal the buyer. */
+  feePayerOf?(signature: string): Promise<string | null>;
 }
 
 /** Everything the ticket reads: markets and series, the live mark, and the chain. */
