@@ -7,6 +7,12 @@
 import { PHOENIX_PROD } from "@unwicked/sdk";
 import type { ApiInstruction, BuildRegisterResponse } from "./phoenix.ts";
 
+/**
+ * Phoenix's onboarder key as returned by build-register-ixs (identical across every dry run on 2026-12-03 and 12-04).
+ * Pinned so a changed answer is a stop, not a silent co-signer swap. Phoenix may rotate it: confirm against their docs or
+ * team, then pass --onboarder <key>.
+ */
+export const KNOWN_ONBOARDER = "EzkM8YbCkBLaCqX2cdxtMyxfTLpKui3mWQWnhe5w2P4Z";
 export const REGISTER_TRADER_DISC = "4bf3e0a701053320";
 export const SET_CAPABILITIES_DISC = "cfaa111535235897";
 const hex = (b: number[]) => b.map((x) => x.toString(16).padStart(2, "0")).join("");
@@ -18,6 +24,8 @@ export interface GuardExpect {
   expectedTrader: string;
   maxPositions: number;
   phoenixProgram?: string;
+  /** Pinned Phoenix onboarder; the response must name exactly this key. */
+  onboarder?: string;
 }
 
 /** Every reason the response must not be signed. Empty = the shape is exactly the expected one. */
@@ -28,6 +36,7 @@ export function checkRegisterResponse(b: BuildRegisterResponse, e: GuardExpect):
   if (b.txFeePayer !== e.deployer) p.push(`txFeePayer is ${b.txFeePayer}, not the deployer`);
   if (b.maxPositions !== e.maxPositions) p.push(`maxPositions in the response is ${b.maxPositions}, requested ${e.maxPositions}`);
   if (b.traderPda !== e.expectedTrader) p.push(`traderPda ${b.traderPda} is not the derived ${e.expectedTrader}`);
+  if (e.onboarder && b.traderOnboarder !== e.onboarder) p.push(`onboarder is ${b.traderOnboarder}, expected the pinned ${e.onboarder}`);
   if (b.traderOnboarder === e.deployer) p.push("the onboarder is the deployer");
   if (!Array.isArray(b.instructions) || b.instructions.length !== 2) {
     p.push(`expected exactly 2 instructions, got ${b.instructions?.length}`);

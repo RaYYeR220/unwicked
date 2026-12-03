@@ -18,7 +18,7 @@ import {
   setTransactionMessageLifetimeUsingBlockhash,
 } from "@solana/kit";
 import { PHOENIX_PROD, associatedTokenPda, phoenixTraderPda } from "@unwicked/sdk";
-import { checkRegisterResponse, checkSimDelta } from "./lib/register-guard.ts";
+import { KNOWN_ONBOARDER, checkRegisterResponse, checkSimDelta } from "./lib/register-guard.ts";
 import { fmtSol, has, parseArgs, str } from "./lib/args.ts";
 import { createRpc, explorerAcct, explorerTx, getAccount, getAccounts, getSolBalance, loadSigner, simulateAccounts, tokenAmount, waitForSignature } from "./lib/chain.ts";
 import { DEFAULT_DEPLOYER_KEYPAIR, DEFAULT_RPC, DEPLOYER, HEDGER_PDA, PHOENIX_API, USDC_MINT, rentExempt } from "./lib/constants.ts";
@@ -78,7 +78,7 @@ async function main() {
   const [expectedTrader] = await phoenixTraderPda(PHOENIX_PROD.program, HEDGER_PDA, 0);
   out(`derived trader PDA (seeds trader, hedger, [0,0]): ${expectedTrader}${expectedTrader === built.traderPda ? "  matches" : "  MISMATCH"}`);
   if (expectedTrader !== built.traderPda) throw new Error(`Phoenix trader PDA ${built.traderPda} is not the PDA derived from the hedger (${expectedTrader}); stop.`);
-  const guardProblems = checkRegisterResponse(built, { deployer: DEPLOYER, hedger: HEDGER_PDA, expectedTrader, maxPositions });
+  const guardProblems = checkRegisterResponse(built, { deployer: DEPLOYER, hedger: HEDGER_PDA, expectedTrader, maxPositions, onboarder: str(args, "onboarder", undefined, KNOWN_ONBOARDER) });
   out(`allowlist:       ${guardProblems.length ? "REFUSED" : "ok (2 Phoenix instructions: register_trader, set_trader_capabilities_delegated; deployer pays, onboarder co-signs)"}`);
   for (const g of guardProblems) out(`  ! ${g}`);
   if (guardProblems.length) throw new Error("Phoenix's response is not the expected registration; nothing will be signed.");

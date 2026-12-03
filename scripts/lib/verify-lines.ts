@@ -155,9 +155,6 @@ export function evaluate(s: OnchainState, e: Expect): Line[] {
       else {
         const pd: string[] = [];
         if (m.phoenixMarket !== ph.marketPubkey) pd.push(`market ${m.phoenixMarket} vs Phoenix ${ph.marketPubkey}`);
-        const slot = e.mapSlots?.[row.symbol];
-        if (slot === undefined) pd.push("Phoenix PerpAssetMap slot unknown");
-        else if (m.assetIndex !== slot) pd.push(`asset index ${m.assetIndex} vs PerpAssetMap slot ${slot}`);
         if (m.tickSize !== ph.tickSize) pd.push(`tick ${m.tickSize} vs ${ph.tickSize}`);
         if (m.baseLotsDecimals !== ph.baseLotsDecimals) pd.push(`lot decimals ${m.baseLotsDecimals} vs ${ph.baseLotsDecimals}`);
         L.push(
@@ -169,6 +166,17 @@ export function evaluate(s: OnchainState, e: Expect): Line[] {
         );
       }
     } else L.push(skip(`${row.symbol}: Phoenix identity not compared (markets API unavailable)`));
+    // from Phoenix's on-chain map, so it runs even when the REST API is down
+    const slot = e.mapSlots?.[row.symbol];
+    if (slot === undefined) L.push(fail(`${row.symbol}: Phoenix PerpAssetMap slot unknown (market not found in the map)`));
+    else
+      L.push(
+        check(
+          m.assetIndex === slot,
+          `${row.symbol}: asset index ${m.assetIndex} is its PerpAssetMap slot`,
+          `${row.symbol}: asset index ${m.assetIndex} is not its PerpAssetMap slot ${slot}`,
+        ),
+      );
     const age = s.nowSecs - Number(m.paramsTs);
     const stale = c ? Number(c.paramsStaleSecs) : Number(DEFAULTS.paramsStaleSecs);
     L.push(

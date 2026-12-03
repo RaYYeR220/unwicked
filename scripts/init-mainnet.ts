@@ -28,6 +28,7 @@ import {
   type Instruction,
   type TransactionSigner,
   address,
+  createKeyPairSignerFromBytes,
   createKeyPairSignerFromPrivateKeyBytes,
   createNoopSigner,
   getAddressDecoder,
@@ -82,6 +83,7 @@ import {
   rentExempt,
 } from "./lib/constants.ts";
 import { estimateInitSol } from "./lib/funding.ts";
+import { type DeploymentsFile, checkRecordedHash, mergeDeployments } from "./lib/deployments.ts";
 import { validateAuthorities } from "./lib/keys.ts";
 import { checkAgainstMap } from "./lib/perp-map.ts";
 import { addMarketIx, initConfigIx, initHedgerIx, initVaultIx, setComputeUnitPriceIx, systemTransferIx, transferCheckedIx } from "./lib/ixs.ts";
@@ -103,6 +105,7 @@ import { fetchMarkUsd, fetchPhoenixMarkets, programName } from "./lib/phoenix.ts
 import { type OnchainState, readDeployerAssets, readOnchain } from "./lib/state.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
+const depFilePath = resolve(here, "..", "deployments", "mainnet.json");
 const args = parseArgs(process.argv.slice(2));
 const send = has(args, "send");
 const yes = has(args, "yes");
@@ -114,6 +117,10 @@ const keeperPath = str(args, "keeper-keypair", "KEEPER_KEYPAIR_PATH", DEFAULT_KE
 const demoPath = str(args, "demo-keypair", "DEMO_KEYPAIR_PATH", DEFAULT_DEMO_KEYPAIR)!;
 const riskPath = str(args, "risk-authority-keypair", "RISK_AUTHORITY_KEYPAIR_PATH", join(dirname(DEFAULT_KEEPER_KEYPAIR), "risk-authority.json"))!;
 const priorityFee = BigInt(str(args, "priority-fee", "PRIORITY_FEE_MICRO_LAMPORTS", "5000")!);
+if (priorityFee < 0n || priorityFee > 200_000n) {
+  console.error("ERROR: --priority-fee must be 0..=200000 micro-lamports per compute unit");
+  process.exit(1);
+}
 const keeperPub = str(args, "keeper", "KEEPER_PUBKEY");
 const riskPub = str(args, "risk-authority", "RISK_AUTHORITY_PUBKEY");
 const outDir = resolve(str(args, "out-dir") ?? join(here, "out"));
@@ -151,10 +158,12 @@ const addrDec = getAddressDecoder();
 const addrEnc = getAddressEncoder();
 
 /** Public key of a keypair file without ever printing or returning the secret half. */
-function keypairAddress(path: string): Address | undefined {
+async function keypairAddress(path: string): Promise<Address | undefined> {
   try {
     const b = Uint8Array.from(JSON.parse(readFileSync(expandHome(path), "utf8")) as number[]);
-    return b.length === 64 ? addrDec.decode(b.slice(32)) : undefined;
+    if (b.length !== 64) return undefined;
+    // throws unless the secret half really derives the stored public half
+    return (await createKeyPairSignerFromBytes(b)).address;
   } catch {
     return undefined;
   }
@@ -231,7 +240,7 @@ async function main() {
   let st = await readState();
   const assets = await readDeployerAssets(rpc, DEPLOYER, USDC_MINT);
 
-  const demoAddr = keypairAddress(demoPath);
+  const demoAddr = await keypairAddress(demoPath);
   const demoBal = async () => {
     if (!demoAddr) return { sol: 0n, usdc: 0n };
     const [ata] = await associatedTokenPda(demoAddr, USDC_MINT);
@@ -241,18 +250,19 @@ async function main() {
   };
 
   // ---- lookup table
-  const keeperAddr = keypairAddress(keeperPath);
+  const keeperAddr = await keypairAddress(keeperPath);
   const authorityProblems = validateAuthorities({
     deployer: DEPLOYER,
     keeper: keeperPub,
     riskAuthority: riskPub,
     keeperFileAddress: keeperAddr,
-    riskFileAddress: keypairAddress(riskPath),
+    riskFileAddress: await keypairAddress(riskPath),
     keeperPath,
     riskPath,
   });
   let lutAddress: Address | undefined = (str(args, "lookup-table", "LOOKUP_TABLE_ADDRESS") as Address | undefined) ?? readLatest().lookupTable;
   let phoenixCtx: Awaited<ReturnType<typeof fetchPhoenixContext>> | undefined;
+  let perpMap: ReturnType<typeof getAccount> | undefined;
   const getPhoenixCtx = async () => (phoenixCtx ??= await fetchPhoenixContext(rpc as any, PHOENIX_PROD));
 
   async function lutStatus(state: OnchainState): Promise<LookupTableStatus> {
@@ -365,7 +375,7 @@ async function main() {
         if (!ph) return { skip: `${row.symbol}: no Phoenix identity` };
         const lots = stepLots(row.maxStepNotionalUsd, await mark(row.symbol), ph.baseLotsDecimals);
         const ctxPh = await getPhoenixCtx();
-        const mapAcc = await getAccount(rpc, ctxPh.perpAssetMap);
+        const mapAcc = await (perpMap ??= getAccount(rpc, ctxPh.perpAssetMap));
         if (!mapAcc) return { skip: `${row.symbol}: Phoenix PerpAssetMap ${ctxPh.perpAssetMap} not found` };
         const chk = checkAgainstMap(mapAcc.data, { symbol: row.symbol, marketPubkey: ph.marketPubkey, tickSize: ph.tickSize, baseLotsDecimals: ph.baseLotsDecimals, assetId: ph.assetId });
         if (chk.problems.length || !chk.entry) return { skip: `REFUSED, market identity is immutable: ${chk.problems.join("; ")}` };
@@ -451,7 +461,7 @@ async function main() {
       }
       case "demo_wallet": {
         let demo: TransactionSigner;
-        if (existsSync(expandHome(demoPath))) demo = send ? await loadSigner(demoPath) : createNoopSigner(keypairAddress(demoPath)!);
+        if (existsSync(expandHome(demoPath))) demo = send ? await loadSigner(demoPath) : createNoopSigner((await keypairAddress(demoPath))!);
         else if (send) demo = await generateDemoKeypair(demoPath);
         else return { skip: `would generate a new demo keypair at ${demoPath} (mode 600) and fund it` };
         const cur = await demoBal();
@@ -510,6 +520,16 @@ async function main() {
   }
 
   // ---- send
+  const recordedFile = JSON.parse(readFileSync(depFilePath, "utf8")) as DeploymentsFile;
+  const hashProblems = checkRecordedHash(recordedFile.executableHash, st.program.hash);
+  out(`recorded build hash: ${recordedFile.executableHash ?? "(none)"}`);
+  out(`deployed program hash: ${st.program.hash ?? "(not deployed)"}`);
+  if (hashProblems.length) {
+    out("Refusing to send:");
+    for (const h of hashProblems) out(`  ${h}`);
+    process.exitCode = 1;
+    return;
+  }
   const blocked = plan.filter((p) => p.status === "blocked" && (!only || p.id.startsWith(only)));
   if (blocked.length) {
     out("Refusing to send: blocked steps (fix the flags / prerequisites first):");
@@ -586,7 +606,7 @@ async function main() {
   out(`Record: ${file}`);
   out(`Launch facts: ${depFile}  (commit this file: pnpm verify:onchain reads it)`);
   if (lutAddress) out(`Lookup table: ${lutAddress}  (keeper env LOOKUP_TABLE_ADDRESS=${lutAddress})`);
-  out(failed ? "Run stopped early; see above." : "Next: start the keeper, then `pnpm verify:onchain --deploy-file <record>`.");
+  out(failed ? "Run stopped early; see above." : "Next: start the keeper, then `pnpm verify:onchain` (it reads deployments/mainnet.json; add the deploy, register and smoke signatures there first).");
   process.exitCode = failed ? 1 : 0;
 
   // -------------------------------------------------------------- inner fns
@@ -626,36 +646,34 @@ async function addressesOf(st: OnchainState) {
     hedgerTrader: st.trader.address,
     markets,
     lookupTable: readLatest().lookupTable,
-    demoWallet: keypairAddress(demoPath),
+    demoWallet: await keypairAddress(demoPath),
   };
 }
 
 /** Tracked launch facts (deployments/mainnet.json): what verify:onchain checks the chain against. Written on --send only. */
 function writeDeployments(st: OnchainState, records: StepRecord[], lut: Address | undefined, failed: boolean): string {
-  const file = resolve(here, "..", "deployments", "mainnet.json");
-  let cur: Record<string, any> = {};
+  let cur: DeploymentsFile = {};
   try {
-    cur = JSON.parse(readFileSync(file, "utf8"));
+    cur = JSON.parse(readFileSync(depFilePath, "utf8"));
   } catch {
     /* first write */
   }
-  const sigs = records.flatMap((r) => r.signatures);
-  const next = {
-    ...cur,
-    status: failed ? "init-partial" : "initialized",
-    programId: UNWICKED_PROGRAM_ID,
+  const next = mergeDeployments(cur, {
+    admin: st.config?.admin ?? cur.config?.admin ?? DEPLOYER,
+    keeper: st.config?.keeper ?? keeperPub ?? null,
+    riskAuthority: st.config?.riskAuthority ?? riskPub ?? null,
     deployer: DEPLOYER,
+    programId: UNWICKED_PROGRAM_ID,
     hedger: st.hedger,
     hedgerTrader: st.trader.address,
-    executableHash: st.program.hash ?? cur.executableHash ?? null,
-    config: { admin: st.config?.admin ?? cur.config?.admin ?? DEPLOYER, keeper: st.config?.keeper ?? keeperPub ?? null, riskAuthority: st.config?.riskAuthority ?? riskPub ?? null },
-    lookupTable: lut ?? cur.lookupTable ?? null,
-    signatures: { ...cur.signatures, init: [...new Set([...(cur.signatures?.init ?? []), ...sigs])] },
-    updatedAt: new Date().toISOString(),
-  };
-  mkdirSync(dirname(file), { recursive: true });
-  writeFileSync(file, JSON.stringify(next, null, 2) + "\n");
-  return file;
+    lookupTable: lut,
+    signatures: records.flatMap((r) => r.signatures),
+    failed,
+    now: new Date().toISOString(),
+  });
+  mkdirSync(dirname(depFilePath), { recursive: true });
+  writeFileSync(depFilePath, JSON.stringify(next, null, 2) + "\n");
+  return depFilePath;
 }
 
 function writeOut(records: StepRecord[], plan: PlannedStep[], startedAt: string, prefix: string, addresses: unknown): string {

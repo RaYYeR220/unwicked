@@ -258,7 +258,7 @@ describe("launched cluster", () => {
     state.markets.find((m) => m.symbol === "GOLD")!.market!.assetIndex = 65556;
     state.trader.account!.owner = A("11111111111111111111111111111111");
     const f = fails(evaluate(state, full(phoenix))).join(String.fromCharCode(10));
-    expect(f).toMatch(/GOLD: Phoenix identity differs: asset index 65556 vs PerpAssetMap slot 8/);
+    expect(f).toMatch(/GOLD: asset index 65556 is not its PerpAssetMap slot 8/);
     expect(f).toMatch(/not the Phoenix program/);
   });
 
@@ -266,6 +266,18 @@ describe("launched cluster", () => {
     const { state, phoenix } = launched();
     const f = fails(evaluate(state, full(phoenix, { lookupTable: { address: "lut", exists: false, addressCount: 0 } }))).join(String.fromCharCode(10));
     expect(f).toMatch(/lookup table lut does not exist/);
+  });
+
+  it("checks the asset index against the on-chain map slot even when Phoenix REST is down", () => {
+    const { state } = launched();
+    const slots = Object.fromEntries(LAUNCH_MARKETS.map((r, i) => [r.symbol, i + 1]));
+    const ok = evaluate(state, full([] as never, { phoenix: undefined, mapSlots: slots }));
+    expect(fails(ok).filter((t) => /slot/i.test(t))).toEqual([]);
+    expect(ok.some((l) => l.status === "PASS" && /GOLD: asset index 8 is its PerpAssetMap slot/.test(l.text))).toBe(true);
+    const bad = evaluate(state, full([] as never, { phoenix: undefined, mapSlots: { ...slots, GOLD: 20 } }));
+    expect(fails(bad).join()).toMatch(/GOLD: asset index 8 is not its PerpAssetMap slot 20/);
+    const unknown = evaluate(state, full([] as never, { phoenix: undefined, mapSlots: undefined }));
+    expect(fails(unknown).join()).toMatch(/slot unknown/);
   });
 
   it("checks listed transactions", () => {
