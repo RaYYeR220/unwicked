@@ -6,7 +6,7 @@ import { useSelectedWalletAccount } from "@solana/react";
 import type { Market } from "@unwicked/sdk";
 import { toMarket } from "@/lib/adapt";
 import { loadBook } from "@/lib/book";
-import { useChain, useClosesMany, useMarkets, useMarks, usePositions, useSeriesList } from "@/lib/data";
+import { useChain, useClosesMany, useMarkets, useMarks, usePositions, useSeriesList, useVault } from "@/lib/data";
 import { shortAddr } from "@/lib/format";
 import { Skeleton, ui } from "@/components/ui";
 import { PositionCard } from "./PositionCard";
@@ -23,6 +23,7 @@ export function PositionsView() {
   const { data: kps, error: kErr } = usePositions(owner);
   const { data: markets } = useMarkets();
   const { data: seriesList } = useSeriesList();
+  const { data: vault } = useVault();
   const kpsKey = (kps ?? []).map((p) => `${p.series}:${p.strikeIdx}:${p.side}:${p.qty}`).join("|");
   const { data: book, error: bookErr } = useChain(owner && kps ? ["book", owner, kpsKey] : null, (c) => loadBook(c, owner!, kps!), 20_000);
 
@@ -111,6 +112,7 @@ export function PositionsView() {
                 closes={m ? closes?.[m.symbol] : undefined}
                 seriesList={seriesList}
                 readOnly={readOnly}
+                paused={vault?.paused ?? false}
               />
             );
           })}

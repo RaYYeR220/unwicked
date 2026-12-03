@@ -16,7 +16,8 @@ export const RPC_URL =
 
 const trim = (s: string) => s.replace(/\/+$/, "");
 
-export const KEEPER_API = FIXTURE ? "/fixture" : trim(process.env.NEXT_PUBLIC_KEEPER_API || "http://localhost:8787");
+/** Required for a live build (next.config refuses to build without it); empty means "not configured". */
+export const KEEPER_API = FIXTURE ? "/fixture" : trim(process.env.NEXT_PUBLIC_KEEPER_API ?? "");
 
 export const PHOENIX_API = FIXTURE
   ? "/fixture/phoenix"
@@ -39,4 +40,5 @@ export const CLUSTER_LABEL = CLUSTER === "mainnet-beta" ? "Mainnet" : CLUSTER ==
 /** Slippage tolerances in bps. */
 export const BUY_SLIPPAGE_BPS = 50;
 export const CLOSE_SLIPPAGE_BPS = 100;
+export const ROLL_SLIPPAGE_BPS = 100;
 export const VAULT_SLIPPAGE_BPS = 50;

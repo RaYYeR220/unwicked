@@ -8,6 +8,7 @@ import {
   PARAMS_STALE_SECS,
   Side,
   closeTx,
+  maxCostWithSlippage,
   minProceedsWithSlippage,
   quoteBuy,
   quoteClose,
@@ -22,20 +23,36 @@ import { useSWRConfig } from "swr";
 import { fpFromUsd, toSeries } from "@/lib/adapt";
 import type { BookEntry } from "@/lib/book";
 import { chain } from "@/lib/chain";
-import { CLOSE_SLIPPAGE_BPS } from "@/lib/config";
+import { useAttestation } from "@/lib/attest";
+import { CLOSE_SLIPPAGE_BPS, ROLL_SLIPPAGE_BPS } from "@/lib/config";
 import { useNow } from "@/lib/data";
 import { fmtCents, fmtPct, fmtPrice, fmtQty, fmtUsd, fmtUtc, fpToNumber, toCents, utcHm } from "@/lib/format";
 import { horizonTitle } from "@/lib/horizon";
+import { fetchMark } from "@/lib/phoenix";
 import type { KSeries } from "@/lib/keeper";
 import { effectiveLeverage, offeredLeverages, ticketFigures } from "@/lib/ticket";
 import { TxError, explainError, sendInstructions } from "@/lib/tx";
 import { useSender } from "@/lib/wallet/WalletProvider";
 import { Countdown, Row, Skeleton, TxLink, ui } from "@/components/ui";
+import { Attestation } from "@/components/ui/Attestation";
 import { useToast } from "@/components/shell/Toasts";
 import { Thread } from "@/components/thread/Thread";
 import s from "./positions.module.css";
 
 const KIND_NAMES = ["daily", "weekly", "event"] as const;
+
+/** Largest slippage allowance (<= max) whose cost ceiling stays within what the person saw. */
+function buyBpsWithin(cost: bigint, shownCeiling: bigint, max: number): number {
+  for (let b = max; b >= 0; b--) if (maxCostWithSlippage(cost, b) <= shownCeiling) return b;
+  return 0;
+}
+/** Largest slippage allowance (<= max) whose proceeds floor stays at or above what the person saw. */
+function closeBpsWithin(proceeds: bigint, shownFloor: bigint, max: number): number {
+  for (let b = max; b >= 0; b--) if (minProceedsWithSlippage(proceeds, b) >= shownFloor) return b;
+  return 0;
+}
+
+const moved = (detail: string) => new TxError("The price moved", `${detail} Check the new figures and try again.`);
 
 export function PositionCard({
   entry,
@@ -46,6 +63,7 @@ export function PositionCard({
   closes,
   seriesList,
   readOnly,
+  paused,
 }: {
   entry: BookEntry;
   symbol: string | undefined;
@@ -55,8 +73,10 @@ export function PositionCard({
   closes: number[] | undefined;
   seriesList: KSeries[] | undefined;
   readOnly: boolean;
+  paused: boolean;
 }) {
   const now = useNow(5_000);
+  const [attestedAt] = useAttestation();
   const sender = useSender();
   const toast = useToast();
   const { mutate } = useSWRConfig();
@@ -105,6 +125,24 @@ export function PositionCard({
   const pnl = valueUsdc !== undefined && paid !== undefined ? valueUsdc - paid : undefined;
   const canAct = !readOnly && !!sender && !busy;
 
+  /** Close quote on a fresh Phoenix mark and clock, right before a transaction is built. */
+  const freshClose = async () => {
+    if (!series || !market) throw new TxError("Quote unavailable", "Refresh the page and try again.");
+    const m = fpFromUsd((await fetchMark(sym)).price);
+    const t = Math.floor(Date.now() / 1000);
+    const close = quoteClose({
+      config: { paramsStaleSecs: BigInt(PARAMS_STALE_SECS) },
+      market,
+      series,
+      mark: m,
+      now: t,
+      strikeIdx: entry.strikeIdx,
+      side: entry.side,
+      qty: entry.qty,
+    });
+    return { mark: m, now: t, close };
+  };
+
   const refresh = () =>
     mutate((k) => Array.isArray(k) && ((k[0] === "k" && typeof k[1] === "string" && k[1].startsWith("/positions")) || (k[0] === "chain" && k[1] === "book")));
 
@@ -125,10 +163,14 @@ export function PositionCard({
   };
 
   const doClose = () =>
-    run(`Closed ${sym} ${side === "long" ? "↑" : "↓"} for ${value.close ? fmtUsd(value.close.proceedsUsdc) : ""}`, async () => {
+    run(`Closed ${sym} ${side === "long" ? "↑" : "↓"}`, async () => {
+      if (!value.close || !marketAddress) throw new TxError("Quote unavailable", "Refresh the page and try again.");
+      const shownFloor = minProceedsWithSlippage(value.close.proceedsUsdc, CLOSE_SLIPPAGE_BPS);
+      const { close } = await freshClose();
+      if (close.proceedsUsdc < shownFloor) throw moved(`The vault now pays ${fmtUsd(close.proceedsUsdc)}, below the ${fmtUsd(shownFloor)} you saw.`);
+      const freshFloor = minProceedsWithSlippage(close.proceedsUsdc, CLOSE_SLIPPAGE_BPS);
       const c = await chain();
       const ctx = await c.buyContext();
-      if (!value.close || !marketAddress) throw new TxError("Quote unavailable", "Refresh the page and try again.");
       return closeTx({
         holder: sender!.address,
         market: address(marketAddress),
@@ -136,7 +178,7 @@ export function PositionCard({
         strikeIdx: entry.strikeIdx,
         side: entry.side,
         qty: entry.qty,
-        minProceedsUsdc: minProceedsWithSlippage(value.close.proceedsUsdc, CLOSE_SLIPPAGE_BPS),
+        minProceedsUsdc: freshFloor > shownFloor ? freshFloor : shownFloor,
         usdcMint: ctx.usdcMint,
         phoenix: ctx.phoenix,
       });
@@ -288,12 +330,32 @@ export function PositionCard({
           seriesList={seriesList}
           busy={busy}
           canAct={canAct}
-          onRoll={(target, quote) =>
+          paused={paused}
+          attested={!!attestedAt}
+          onRoll={(target, shownBuy, margin, lev) =>
             run(`Rolled ${sym} ${side === "long" ? "↑" : "↓"} to ${horizonTitle(target, now ?? 0)}`, async () => {
+              if (!attestedAt) throw new TxError("Eligibility not confirmed", "Tick the eligibility box in the roll panel before opening the new position.");
+              if (!value.close) throw new TxError("Quote unavailable", "Refresh the page and try again.");
+              // re-quote both legs on the freshest mark; neither may sign past what the panel showed
+              const f = await freshClose();
+              const buy = quoteBuy({
+                config: { paused, paramsStaleSecs: BigInt(PARAMS_STALE_SECS) },
+                market: market,
+                series: toSeries(target),
+                mark: f.mark,
+                now: f.now,
+                side: entry.side,
+                leverage: lev,
+                marginUsdc: margin,
+              });
+              const shownCeiling = maxCostWithSlippage(shownBuy.costUsdc, ROLL_SLIPPAGE_BPS);
+              const shownFloor = minProceedsWithSlippage(value.close.proceedsUsdc, ROLL_SLIPPAGE_BPS);
+              if (buy.costUsdc > shownCeiling) throw moved(`The new position now costs ${fmtUsd(buy.costUsdc, { mode: "ceil" })}, above the ${fmtUsd(shownCeiling, { mode: "ceil" })} ceiling you saw.`);
+              if (f.close.proceedsUsdc < shownFloor) throw moved(`The vault now pays ${fmtUsd(f.close.proceedsUsdc)} for the old position, below the ${fmtUsd(shownFloor)} you saw.`);
               const c = await chain();
               const ctx = await c.buyContext();
               const targetAddr = address(target.address);
-              const exists = await c.positionMintExists(targetAddr, quote.strikeIdx, entry.side);
+              const exists = await c.positionMintExists(targetAddr, buy.strikeIdx, entry.side);
               return rollTx({
                 owner: sender!.address,
                 usdcMint: ctx.usdcMint,
@@ -305,14 +367,16 @@ export function PositionCard({
                   strikeIdx: entry.strikeIdx,
                   side: entry.side,
                   qty: entry.qty,
-                  closeQuote: value.close,
-                  slippageBps: CLOSE_SLIPPAGE_BPS,
+                  now: f.now,
+                  closeQuote: f.close,
+                  slippageBps: closeBpsWithin(f.close.proceedsUsdc, shownFloor, ROLL_SLIPPAGE_BPS),
                 },
                 buy: {
                   market: address(marketAddress),
                   series: targetAddr,
                   side: entry.side,
-                  quote,
+                  quote: buy,
+                  slippageBps: buyBpsWithin(buy.costUsdc, shownCeiling, ROLL_SLIPPAGE_BPS),
                   positionMintExists: exists,
                   seriesState: toSeries(target),
                 },
@@ -336,6 +400,8 @@ function RollPanel({
   seriesList,
   busy,
   canAct,
+  paused,
+  attested,
   onRoll,
 }: {
   entry: BookEntry;
@@ -348,7 +414,9 @@ function RollPanel({
   seriesList: KSeries[] | undefined;
   busy: boolean;
   canAct: boolean;
-  onRoll: (target: KSeries, quote: BuyQuote) => void;
+  paused: boolean;
+  attested: boolean;
+  onRoll: (target: KSeries, quote: BuyQuote, margin: bigint, leverage: number) => void;
 }) {
   const now = useNow(5_000);
   const targets = useMemo(
@@ -377,7 +445,7 @@ function RollPanel({
     try {
       return {
         q: quoteBuy({
-          config: { paused: false, paramsStaleSecs: BigInt(PARAMS_STALE_SECS) },
+          config: { paused, paramsStaleSecs: BigInt(PARAMS_STALE_SECS) },
           market,
           series: tSeries,
           mark: markFp,
@@ -391,7 +459,7 @@ function RollPanel({
     } catch (e) {
       return { err: e };
     }
-  }, [tSeries, markFp, now, market, entry.side, lev, margin]);
+  }, [tSeries, markFp, now, market, entry.side, lev, margin, paused]);
   const fig = quote.q ? ticketFigures(quote.q, margin) : undefined;
   const levelWord = side === "long" ? "floor" : "ceiling";
 
@@ -407,9 +475,9 @@ function RollPanel({
       <p>
         Close this position and open a new {side} in one transaction. The {fmtUsd(closeQuote.proceedsUsdc)} it returns becomes the new margin.
       </p>
-      <div className={ui.chips} role="radiogroup" aria-label="New horizon">
+      <div className={ui.chips} role="group" aria-label="New horizon">
         {targets.map((t) => (
-          <button key={t.address} type="button" role="radio" aria-checked={t.address === target?.address} className={ui.chip} onClick={() => setPick(t.address)}>
+          <button key={t.address} type="button" aria-pressed={t.address === target?.address} className={ui.chip} onClick={() => setPick(t.address)}>
             <span>{horizonTitle(t, now ?? 0)}</span>
             <span className={ui.chipSub}>
               <Countdown to={t.expiryTs} />
@@ -417,14 +485,13 @@ function RollPanel({
           </button>
         ))}
       </div>
-      <div className={ui.chips} role="radiogroup" aria-label="New leverage">
+      <div className={ui.chips} role="group" aria-label="New leverage">
         {tSeries
           ? offeredLeverages(tSeries.kind, market.maxLev).map(({ lev: l, offered }) => (
               <button
                 key={l}
                 type="button"
-                role="radio"
-                aria-checked={l === lev}
+                aria-pressed={l === lev}
                 disabled={!offered}
                 className={`${ui.chip} ${ui.chipMono}`}
                 onClick={() => setLeverage(l)}
@@ -435,6 +502,7 @@ function RollPanel({
           : null}
       </div>
       {quote.q && fig ? (
+        <>
         <dl className={ui.rows}>
           <Row label={`New ${levelWord}`}>{fmtPrice(quote.q.floorPrice, symbol)}</Row>
           <Row label="Protection fee" note={`${fmtPct(fig.feePct, 1)} of margin`}>
@@ -443,18 +511,35 @@ function RollPanel({
           <Row label="Max loss" strong>
             {fmtCents(fig.maxLossCents)}
           </Row>
+          <Row
+            label="From your wallet"
+            testId="roll-net"
+            note={`new margin ${fmtCents(fig.marginCents)} + fee ${fmtCents(fig.feeCents)} − close ${fmtUsd(closeQuote.proceedsUsdc)}`}
+          >
+            {fmtUsd(quote.q.costUsdc - closeQuote.proceedsUsdc, { mode: "ceil" })}
+          </Row>
         </dl>
+        <p className={s.note} data-testid="roll-ceiling">
+          You sign a ceiling of {fmtUsd(maxCostWithSlippage(quote.q.costUsdc, ROLL_SLIPPAGE_BPS), { mode: "ceil" })} on the new position and a floor of{" "}
+          {fmtUsd(minProceedsWithSlippage(closeQuote.proceedsUsdc, ROLL_SLIPPAGE_BPS))} on the close ({ROLL_SLIPPAGE_BPS / 100}% each for price moves before
+          it lands), so at most{" "}
+          {fmtUsd(maxCostWithSlippage(quote.q.costUsdc, ROLL_SLIPPAGE_BPS) - minProceedsWithSlippage(closeQuote.proceedsUsdc, ROLL_SLIPPAGE_BPS), { mode: "ceil" })}{" "}
+          leaves your wallet.
+        </p>
+        </>
       ) : quote.err ? (
         <p className={s.note}>{explainError(quote.err).message}</p>
       ) : null}
+      <Attestation />
       <div className={s.panelActions}>
         <button
           type="button"
           className={`${ui.btn} ${ui.primary}`}
-          disabled={!canAct || !quote.q || quote.q.belowMinimum || !target}
-          onClick={() => target && quote.q && onRoll(target, quote.q)}
+          disabled={!canAct || !attested || !quote.q || quote.q.belowMinimum || !target}
+          onClick={() => target && quote.q && onRoll(target, quote.q, margin, lev)}
+          data-testid="confirm-roll"
         >
-          {busy ? "Approve in your wallet…" : target ? `Roll to ${horizonTitle(target, now ?? 0)}` : "Roll"}
+          {busy ? "Approve in your wallet…" : !attested ? "Confirm eligibility to continue" : target ? `Roll to ${horizonTitle(target, now ?? 0)}` : "Roll"}
         </button>
         {quote.q?.belowMinimum ? <span className={s.note}>Below the minimum for that {levelWord} ({fmtUsd(quote.q.minMarginUsdc, { mode: "ceil" })}).</span> : null}
       </div>

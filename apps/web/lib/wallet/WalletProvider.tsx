@@ -11,10 +11,15 @@ import {
   useSignAndSendTransaction,
 } from "@solana/react";
 import type { UiWallet, UiWalletAccount } from "@wallet-standard/react";
-import { CHAIN_ID, FIXTURE } from "../config";
+import { CHAIN_ID } from "../config";
 import type { Sender } from "../tx";
+import { PREVIEW_WALLET_ICON, PREVIEW_WALLET_NAME } from "./previewId";
 
-const STORAGE_KEY = "unwicked.wallet.v1";
+/** Literal env check (folded at build time) so live bundles carry nothing preview-only. */
+const PREVIEW = process.env.NEXT_PUBLIC_FIXTURE === "1";
+
+// preview builds keep their own selection, so a real wallet chosen in a live build is never restored here
+const STORAGE_KEY = PREVIEW ? "unwicked.wallet.preview.v1" : "unwicked.wallet.v1";
 
 const stateSync = {
   getSelectedWallet: () => {
@@ -42,6 +47,11 @@ const stateSync = {
 
 const isSolanaWallet = (w: UiWallet) =>
   w.chains.some((c) => c.startsWith("solana:")) && w.features.includes("standard:connect");
+
+/** Fixture mode offers the preview wallet only: a preview build can never reach a real signer. */
+const isPreviewWallet = (w: UiWallet) => w.name === PREVIEW_WALLET_NAME && w.icon === PREVIEW_WALLET_ICON;
+
+const walletFilter = PREVIEW ? isPreviewWallet : isSolanaWallet;
 
 const SenderContext = createContext<Sender | null>(null);
 
@@ -79,8 +89,8 @@ function BridgeHost({ onSender }: { onSender: (s: Sender | null) => void }) {
 }
 
 function registerExtraWallets() {
-  if (FIXTURE) void import("./previewWallet").then((m) => m.registerPreviewWallet());
-  if (typeof navigator !== "undefined" && /android/i.test(navigator.userAgent) && window.isSecureContext) {
+  if (PREVIEW) void import("./previewWallet").then((m) => m.registerPreviewWallet());
+  if (!PREVIEW && typeof navigator !== "undefined" && /android/i.test(navigator.userAgent) && window.isSecureContext) {
     void import("@solana-mobile/wallet-standard-mobile").then((m) =>
       m.registerMwa({
         appIdentity: { name: "Unwicked", uri: window.location.origin, icon: "/icon.svg" },
@@ -103,7 +113,7 @@ export function WalletProvider({ children }: { children: ReactNode }) {
     registerExtraWallets();
   }, []);
   return (
-    <SelectedWalletAccountContextProvider filterWallets={isSolanaWallet} stateSync={stateSync}>
+    <SelectedWalletAccountContextProvider filterWallets={walletFilter} stateSync={stateSync}>
       <BridgeHost onSender={setSender} />
       <SenderContext value={sender}>{children}</SenderContext>
     </SelectedWalletAccountContextProvider>

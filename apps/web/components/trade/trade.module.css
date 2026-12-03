@@ -196,6 +196,11 @@
   color: var(--ink-2);
   font-size: 13px;
 }
+.ceilingLine {
+  margin-top: -4px;
+  color: var(--ink-2);
+  font-size: var(--t-small);
+}
 .payoff {
   color: var(--ink-2);
   font-size: 13px;
@@ -205,21 +210,6 @@
   border-top: 1px solid var(--hairline);
   font-size: 13px;
 }
-.check {
-  display: grid;
-  grid-template-columns: 18px 1fr;
-  gap: 10px;
-  align-items: start;
-  cursor: pointer;
-  color: var(--ink-2);
-}
-.check input {
-  width: 16px;
-  height: 16px;
-  margin: 1px 0 0;
-  accent-color: var(--accent);
-}
-
 /* try it live */
 .demo {
   padding: var(--s-5) 0 0;

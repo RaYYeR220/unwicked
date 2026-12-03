@@ -270,3 +270,20 @@
   background: var(--hover);
   vertical-align: -0.1em;
 }
+
+/* eligibility checkbox */
+.check {
+  display: grid;
+  grid-template-columns: 18px 1fr;
+  gap: 10px;
+  align-items: start;
+  cursor: pointer;
+  color: var(--ink-2);
+  font-size: 13px;
+}
+.check input {
+  width: 16px;
+  height: 16px;
+  margin: 1px 0 0;
+  accent-color: var(--accent);
+}

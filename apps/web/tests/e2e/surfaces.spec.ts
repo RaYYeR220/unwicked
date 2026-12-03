@@ -1,5 +1,5 @@
 import type { KVault } from "../../lib/keeper";
-import { connectPreviewWallet, expect, test } from "./helpers";
+import { callReactClick, connectPreviewWallet, expect, test } from "./helpers";
 
 test("proof_lists_refusals", async ({ page, request }) => {
   const vault = (await (await request.get("/fixture/vault")).json()) as KVault;
@@ -52,14 +52,28 @@ test("positions_shows_countdown_and_close", async ({ page }) => {
   await expect(settled.getByTestId("close-button")).toHaveCount(0);
 });
 
-test("roll_builds_and_signs", async ({ page }) => {
+test("roll_requires_attestation_and_shows_wallet_cost", async ({ page }) => {
   await page.goto("/positions");
   await connectPreviewWallet(page);
   const open = page.getByTestId("position-card").filter({ has: page.getByTestId("roll-button") }).first();
   await open.getByTestId("roll-button").click();
   const panel = open.getByTestId("roll-panel");
   await expect(panel).toContainText("one transaction");
-  await panel.getByRole("button", { name: /^Roll to / }).click();
+  await expect(panel.getByTestId("roll-net")).toContainText(/From your wallet\s*\$\d/);
+  await expect(panel.getByTestId("roll-net")).toContainText(/new margin \$[\d,.]+ \+ fee \$[\d,.]+ − close \$[\d,.]+/);
+  await expect(panel.getByTestId("roll-ceiling")).toContainText("You sign a ceiling of");
+
+  // no eligibility yet: the roll button is locked and a forced click is refused by the handler
+  const roll = panel.getByTestId("confirm-roll");
+  await expect(roll).toBeDisabled();
+  await expect(roll).toHaveText("Confirm eligibility to continue");
+  await roll.evaluate(callReactClick);
+  await expect(page.getByTestId("toast").filter({ hasText: "Eligibility not confirmed" })).toBeVisible();
+
+  await panel.getByTestId("attest-checkbox").click();
+  await expect(roll).toBeEnabled();
+  await expect(roll).toHaveText(/^Roll to /);
+  await roll.click();
   await expect(page.getByTestId("toast").filter({ hasText: "Rolled" })).toBeVisible();
 });
 

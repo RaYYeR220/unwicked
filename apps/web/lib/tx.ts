@@ -16,6 +16,7 @@ import {
   withLookupTable,
 } from "@unwicked/sdk";
 import { chain } from "./chain";
+import { PREVIEW_WALLET_NAME } from "./wallet/previewId";
 
 export interface Sender {
   address: Address;
@@ -66,6 +67,9 @@ export interface SendOptions {
 /** Compile `instructions` into a v0 transaction, simulate it, have the wallet sign and send it, then confirm. */
 export async function sendInstructions(sender: Sender, instructions: Instruction[], opts: SendOptions = {}): Promise<string> {
   const c = await chain();
+  if (process.env.NEXT_PUBLIC_FIXTURE === "1" && c.preview && sender.walletName !== PREVIEW_WALLET_NAME) {
+    throw new TxError("Preview build", "This build shows preview data and signs with the preview wallet only.");
+  }
   const blockhash = await c.latestBlockhash();
   const base = toTransactionMessage({ instructions, feePayer: sender.address, blockhash });
   const tables = opts.lookupTables && Object.keys(opts.lookupTables).length > 0 ? opts.lookupTables : undefined;

@@ -17,6 +17,7 @@ import { useAttestation } from "@/lib/attest";
 import { chain } from "@/lib/chain";
 import { BUY_SLIPPAGE_BPS } from "@/lib/config";
 import { useCloses, useMark, useMarkets, useMarks, useNow, useSeriesList, useVault } from "@/lib/data";
+import { fetchMark } from "@/lib/phoenix";
 import { fmtCents, fmtLev, fmtPct, fmtPrice, fmtUsd, fmtUtc, fpToNumber, parseUsd, utcHm, utcDow } from "@/lib/format";
 import { byExpiry, horizonNote, horizonTitle } from "@/lib/horizon";
 import type { KSeries } from "@/lib/keeper";
@@ -24,6 +25,7 @@ import { effectiveLeverage, offeredLeverages, ticketFigures } from "@/lib/ticket
 import { TxError, explainError, sendInstructions } from "@/lib/tx";
 import { useSender } from "@/lib/wallet/WalletProvider";
 import { Countdown, Row, Skeleton, ui } from "@/components/ui";
+import { Attestation } from "@/components/ui/Attestation";
 import { useToast } from "@/components/shell/Toasts";
 import { Thread } from "@/components/thread/Thread";
 import { MARKET_NAMES, MarketRail } from "./MarketRail";
@@ -93,6 +95,22 @@ export function TradeView({ initialMarket, initialSide }: { initialMarket: strin
       return { err: e };
     }
   }, [market, series, markFp, now, marginUsdc, sideEnum, lev, vault?.paused]);
+
+  /** The same quote on a fresh Phoenix mark and clock, taken right before the transaction is built. */
+  const requote = async (): Promise<BuyQuote> => {
+    if (!market || !series || marginUsdc === undefined) throw new TxError("Quote unavailable", "Pick a market, horizon and margin first.");
+    const fresh = await fetchMark(symbol);
+    return quoteBuy({
+      config: { paused: vault?.paused ?? false, paramsStaleSecs: BigInt(PARAMS_STALE_SECS) },
+      market,
+      series,
+      mark: fpFromUsd(fresh.price),
+      now: Math.floor(Date.now() / 1000),
+      side: sideEnum,
+      leverage: lev,
+      marginUsdc,
+    });
+  };
 
   const selectMarket = (sym: string) => {
     setSymbol(sym);
@@ -170,7 +188,7 @@ export function TradeView({ initialMarket, initialSide }: { initialMarket: strin
 
               <fieldset className={s.group}>
                 <legend className={ui.label}>Horizon</legend>
-                <div className={ui.chips} role="radiogroup" aria-label="Horizon">
+                <div className={ui.chips} role="group" aria-label="Horizon">
                   {horizons.length === 0 ? (
                     <span className={ui.faint}>{seriesList ? "No series open on this market right now." : <Skeleton w={20} />}</span>
                   ) : (
@@ -180,8 +198,7 @@ export function TradeView({ initialMarket, initialSide }: { initialMarket: strin
                         <button
                           key={h.address}
                           type="button"
-                          role="radio"
-                          aria-checked={h.address === kSeries?.address}
+                          aria-pressed={h.address === kSeries?.address}
                           className={ui.chip}
                           disabled={!open}
                           onClick={() => setSeriesPick(h.address)}
@@ -200,14 +217,13 @@ export function TradeView({ initialMarket, initialSide }: { initialMarket: strin
 
               <fieldset className={s.group}>
                 <legend className={ui.label}>Leverage</legend>
-                <div className={ui.chips} role="radiogroup" aria-label="Leverage">
+                <div className={ui.chips} role="group" aria-label="Leverage">
                   {(market && series ? offeredLeverages(series.kind, market.maxLev) : [2, 3, 5, 10, 20].map((l) => ({ lev: l, offered: true }))).map(
                     ({ lev: l, offered }) => (
                       <button
                         key={l}
                         type="button"
-                        role="radio"
-                        aria-checked={l === lev}
+                        aria-pressed={l === lev}
                         className={`${ui.chip} ${ui.chipMono}`}
                         disabled={!offered}
                         onClick={() => setLeverage(l)}
@@ -264,6 +280,7 @@ export function TradeView({ initialMarket, initialSide }: { initialMarket: strin
               kSeries={kSeries}
               marketAddress={kMarket?.address}
               leverage={lev}
+              requote={requote}
             />
           </div>
         </section>
@@ -284,6 +301,7 @@ function QuotePanel({
   kSeries,
   marketAddress,
   leverage,
+  requote,
 }: {
   symbol: string;
   side: SideName;
@@ -294,11 +312,12 @@ function QuotePanel({
   kSeries: KSeries | undefined;
   marketAddress: string | undefined;
   leverage: number;
+  requote: () => Promise<BuyQuote>;
 }) {
   const sender = useSender();
   const toast = useToast();
   const { mutate } = useSWRConfig();
-  const [attestedAt, setAttested] = useAttestation();
+  const [attestedAt] = useAttestation();
   const [busy, setBusy] = useState<null | "building" | "signing">(null);
   const q = quote.q;
   const fig = q && marginUsdc !== undefined ? ticketFigures(q, marginUsdc) : undefined;
@@ -317,39 +336,56 @@ function QuotePanel({
     return `Open protected ${side} · ${fig ? fmtCents(fig.maxLossCents) : ""}`;
   })();
 
+  /** The most the wallet is asked to sign for: the quote plus the slippage allowance. */
+  const ceiling = q ? maxCostWithSlippage(q.costUsdc, BUY_SLIPPAGE_BPS) : undefined;
+
   const open = async () => {
     if (!sender) {
       window.dispatchEvent(new Event("unwicked:connect"));
       return;
     }
-    if (!q || !kSeries || !marketAddress || !fig) return;
+    if (!attestedAt) {
+      toast({ kind: "error", title: "Eligibility not confirmed", body: "Tick the eligibility box above before opening a position." });
+      return;
+    }
+    if (!q || !kSeries || !marketAddress || !fig || ceiling === undefined) return;
     setBusy("building");
     try {
+      // re-quote on the freshest mark; never sign more than the ceiling the ticket showed
+      const fresh = await requote();
+      if (fresh.costUsdc > ceiling) {
+        throw new TxError(
+          "The price moved",
+          `This position now costs ${fmtUsd(fresh.costUsdc, { mode: "ceil" })}, above the ${fmtUsd(ceiling, { mode: "ceil" })} ceiling you saw. Check the new figures and sign again.`,
+        );
+      }
+      const freshCeiling = maxCostWithSlippage(fresh.costUsdc, BUY_SLIPPAGE_BPS);
+      const maxCostUsdc = freshCeiling < ceiling ? freshCeiling : ceiling;
       const c = await chain();
       const ctx = await c.buyContext();
       if (ctx.paused) throw new TxError("Refused: Paused", ERROR_MESSAGES.Paused, "Paused");
       const sideEnum = side === "long" ? Side.Long : Side.Short;
       const seriesAddr = address(kSeries.address);
-      const exists = await c.positionMintExists(seriesAddr, q.strikeIdx, sideEnum);
+      const exists = await c.positionMintExists(seriesAddr, fresh.strikeIdx, sideEnum);
       const ixs = await buyTx({
         buyer: sender.address,
         market: address(marketAddress),
         series: seriesAddr,
-        strikeIdx: q.strikeIdx,
+        strikeIdx: fresh.strikeIdx,
         side: sideEnum,
-        qty: q.qty,
-        maxCostUsdc: maxCostWithSlippage(q.costUsdc, BUY_SLIPPAGE_BPS),
+        qty: fresh.qty,
+        maxCostUsdc,
         usdcMint: ctx.usdcMint,
         phoenix: ctx.phoenix,
         positionMintExists: exists,
-        quote: q,
+        quote: fresh,
       });
       setBusy("signing");
       const sig = await sendInstructions(sender, ixs);
       toast({
         kind: "ok",
         title: `Opened ${symbol} ${side === "long" ? "↑ long" : "↓ short"}`,
-        body: `${levelWord} ${fmtPrice(q.floorPrice, symbol)}. Max loss ${fmtCents(fig.maxLossCents)}. ${now ? `Settles ${fmtUtc(kSeries.expiryTs)}.` : ""}`,
+        body: `${levelWord} ${fmtPrice(fresh.floorPrice, symbol)}. Max loss ${fmtUsd(fresh.maxLossUsdc, { mode: "ceil" })}. Settles ${fmtUtc(kSeries.expiryTs)}.`,
         signature: sig,
       });
       void mutate((k) => Array.isArray(k) && k[0] === "k" && typeof k[1] === "string" && (k[1].startsWith("/positions") || k[1] === "/series"));
@@ -387,8 +423,15 @@ function QuotePanel({
         <Row label={levelWord} testId="row-floor" note={q && markFp ? `${fmtPct((fpToNumber(q.floorPrice) / fpToNumber(markFp) - 1) * 100, 1, true)} from the mark` : undefined}>
           {q ? fmtPrice(q.floorPrice, symbol) : <Skeleton w={8} />}
         </Row>
-        <Row label="Liquidation price" testId="row-liquidation">
-          <span aria-label="Liquidation price: none">none</span>
+        <Row
+          label={
+            <>
+              Liquidation price<span className="sr-only">: </span>
+            </>
+          }
+          testId="row-liquidation"
+        >
+          none
         </Row>
         <Row label="Effective leverage" testId="row-leverage" note={q ? `${fmtUsd(q.notionalUsdc)} notional` : undefined}>
           {q ? fmtLev(q.effLeverage) : <Skeleton w={5} />}
@@ -407,6 +450,14 @@ function QuotePanel({
         >
           <span data-testid="max-loss-value">{fig ? fmtCents(fig.maxLossCents) : <Skeleton w={7} />}</span>
         </Row>
+      </dl>
+      {ceiling !== undefined ? (
+        <p className={s.ceilingLine} data-testid="signed-ceiling">
+          You sign a ceiling of <span className="num">{fmtUsd(ceiling, { mode: "ceil" })}</span> (quote + {BUY_SLIPPAGE_BPS / 100}% for price moves before your
+          transaction lands). The buy takes the price at that moment, never more.
+        </p>
+      ) : null}
+      <dl className={ui.rows}>
         <Row label="Settles" testId="row-settles" note={kSeries ? <Countdown to={kSeries.expiryTs} /> : undefined}>
           {kSeries ? fmtUtc(kSeries.expiryTs) : <Skeleton w={14} />}
         </Row>
@@ -419,19 +470,7 @@ function QuotePanel({
       ) : null}
 
       <div className={s.attest}>
-        {attestedAt ? (
-          <p className={ui.faint} data-testid="attested">
-            Eligibility confirmed on this device.{" "}
-            <button type="button" className={ui.link} onClick={() => setAttested(false)}>
-              Undo
-            </button>
-          </p>
-        ) : (
-          <label className={s.check}>
-            <input type="checkbox" checked={false} onChange={(e) => setAttested(e.target.checked)} data-testid="attest-checkbox" />
-            <span>I am not a person or company in the United States, Canada or the United Kingdom, and I am not acting for one.</span>
-          </label>
-        )}
+        <Attestation />
       </div>
 
       <button

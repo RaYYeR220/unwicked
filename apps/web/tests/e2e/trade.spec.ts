@@ -1,9 +1,10 @@
-import { PARAMS_STALE_SECS, Side, quoteBuy } from "@unwicked/sdk";
+import { PARAMS_STALE_SECS, Side, maxCostWithSlippage, quoteBuy } from "@unwicked/sdk";
 import { toMarket, toSeries } from "../../lib/adapt";
-import { fmtCents } from "../../lib/format";
+import { BUY_SLIPPAGE_BPS } from "../../lib/config";
+import { fmtCents, fmtUsd } from "../../lib/format";
 import type { KMarket, KSeries } from "../../lib/keeper";
 import { ticketFigures } from "../../lib/ticket";
-import { centsOf, connectPreviewWallet, expect, test } from "./helpers";
+import { callReactClick, centsOf, connectPreviewWallet, expect, test } from "./helpers";
 
 test("trade_ticket_shows_max_loss_and_fee", async ({ page, request }) => {
   await page.goto("/trade?market=BTC");
@@ -26,6 +27,7 @@ test("trade_ticket_shows_max_loss_and_fee", async ({ page, request }) => {
       cost: d.cost!,
       maxLoss: document.querySelector('[data-testid="max-loss-value"]')!.textContent!,
       fee: document.querySelector('[data-testid="fee-value"]')!.textContent!,
+      ceiling: document.querySelector('[data-testid="signed-ceiling"]')!.textContent!,
     };
   });
 
@@ -57,11 +59,15 @@ test("trade_ticket_shows_max_loss_and_fee", async ({ page, request }) => {
   expect(centsOf(shot.maxLoss)).toBe(margin / 10_000n + centsOf(shot.fee));
   expect(fig.maxLossCents).toBeGreaterThanOrEqual(q.maxLossUsdc / 10_000n);
 
+  // the signed ceiling is printed too: quote + 0.5%
+  const ceiling = maxCostWithSlippage(q.costUsdc, BUY_SLIPPAGE_BPS);
+  expect(shot.ceiling).toContain(`You sign a ceiling of ${fmtUsd(ceiling, { mode: "ceil" })}`);
+  expect(ceiling).toBeGreaterThanOrEqual(q.maxLossUsdc);
+
   await expect(page.getByTestId("row-max-loss")).toContainText(`margin ${fmtCents(margin / 10_000n)} + fee ${shot.fee}`);
   await expect(page.getByTestId("row-fee")).toContainText("of margin");
-  await expect(page.getByTestId("row-liquidation")).toContainText("Liquidation price");
-  await expect(page.getByTestId("row-liquidation")).toContainText("none");
-  await expect(page.getByLabel("Liquidation price: none")).toBeVisible();
+  await expect(page.getByTestId("row-liquidation")).toHaveText("Liquidation price: none");
+  await expect(page.getByTestId("row-liquidation")).toBeVisible();
   await expect(page.getByText("This fee is what the market charges for the chance your position would have been liquidated.")).toBeVisible();
   await expect(page.getByTestId("row-floor")).toContainText("from the mark");
   await expect(page.getByTestId("min-margin-hint")).toContainText("Minimum here");
@@ -75,14 +81,14 @@ test("weekly_series_caps_leverage_at_10x", async ({ page }) => {
   await page.getByTestId("horizon-daily").click();
   await expect(page.getByTestId("lev-20")).toBeEnabled();
   await page.getByTestId("lev-20").click();
-  await expect(page.getByTestId("lev-20")).toHaveAttribute("aria-checked", "true");
+  await expect(page.getByTestId("lev-20")).toHaveAttribute("aria-pressed", "true");
 
   // the weekly series stops at 10x and the choice falls back to 10x
   await page.getByTestId("horizon-weekly").click();
-  await expect(page.getByTestId("horizon-weekly")).toHaveAttribute("aria-checked", "true");
+  await expect(page.getByTestId("horizon-weekly")).toHaveAttribute("aria-pressed", "true");
   await expect(page.getByTestId("lev-20")).toBeDisabled();
   await expect(page.getByTestId("lev-10")).toBeEnabled();
-  await expect(page.getByTestId("lev-10")).toHaveAttribute("aria-checked", "true");
+  await expect(page.getByTestId("lev-10")).toHaveAttribute("aria-pressed", "true");
   await expect(page.getByTestId("quote")).toHaveAttribute("data-leverage", "10");
   await expect(page.getByText("Weekly and event series stop at 10×")).toBeVisible();
 
@@ -127,4 +133,45 @@ test("try_it_live_shows_signature_and_refusal", async ({ page }) => {
   const ref = page.getByTestId("demo-refused");
   await expect(ref).toContainText("LeverageOutOfBounds");
   await expect(ref.getByRole("link").first()).toHaveAttribute("href", /\/tx\//);
+});
+
+test("fixture_build_offers_only_the_preview_wallet", async ({ page }) => {
+  // a real-looking wallet announces itself through the Wallet Standard before the app loads
+  await page.addInitScript(() => {
+    const wallet = {
+      version: "1.0.0",
+      name: "Phantom",
+      icon: "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciLz4=",
+      chains: ["solana:mainnet"],
+      accounts: [],
+      features: {
+        "standard:connect": { version: "1.0.0", connect: async () => ({ accounts: [] }) },
+        "standard:events": { version: "1.0.0", on: () => () => {} },
+        "solana:signAndSendTransaction": { version: "1.0.0", supportedTransactionVersions: [0], signAndSendTransaction: async () => [] },
+      },
+    };
+    const callback = (api: { register: (w: unknown) => void }) => {
+      api.register(wallet);
+      (window as unknown as { __realWalletRegistered: boolean }).__realWalletRegistered = true;
+    };
+    window.addEventListener("wallet-standard:app-ready", (e) => callback((e as CustomEvent).detail));
+    window.dispatchEvent(new CustomEvent("wallet-standard:register-wallet", { detail: callback }));
+  });
+  await page.goto("/trade");
+  await page.getByTestId("wallet-button").click();
+  await expect(page.getByRole("button", { name: "Preview wallet" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Phantom" })).toHaveCount(0);
+  // the app's registry did receive it: the filter is what keeps it out
+  expect(await page.evaluate(() => (window as unknown as { __realWalletRegistered?: boolean }).__realWalletRegistered)).toBe(true);
+});
+
+test("buy_refuses_without_attestation_even_if_clicked", async ({ page }) => {
+  await page.goto("/trade?market=BTC");
+  await connectPreviewWallet(page);
+  await expect(page.getByTestId("quote")).not.toHaveAttribute("data-cost", "");
+  // the button is disabled; call its click handler directly so the handler's own guard is what refuses
+  await expect(page.getByTestId("sign-button")).toBeDisabled();
+  await page.getByTestId("sign-button").evaluate(callReactClick);
+  await expect(page.getByTestId("toast").filter({ hasText: "Eligibility not confirmed" })).toBeVisible();
+  await expect(page.getByTestId("toast").filter({ hasText: "Opened" })).toHaveCount(0);
 });

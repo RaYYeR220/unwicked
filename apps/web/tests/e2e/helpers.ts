@@ -33,3 +33,11 @@ export function centsOf(text: string): bigint {
   const c = BigInt(w || "0") * 100n + BigInt((f + "00").slice(0, 2));
   return neg ? -c : c;
 }
+
+/** Run a button's React onClick even while it is disabled (React drops DOM clicks on disabled buttons). */
+export function callReactClick(el: Element) {
+  const key = Object.keys(el).find((k) => k.startsWith("__reactProps$"));
+  const props = key ? (el as unknown as Record<string, { onClick?: () => void }>)[key] : undefined;
+  if (!props?.onClick) throw new Error("no React click handler on this element");
+  props.onClick();
+}

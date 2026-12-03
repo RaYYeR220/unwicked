@@ -175,7 +175,10 @@ async function parse<T>(res: Response): Promise<T> {
   return body as T;
 }
 
+const unconfigured = () => new KeeperError(0, "unconfigured", "NEXT_PUBLIC_KEEPER_API is not set for this build.");
+
 export async function keeperGet<T>(path: string): Promise<T> {
+  if (!KEEPER_API) throw unconfigured();
   let res: Response;
   try {
     res = await fetch(`${KEEPER_API}${path}`, { headers: { accept: "application/json" } });
@@ -186,6 +189,7 @@ export async function keeperGet<T>(path: string): Promise<T> {
 }
 
 export async function keeperPost<T>(path: string, body: unknown): Promise<T> {
+  if (!KEEPER_API) throw unconfigured();
   let res: Response;
   try {
     res = await fetch(`${KEEPER_API}${path}`, {
