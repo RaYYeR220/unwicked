@@ -16,17 +16,10 @@ keys/
 # data
 backtest/data/
 services/keeper/data/
-# working files (not part of the product)
-.agents/
-.remember/
-*-internal/
-BRIEF.md
-ALTERNATIVES.md
-MEMORY.md
+# local working files
 ui-prototypes/
 mockups/
 variants/
 design-ref/
 *.bundle
 *-backup*
-.playwright-mcp/
