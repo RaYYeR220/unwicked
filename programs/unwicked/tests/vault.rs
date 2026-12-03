@@ -326,8 +326,8 @@ fn deposit_withdraw_at_nav() {
     refresh(&mut env);
     assert_eq!(vault(&env).nav_usdc, 0);
 
-    // first deposit mints 1:1; under $1 is refused
-    let ix = deposit_ix(&lp, USDC - 1, 0);
+    // first deposit mints 1:1; minting nothing is refused
+    let ix = deposit_ix(&lp, 0, 0);
     expect_code(send(&mut env, vec![ix]), UnwickedError::BelowMinNotional);
     let ix = deposit_ix(&lp, 1_000 * USDC, 1_000 * USDC + 1);
     expect_code(send(&mut env, vec![ix]), UnwickedError::SlippageExceeded);
@@ -347,36 +347,38 @@ fn deposit_withdraw_at_nav() {
     refresh(&mut env);
     assert_eq!(vault(&env).nav_usdc, 1_100 * USDC);
 
-    // a second LP buys in at the new NAV (floor), dust is refused
+    // a second LP buys in at the new NAV through the virtual offset,
+    // floor(amount * (supply + 1e6) / (NAV + 1e6)); dust is refused
     let lp2_key = env.ctx.add_signer("lp2", 1_000_000_000);
     let lp2 = new_lp(&mut env, lp2_key, 110 * USDC);
     let ix = deposit_ix(&lp2, 1, 0);
     expect_code(send(&mut env, vec![ix]), UnwickedError::BelowMinNotional);
     let ix = deposit_ix(&lp2, 110 * USDC, 0);
     send_ok(&mut env, vec![ix], "lp2 deposit");
-    assert_eq!(env.ctx.token_amount(&lp2.shares), 100 * USDC);
+    let lp2_shares = 100_009_082;
+    assert_eq!(env.ctx.token_amount(&lp2.shares), lp2_shares);
     let v = vault(&env);
     assert_eq!(
         (share_supply(&env), v.nav_usdc),
-        (1_100 * USDC, 1_210 * USDC)
+        (1_000 * USDC + lp2_shares, 1_210 * USDC)
     );
-    let ix = withdraw_ix(&lp2, 100 * USDC, 110 * USDC);
+    let ix = withdraw_ix(&lp2, lp2_shares, 110 * USDC - 1);
     send_ok(&mut env, vec![ix], "lp2 out");
-    assert_eq!(env.ctx.token_amount(&lp2.usdc), 110 * USDC);
+    assert_eq!(env.ctx.token_amount(&lp2.usdc), 110 * USDC - 1);
 
-    // withdraw everything: >= 1099.99 USDC back
+    // withdraw everything: the 1e6 virtual shares keep their slice of the
+    // 10% gain, offset * (price - 1) = 0.0999 USDC
     let before = env.ctx.token_amount(&lp.usdc);
     let ix = withdraw_ix(&lp, 1_000 * USDC, 1_100 * USDC + 1);
     expect_code(send(&mut env, vec![ix]), UnwickedError::SlippageExceeded);
-    let ix = withdraw_ix(&lp, 1_000 * USDC, 1_099_990_000);
+    let ix = withdraw_ix(&lp, 1_000 * USDC, 1_099_900_000);
     send_ok(&mut env, vec![ix], "withdraw all");
     let got = env.ctx.token_amount(&lp.usdc) - before;
-    assert!(got >= 1_099_990_000, "withdrew {got}");
-    assert_eq!(got, 1_100 * USDC);
+    assert_eq!(got, 1_099_900_100);
     assert_eq!(env.ctx.token_amount(&lp.shares), 0);
     let v = vault(&env);
-    assert_eq!((share_supply(&env), v.nav_usdc), (0, 0));
-    assert_eq!(env.ctx.token_amount(&vault_usdc), 0);
+    assert_eq!((share_supply(&env), v.nav_usdc), (0, 99_901));
+    assert_eq!(env.ctx.token_amount(&vault_usdc), 99_901);
 }
 
 #[test]
@@ -723,34 +725,6 @@ fn nav_counts_hedger_token_balances() {
 }
 
 #[test]
-fn withdraw_to_dust_refused() {
-    let (mut env, _) = setup_now();
-    let admin = env.admin;
-    let lp = new_lp(&mut env, admin, 5 * USDC);
-    refresh(&mut env);
-    let ix = deposit_ix(&lp, 5 * USDC, 0);
-    send_ok(&mut env, vec![ix], "deposit");
-    // leaving 1 share (or anything under 1e6) outstanding is refused
-    for out in [5 * USDC - 1, 4 * USDC + 1] {
-        let ix = withdraw_ix(&lp, out, 0);
-        expect_code(send(&mut env, vec![ix]), UnwickedError::BelowMinNotional);
-    }
-    let ix = withdraw_ix(&lp, 4 * USDC, 0);
-    send_ok(&mut env, vec![ix], "down to the minimum");
-    // shares burned outside the program don't strand the vault: the share
-    // price follows the mint supply
-    let share_mint = pda(&[SHARE_MINT_SEED]);
-    let ix = token2022_burn_ix(&lp.shares, &share_mint, &admin, USDC / 2);
-    send_ok(&mut env, vec![ix], "external burn");
-    assert_eq!(share_supply(&env), USDC / 2);
-    let before = env.ctx.token_amount(&lp.usdc);
-    let ix = withdraw_ix(&lp, USDC / 2, USDC);
-    send_ok(&mut env, vec![ix], "withdraw the rest");
-    assert_eq!(env.ctx.token_amount(&lp.usdc) - before, USDC);
-    assert_eq!(env.ctx.token_amount(&pda(&[VAULT_USDC_SEED])), 0);
-}
-
-#[test]
 fn deposit_refused_with_stale_series_cache() {
     let (mut env, t0) = setup_now();
     let admin = env.admin;
@@ -816,26 +790,73 @@ fn deposit_refused_when_paused_withdraw_allowed() {
 }
 
 #[test]
-fn deposit_refused_when_supply_burned_to_dust() {
+fn inflation_attack_unprofitable() {
     let (mut env, _) = setup_now();
     let admin = env.admin;
-    let lp = new_lp(&mut env, admin, 10 * USDC);
+    let x = 1_000 * USDC; // the donation
+    let attacker = new_lp(&mut env, admin, USDC + x);
+    refresh(&mut env);
+    // $1 in, then out down to a single share
+    let ix = deposit_ix(&attacker, USDC, 0);
+    send_ok(&mut env, vec![ix], "attacker deposit");
+    let ix = withdraw_ix(&attacker, USDC - 1, 0);
+    send_ok(&mut env, vec![ix], "down to one share");
+    assert_eq!(share_supply(&env), 1);
+    // donate straight into vault-usdc and mark it into NAV
+    let vault_usdc = pda(&[VAULT_USDC_SEED]);
+    let ix = spl_transfer_ix(&attacker.usdc, &vault_usdc, &admin, x);
+    send_ok(&mut env, vec![ix], "donation");
+    refresh(&mut env);
+    assert_eq!(vault(&env).nav_usdc, x + 1);
+
+    // the victim deposits as much as was donated, then leaves
+    let d = x;
+    let victim_key = env.ctx.add_signer("victim", 1_000_000_000);
+    let victim = new_lp(&mut env, victim_key, d);
+    let ix = deposit_ix(&victim, d, 1);
+    send_ok(&mut env, vec![ix], "victim deposit");
+    let shares = env.ctx.token_amount(&victim.shares);
+    let ix = withdraw_ix(&victim, shares, 0);
+    send_ok(&mut env, vec![ix], "victim out");
+    let victim_loss = d - env.ctx.token_amount(&victim.usdc);
+    // then the attacker cashes the last share
+    let before = env.ctx.token_amount(&attacker.usdc);
+    let ix = withdraw_ix(&attacker, 1, 0);
+    send_ok(&mut env, vec![ix], "attacker out");
+    let attacker_back = env.ctx.token_amount(&attacker.usdc) - before;
+    eprintln!(
+        "inflation: victim shares {shares}, victim loss {victim_loss} µUSDC, attacker got {attacker_back} µUSDC back of a {x} donation"
+    );
+    assert!(victim_loss < d / 1_000, "victim lost {victim_loss}");
+    assert!(attacker_back < x / 1_000, "attacker got {attacker_back}");
+    // the attacker's round trip loses about the whole donation
+    let attacker_end = env.ctx.token_amount(&attacker.usdc);
+    assert!(attacker_end < USDC + x / 1_000);
+}
+
+#[test]
+fn dust_holder_cannot_lock_deposits() {
+    let (mut env, _) = setup_now();
+    let admin = env.admin;
+    let lp = new_lp(&mut env, admin, 5 * USDC);
     refresh(&mut env);
     let ix = deposit_ix(&lp, 5 * USDC, 0);
     send_ok(&mut env, vec![ix], "deposit");
-    // the holder burns down to 1 share outside the program; NAV stays $5
+    // the holder burns down to 1 share outside the program (a lost key would
+    // leave the same state); NAV stays $5
     let share_mint = pda(&[SHARE_MINT_SEED]);
     let ix = token2022_burn_ix(&lp.shares, &share_mint, &admin, 5 * USDC - 1);
     send_ok(&mut env, vec![ix], "burn to dust");
     assert_eq!(share_supply(&env), 1);
+    // new capital still gets in, at a fair price
     let lp2_key = env.ctx.add_signer("lp2", 1_000_000_000);
     let lp2 = new_lp(&mut env, lp2_key, 9 * USDC);
-    let ix = deposit_ix(&lp2, 9 * USDC, 0);
-    expect_code(send(&mut env, vec![ix]), UnwickedError::BelowMinNotional);
-    // the last share can still leave with everything; then deposits reopen
-    let ix = withdraw_ix(&lp, 1, 5 * USDC);
-    send_ok(&mut env, vec![ix], "last share out");
-    assert_eq!(share_supply(&env), 0);
-    let ix = deposit_ix(&lp2, 9 * USDC, 9 * USDC);
-    send_ok(&mut env, vec![ix], "fresh start 1:1");
+    let ix = deposit_ix(&lp2, 9 * USDC, 1);
+    send_ok(&mut env, vec![ix], "deposit next to a dust holder");
+    let shares = env.ctx.token_amount(&lp2.shares);
+    let ix = withdraw_ix(&lp2, shares, 0);
+    send_ok(&mut env, vec![ix], "out again");
+    let loss = 9 * USDC - env.ctx.token_amount(&lp2.usdc);
+    eprintln!("dust holder: newcomer shares {shares}, round-trip loss {loss} µUSDC");
+    assert!(loss <= 10, "lost {loss}");
 }

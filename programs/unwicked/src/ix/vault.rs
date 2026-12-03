@@ -15,7 +15,7 @@
 //! `DEPOSIT_NAV_FRESH_SLOTS` slots whose oldest series cache is within the
 //! mark window (`nav_min_cache_slot`), so every input is about as fresh as
 //! the Phoenix equity next to it. Shares are priced on the share mint's
-//! supply, and a withdrawal leaves either no shares or at least 1e6.
+//! supply plus a virtual offset (see `deposit_shares`).
 //!
 //! Stress: per market, `loss_up = sum(stress_up - liability) - hedge_up` and
 //! `loss_down = sum(stress_down - liability) + hedge_up`, where `hedge_up`
@@ -38,6 +38,7 @@
 use crate::constants::*;
 use crate::errors::UnwickedError;
 use crate::events::{Deposited, NavRefreshed, Withdrawn};
+use crate::math::quote::{mul_div, Rounding};
 use crate::phoenix::cpi::require_token_account;
 use crate::phoenix::read::{
     hedger_address, phoenix_program_id, read_equity, read_mark_entry, HawkeyeView, PhoenixKeys,
@@ -74,12 +75,7 @@ pub fn hedge_shock_usdc(
     let notional = (base_lots.unsigned_abs() as u128)
         .checked_mul(quote_lots_per_base_lot)
         .ok_or_else(overflow)?;
-    let shock = crate::math::quote::mul_div(
-        notional,
-        gap_bps as u128,
-        BPS,
-        crate::math::quote::Rounding::Floor,
-    )?;
+    let shock = mul_div(notional, gap_bps as u128, BPS, Rounding::Floor)?;
     let shock = i128::try_from(shock).map_err(|_| overflow())?;
     Ok(if base_lots < 0 { -shock } else { shock })
 }
@@ -91,46 +87,42 @@ pub fn market_stress_loss(sum_up: i128, sum_down: i128, hedge_up: i128) -> u128 
     up.max(down).max(0) as u128
 }
 
-/// Shares for a deposit: 1:1 when none exist (at least $1, so the first
-/// depositor can't make a share worth more than its rounding), else
-/// floor(amount * total / nav). Minting 0 shares is refused, and so is
-/// depositing into a dust supply (holders can burn their own shares down to
-/// one, which would round the depositor down by up to a whole share).
-pub fn deposit_shares(usdc_amount: u64, total_shares: u64, nav: u64) -> Result<u64> {
-    if total_shares == 0 {
-        require!(
-            usdc_amount >= MIN_NOTIONAL_USDC,
-            UnwickedError::BelowMinNotional
-        );
-        return Ok(usdc_amount);
-    }
-    require!(
-        total_shares >= MIN_NOTIONAL_USDC,
-        UnwickedError::BelowMinNotional
-    );
-    // shares outstanding against a wiped-out vault: no price to mint at
-    require!(nav > 0, UnwickedError::MathOverflow);
-    let shares = usdc_amount as u128 * total_shares as u128 / nav as u128;
+/// Shares for a deposit, priced through the virtual offset
+/// `V = VIRTUAL_OFFSET` (ERC-4626 style):
+/// `floor(amount * (supply + V) / (nav + V))`. The first deposit (supply 0,
+/// NAV 0) mints 1:1. With V virtual shares and V virtual micro-USDC in the
+/// price, a holder who shrinks the supply to dust and donates to the vault
+/// loses the donation instead of rounding the next depositor down, and a
+/// dust supply (a lost key) never blocks deposits. Minting 0 shares is
+/// refused.
+pub fn deposit_shares(usdc_amount: u64, supply: u64, nav: u64) -> Result<u64> {
+    let den = nav.checked_add(VIRTUAL_OFFSET).ok_or_else(overflow)?;
+    let shares = mul_div(
+        usdc_amount as u128,
+        supply as u128 + VIRTUAL_OFFSET as u128,
+        den,
+        Rounding::Floor,
+    )?;
     require!(shares > 0, UnwickedError::BelowMinNotional);
     u64::try_from(shares).map_err(|_| overflow())
 }
 
-/// USDC for burning `shares`: floor(shares * nav / total). Paying 0 is
-/// refused, and so is leaving a dust supply (under 1e6 shares, but not 0):
-/// a near-empty share count lets one holder inflate the share price with a
-/// donation and round the next depositor down.
-pub fn withdraw_usdc(shares: u64, total_shares: u64, nav: u64) -> Result<u64> {
-    require!(
-        shares > 0 && total_shares > 0,
-        UnwickedError::BelowMinNotional
-    );
-    require!(shares <= total_shares, UnwickedError::MathOverflow);
-    let left = total_shares - shares;
-    require!(
-        left == 0 || left >= MIN_NOTIONAL_USDC,
-        UnwickedError::BelowMinNotional
-    );
-    let usdc = (shares as u128 * nav as u128 / total_shares as u128) as u64;
+/// USDC for burning `shares`: `floor(shares * (nav + V) / (supply + V))`,
+/// never more than NAV (below a share price of 1 the virtual micro-USDC
+/// would otherwise pay out). Paying 0 is refused. The virtual shares keep
+/// their slice, so the last holder out leaves about `V * (price - 1)`
+/// behind.
+pub fn withdraw_usdc(shares: u64, supply: u64, nav: u64) -> Result<u64> {
+    require!(shares > 0 && supply > 0, UnwickedError::BelowMinNotional);
+    require!(shares <= supply, UnwickedError::MathOverflow);
+    let den = supply.checked_add(VIRTUAL_OFFSET).ok_or_else(overflow)?;
+    let usdc = mul_div(
+        shares as u128,
+        nav as u128 + VIRTUAL_OFFSET as u128,
+        den,
+        Rounding::Floor,
+    )?
+    .min(nav as u128) as u64;
     require!(usdc > 0, UnwickedError::BelowMinNotional);
     Ok(usdc)
 }
@@ -549,30 +541,28 @@ mod tests {
     }
 
     #[test]
-    fn first_deposit_one_to_one_with_a_minimum() {
+    fn first_deposit_one_to_one() {
         assert_eq!(deposit_shares(1_000_000, 0, 0).unwrap(), 1_000_000);
-        // 1:1 whatever the NAV says when no shares exist
+        // no minimum: the virtual offset makes a dust first deposit harmless
+        assert_eq!(deposit_shares(1, 0, 0).unwrap(), 1);
         assert_eq!(
-            deposit_shares(5_000_000_000, 0, 123).unwrap(),
-            5_000_000_000
-        );
-        assert_eq!(
-            code(deposit_shares(999_999, 0, 0)),
+            code(deposit_shares(0, 0, 0)),
             ours(UnwickedError::BelowMinNotional)
         );
     }
 
     #[test]
-    fn later_deposits_floor() {
-        // NAV 1,100 for 1,000 shares: 1 USDC buys 0.909090 shares
+    fn deposits_price_with_the_virtual_offset() {
+        // NAV 1,100 for 1,000 shares: (1,000 + 1) / (1,100 + 1) shares per USDC
         assert_eq!(
             deposit_shares(1_000_000, 1_000_000_000, 1_100_000_000).unwrap(),
-            909_090
+            909_173
         );
         assert_eq!(
             deposit_shares(110_000_000, 1_000_000_000, 1_100_000_000).unwrap(),
-            100_000_000
+            100_009_082
         );
+        // minting 0 shares is refused
         assert_eq!(
             code(deposit_shares(1, 1_000_000_000, 1_100_000_000)),
             ours(UnwickedError::BelowMinNotional)
@@ -581,42 +571,38 @@ mod tests {
             code(deposit_shares(0, 1_000_000_000, 1_100_000_000)),
             ours(UnwickedError::BelowMinNotional)
         );
-        // a supply burned down to dust (0 < supply < 1e6) takes no deposits
+        // a supply burned down to 1 share still takes deposits
+        assert_eq!(deposit_shares(5_000_000, 1, 5_000_000).unwrap(), 833_334);
+        // a wiped-out NAV with shares outstanding still has a price
+        assert_eq!(deposit_shares(1_000_000, 1_000_000, 0).unwrap(), 2_000_000);
+        // more shares than u64 holds, or NAV + offset past u64
         assert_eq!(
-            code(deposit_shares(5_000_000, 1, 5_000_000)),
-            ours(UnwickedError::BelowMinNotional)
-        );
-        assert_eq!(
-            code(deposit_shares(5_000_000, 999_999, 5_000_000)),
-            ours(UnwickedError::BelowMinNotional)
-        );
-        assert_eq!(
-            deposit_shares(5_000_000, 1_000_000, 5_000_000).unwrap(),
-            1_000_000
-        );
-        // shares outstanding but NAV wiped out: no price, refused
-        assert_eq!(
-            code(deposit_shares(1_000_000, 1_000_000, 0)),
+            code(deposit_shares(u64::MAX, u64::MAX, 0)),
             ours(UnwickedError::MathOverflow)
         );
-        // more shares than u64 holds
         assert_eq!(
-            code(deposit_shares(u64::MAX, u64::MAX, 1)),
+            code(deposit_shares(1, 1, u64::MAX)),
             ours(UnwickedError::MathOverflow)
         );
     }
 
     #[test]
-    fn withdraw_floors() {
+    fn withdraw_floors_and_caps_at_nav() {
+        // the virtual shares keep (price - 1) * offset: 1,099.900099 of 1,100
         assert_eq!(
             withdraw_usdc(1_000_000_000, 1_000_000_000, 1_100_000_000).unwrap(),
-            1_100_000_000
+            1_099_900_099
         );
-        // 3e6 * 10 / 7e6
-        assert_eq!(withdraw_usdc(3_000_000, 7_000_000, 10).unwrap(), 4);
+        // price far below 1: the formula exceeds NAV, the payout stops at NAV
+        assert_eq!(withdraw_usdc(3_000_000, 7_000_000, 10).unwrap(), 10);
         assert_eq!(
-            code(withdraw_usdc(1_000_000, 7_000_000, 3)),
+            code(withdraw_usdc(1_000_000, 1_000_000, 0)),
             ours(UnwickedError::BelowMinNotional)
+        );
+        // withdrawing down to one share is fine
+        assert_eq!(
+            withdraw_usdc(999_999, 1_000_000, 1_000_000).unwrap(),
+            999_999
         );
         assert_eq!(
             code(withdraw_usdc(0, 7, 10)),
@@ -633,22 +619,15 @@ mod tests {
     }
 
     #[test]
-    fn withdraw_never_leaves_dust_shares() {
-        // everything, or at least 1e6 shares left
-        assert_eq!(
-            withdraw_usdc(7_000_000, 7_000_000, 7_000_000).unwrap(),
-            7_000_000
-        );
-        assert_eq!(
-            withdraw_usdc(6_000_000, 7_000_000, 7_000_000).unwrap(),
-            6_000_000
-        );
-        for shares in [6_000_001, 6_999_999] {
-            assert_eq!(
-                code(withdraw_usdc(shares, 7_000_000, 7_000_000)),
-                ours(UnwickedError::BelowMinNotional)
-            );
-        }
+    fn inflation_attack_does_not_pay() {
+        // one share left at NAV 1 micro-USDC, then a $1,000 donation; the
+        // victim deposits $1,000 and leaves, then the attacker leaves
+        let (x, d) = (1_000_000_000u64, 1_000_000_000u64);
+        let vs = deposit_shares(d, 1, 1 + x).unwrap();
+        let vo = withdraw_usdc(vs, 1 + vs, 1 + x + d).unwrap();
+        assert!(d - vo < d / 1_000, "victim lost {}", d - vo);
+        let ao = withdraw_usdc(1, 1, 1 + x + d - vo).unwrap();
+        assert!(ao < x / 1_000, "attacker got {ao} back of {x}");
     }
 
     #[test]

@@ -48,6 +48,9 @@ pub const MAX_SLIPPAGE_BPS: u16 = 1_000;
 pub const BPS: u64 = 10_000;
 /// USDC decimals; Phoenix collateral (Ember's 1:1 wrap of USDC) must match.
 pub const USDC_DECIMALS: u8 = 6;
+/// Virtual shares and virtual micro-USDC added on both sides of the vault
+/// share price (ERC-4626 style offset; 1:1 start, = $1).
+pub const VIRTUAL_OFFSET: u64 = 1_000_000;
 /// $1 in micro-USDC.
 pub const MIN_NOTIONAL_USDC: u64 = 1_000_000;
 pub const MAX_LEVERAGE: u8 = 50;
