@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import { type Address, getAddressDecoder } from "@solana/kit";
-import { MEASURED_CU, type Protocol, type Series, updateSeriesCu } from "@unwicked/sdk";
-import { JobRunner, type Job, type JobContext, updateBatches, updateQueue, updateSeriesJob } from "../src/cranks.js";
+import { MEASURED_CU, type Protocol, type Series, UNWICKED_PROGRAM_ID, updateSeriesCu } from "@unwicked/sdk";
+import idl from "@unwicked/sdk/idl" with { type: "json" };
+import { JobRunner, type Job, type JobContext, refreshNavJob, updateBatches, updateQueue, updateSeriesJob } from "../src/cranks.js";
 import { EXTEND_CHUNK } from "../src/alt.js";
 import { KEEPER_CU, KEEPER_MEASURED_CU } from "../src/ix.js";
 import type { Snapshot } from "../src/state.js";
@@ -97,7 +98,8 @@ describe("update queue", () => {
 });
 
 /** A fake job context: `simulate` answers per batch (by its instruction count), `send` records the limit. */
-function jobCtx(snap: Snapshot, simulate: (n: number) => { ok: boolean; errorName?: string } = () => ({ ok: true })) {
+type Sim = { ok: boolean; errorName?: string; rpcError?: boolean; error?: string };
+function jobCtx(snap: Snapshot, simulate: (n: number) => Sim = () => ({ ok: true })) {
   const sent: { limit: number; n: number }[] = [];
   const simulated: number[] = [];
   const limitOf = (ixs: { data?: Uint8Array }[]) => new DataView(ixs[0]!.data!.buffer, ixs[0]!.data!.byteOffset).getUint32(1, true);
@@ -135,6 +137,18 @@ describe("update_series job", () => {
     expect(await updateSeriesJob(10_000).run(ctx)).toBe("updated 0/0 with positions, 2 empty left alone");
     expect([sent, simulated]).toEqual([[], []]);
   });
+  it("a failed simulation request is retried once, then counted as failed; never split into singles", async () => {
+    const snap = snapshot([{ used: 1, qty: 5n }, { used: 1, qty: 5n }, { used: 1, qty: 5n }]);
+    const { ctx, sent, simulated } = jobCtx(snap, () => ({ ok: false, rpcError: true, error: "simulation request failed: 429" }));
+    const msg = await updateSeriesJob(10_000).run(ctx);
+    expect(msg).toBe("updated 0/3 with positions, 0 empty left alone, 3 failed");
+    expect(simulated).toEqual([3, 3]);
+    expect(sent).toEqual([]);
+    // a request that fails once and then answers goes through
+    let n = 0;
+    const second = jobCtx(snap, () => (n++ === 0 ? { ok: false, rpcError: true } : { ok: true }));
+    expect(await updateSeriesJob(10_000).run(second.ctx)).toBe("updated 3/3 with positions, 0 empty left alone");
+  });
   it("a batch that fails the simulation is retried one by one; the failing series is skipped unsent", async () => {
     const snap = snapshot([{ used: 1, qty: 5n }, { used: 1, qty: 5n }, { used: 1, qty: 5n }]);
     let singles = 0;
@@ -162,5 +176,76 @@ describe("fixed rate scheduling", () => {
     const gaps = starts.slice(1).map((t, i) => t - starts[i]!);
     expect(gaps.length).toBeGreaterThan(2);
     for (const g of gaps) expect(g).toBe(1_000);
+  });
+});
+
+// ---------------------------------------------------------------- refresh_nav
+
+const nameOf = (ix: { data?: Uint8Array | readonly number[] }) =>
+  idl.instructions.find((i) => Buffer.from(ix.data!.slice(0, 8)).toString("hex") === Buffer.from(i.discriminator).toString("hex"))?.name;
+
+/** A protocol whole enough for `refreshNavIx`: one market on the cross account. */
+function navSnapshot(defs: { qty: bigint; cache: bigint }[]): Snapshot {
+  const live = defs.map((_, i) => addr(10 + i));
+  const market = { liveSeries: [...live, ...Array(4 - live.length).fill(ZERO)], isolatedSub: 0, phoenixMarket: addr(41) };
+  const protocol = {
+    config: { usdcMint: addr(40), cacheFreshSlots: 150n, markFreshSlots: 50n },
+    markets: [{ address: addr(100), market }],
+    phoenix: {
+      program: addr(30), hawkeyeProgram: addr(31), globalConfig: addr(32), logAuthority: addr(33), perpAssetMap: addr(34),
+      collateralMint: addr(35), globalVault: addr(36), withdrawQueue: addr(37), traderTail: [addr(38), addr(39)],
+    },
+  } as unknown as Protocol;
+  return { at: Date.now(), protocol, series: defs.map((d, i) => ({ address: live[i]!, series: series(d.qty > 0n ? 1 : 0, d.qty, d.cache) })) };
+}
+
+function navCtx(snap: Snapshot, failFirstRefresh?: number) {
+  const sent: string[][] = [];
+  let refreshes = 0;
+  const ctx = {
+    state: { refresh: async () => snap },
+    keeper: { address: addr(99) },
+    log: () => {},
+    lut: { ensure: async () => ({ table: addr(70), addresses: [], ready: true }) },
+    chain: {
+      rpc: { getSlot: () => ({ send: async () => 1_000n }) },
+      simulate: async () => ({ ok: true }),
+      send: vi.fn(async (ixs: { programAddress: string; data?: Uint8Array }[]) => {
+        const names = ixs.filter((i) => i.programAddress === UNWICKED_PROGRAM_ID).map((i) => nameOf(i)!);
+        sent.push(names);
+        if (names.includes("refresh_nav") && refreshes++ === 0 && failFirstRefresh !== undefined) {
+          throw Object.assign(new Error("simulation failed"), { context: { code: failFirstRefresh } });
+        }
+        return { signature: `sig-${sent.length}` };
+      }),
+    },
+  } as unknown as JobContext;
+  return { ctx, sent };
+}
+
+describe("refresh_nav job", () => {
+  it("runs at a fixed rate", () => {
+    expect(refreshNavJob(45_000).fixedRate).toBe(true);
+  });
+  it("carries update_series for a series with positions whose cache is too old, never for an empty one", async () => {
+    // slot 1,000: the held series' cache lands 915 slots old; the empty one is older still
+    const { ctx, sent } = navCtx(navSnapshot([{ qty: 5n, cache: 100n }, { qty: 0n, cache: 0n }, { qty: 5n, cache: 990n }]));
+    expect(await refreshNavJob(45_000).run(ctx)).toMatch(/nav refreshed with 1 update_series in front/);
+    expect(sent).toEqual([["update_series", "refresh_nav"]]);
+  });
+  it("fresh caches: refresh_nav alone", async () => {
+    const { ctx, sent } = navCtx(navSnapshot([{ qty: 5n, cache: 990n }, { qty: 0n, cache: 0n }]));
+    expect(await refreshNavJob(45_000).run(ctx)).toMatch(/^nav refreshed sig-1/);
+    expect(sent).toEqual([["refresh_nav"]]);
+  });
+  it("on CacheStale it runs an update pass at once and tries again", async () => {
+    const { ctx, sent } = navCtx(navSnapshot([{ qty: 5n, cache: 990n }, { qty: 0n, cache: 0n }]), 6012);
+    expect(await refreshNavJob(45_000).run(ctx)).toMatch(/retried after an update pass/);
+    expect(sent).toEqual([["refresh_nav"], ["update_series"], ["refresh_nav"]]);
+  });
+  it("any other refusal is not retried", async () => {
+    const { ctx, sent } = navCtx(navSnapshot([{ qty: 5n, cache: 990n }]), 6001);
+    await expect(refreshNavJob(45_000).run(ctx)).rejects.toThrow(/simulation failed/);
+    expect(sent).toHaveLength(1);
   });
 });

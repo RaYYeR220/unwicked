@@ -102,8 +102,8 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
       indexerPollMs: num(env.INDEXER_POLL_MS, 30_000),
       // simulated every pass, sent only when the gap is past the band
       hedgeMs: num(env.HEDGE_INTERVAL_MS, 20_000),
-      // a hedge records its own fill; the sync only catches liquidations
-      syncHedgeMs: num(env.SYNC_HEDGE_INTERVAL_MS, 300_000),
+      // markets with a recorded hedge only (a hedge records its own fill); catches liquidations
+      syncHedgeMs: num(env.SYNC_HEDGE_INTERVAL_MS, 60_000),
       collateralMs: num(env.COLLATERAL_INTERVAL_MS, 60_000),
       sweepMs: num(env.SWEEP_INTERVAL_MS, 300_000),
       settleMs: num(env.SETTLE_INTERVAL_MS, 1_000),

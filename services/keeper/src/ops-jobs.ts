@@ -4,11 +4,14 @@
  */
 import type { Address, Instruction } from "@solana/kit";
 import {
+  BUDGET_CU,
+  MAX_STRIKE_SLOTS,
+  MAX_TX_CU,
   type Protocol,
   errorNameFromCode,
   extractCustomErrorCode,
   finalizeSettlementTx,
-  hedgeTx,
+  hedgeIx,
   hedgerTokenAccounts,
   liveSeriesOf,
   marketSymbol,
@@ -85,6 +88,31 @@ export function needsHedge(m: Protocol["markets"][number], snap: Pick<Snapshot, 
   });
 }
 
+/** Slots between reading the cluster slot and a transaction landing. */
+const LANDING_SLOTS = 15n;
+
+export interface StaleUpdate {
+  market: Address;
+  series: Address;
+  usedSlots: number;
+}
+
+/**
+ * The live series of `market` holding positions whose cache would be past `cache_fresh_slots` when a
+ * transaction lands: what `hedge` would refuse with `CacheStale`. Empty series never need an update; a
+ * series missing from the snapshot is assumed stale with every slot used.
+ */
+export function staleHeldSeries(market: Protocol["markets"][number], snap: Pick<Snapshot, "series" | "protocol">, currentSlot: bigint): StaleUpdate[] {
+  const window = snap.protocol.config.cacheFreshSlots;
+  const bySeries = new Map(snap.series.map((s) => [s.address, s.series]));
+  return liveSeriesOf(market.market).flatMap((a): StaleUpdate[] => {
+    const s = bySeries.get(a);
+    if (s && seriesIsEmpty(s)) return [];
+    if (s && currentSlot + LANDING_SLOTS - s.cacheSlot <= window) return [];
+    return [{ market: market.address, series: a, usedSlots: s ? s.slots.filter((x) => x.used).length : MAX_STRIKE_SLOTS }];
+  });
+}
+
 // -------------------------------------------------------------------- hedge
 
 export type HedgeOutcome = "sent" | "band" | "gated" | "idle";
@@ -92,7 +120,9 @@ export type HedgeOutcome = "sent" | "band" | "gated" | "idle";
 /**
  * One `hedge` for a market, simulated first and sent only when the simulation succeeds (the gap is past the
  * band); a gap inside the band is a quiet "band", not an error, and costs no fee. Any other simulation
- * failure (a stale cache or mark) throws without sending.
+ * failure (a stale mark, a cache that could not be carried) throws without sending. The market's series with
+ * positions whose cache would be too old go in front as `update_series` (as many as fit the transaction),
+ * so a cache that aged between update passes does not stall the hedge.
  */
 export async function hedgeMarket(ctx: JobContext, marketAddr: Address, opts?: SendOptions): Promise<HedgeOutcome> {
   const snap = await ctx.state.refresh(2_000);
@@ -100,7 +130,19 @@ export async function hedgeMarket(ctx: JobContext, marketAddr: Address, opts?: S
   if (!entry || !needsHedge(entry, snap)) return "idle";
   if (!ctx.hedgeGate.tryAcquire(marketAddr)) return "gated";
   try {
-    const ixs = (await hedgeTx(snap.protocol, marketAddr)) as Instruction[];
+    const currentSlot = (await ctx.chain.rpc.getSlot({ commitment: "confirmed" }).send()) as bigint;
+    const ups: StaleUpdate[] = [];
+    let limit = BUDGET_CU.hedge;
+    for (const u of staleHeldSeries(entry, snap, currentSlot)) {
+      if (limit + updateSeriesCu(u.usedSlots) > MAX_TX_CU) break;
+      limit += updateSeriesCu(u.usedSlots);
+      ups.push(u);
+    }
+    const ixs: Instruction[] = [
+      setComputeUnitLimitIx(limit),
+      ...(await Promise.all(ups.map((u) => updateSeriesIx(u.market, u.series, snap.protocol.phoenix)))),
+      await hedgeIx(snap.protocol, marketAddr),
+    ];
     const o = opts ?? (await sendOptions(ctx, snap.protocol));
     const sim = await ctx.chain.simulate(ixs, ctx.keeper.address, o);
     if (!sim.ok) {
@@ -138,9 +180,10 @@ export const hedgeJob = (intervalMs: number): Job => ({
 });
 
 /**
- * Re-read every recorded hedge from Phoenix (a liquidation can shrink it between hedges). A market whose
- * recorded hedge is 0 is skipped: only `hedge` opens a position there, and it records what it opened. A
- * `hedge` also records the position after its own fill, so no sync is needed after one.
+ * Re-read every recorded hedge from Phoenix (a liquidation can shrink it between hedges; `refresh_nav`'s
+ * stress test trusts the recorded figure, so this runs every minute). A market whose recorded hedge is 0
+ * is skipped: only `hedge` opens a position there, and it records what it opened. A `hedge` also records
+ * the position after its own fill, so no sync is needed after one.
  */
 export const syncHedgeJob = (intervalMs: number): Job => ({
   name: "sync_hedge",
@@ -280,7 +323,7 @@ export const settleJob = (intervalMs: number): Job => ({
     }
     for (const c of candidates) ctx.settle.watch(c.address, c.series.market);
     if (candidates.length === 0) return "idle";
-    // record_sample is refused while paused; finalize is not (an empty series needs no samples)
+    // record_sample is refused while paused; an empty series needs no sample, so it still finalizes
     const paused = snap.protocol.config.paused;
     await refreshClock(ctx);
     const now = ctx.clock.now(local);
@@ -300,7 +343,8 @@ export const settleJob = (intervalMs: number): Job => ({
         },
         now,
       );
-      if (paused && plan.kind !== "finalize" && plan.kind !== "done") {
+      // while paused only empty series move: they need no sample (finalize itself is not paused)
+      if (paused && !empty) {
         out.push(`${tag} paused: waits for unpause (sampling is refused)`);
         continue;
       }

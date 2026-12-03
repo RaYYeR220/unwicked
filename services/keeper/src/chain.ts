@@ -58,6 +58,8 @@ export interface SimulationResult {
   errorName?: string;
   /** Anything else: the RPC error or the raw transaction error. */
   error?: string;
+  /** The simulation request itself failed (RPC down, rate limit): says nothing about the transaction. */
+  rpcError?: boolean;
   unitsConsumed?: bigint;
 }
 
@@ -156,7 +158,7 @@ export class Chain {
         unitsConsumed: value.unitsConsumed ?? undefined,
       };
     } catch (e) {
-      return { ok: false, error: `simulation request failed: ${(e as Error).message}` };
+      return { ok: false, rpcError: true, error: `simulation request failed: ${(e as Error).message}` };
     }
   }
 

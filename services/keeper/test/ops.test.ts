@@ -22,7 +22,7 @@ const nameOf = (ix: { data?: Uint8Array | readonly number[] }) =>
 const E = 1_800_000_000;
 const MARKET = addr(2);
 const SERIES = addr(60);
-const config = { paused: false, markFreshSlots: 50n, usdcMint: addr(13), totalLiveSeries: 1, paramsStaleSecs: 10_800n } as unknown as Protocol["config"];
+const config = { paused: false, markFreshSlots: 50n, cacheFreshSlots: 150n, usdcMint: addr(13), totalLiveSeries: 1, paramsStaleSecs: 10_800n } as unknown as Protocol["config"];
 const market = (live: Address[], hedgeBaseLots = 0n) =>
   ({ symbol: new Uint8Array(16), phoenixMarket: addr(1), assetIndex: 0, isolatedSub: 0, hedgeBaseLots, liveSeries: [...live, ...Array(4 - live.length).fill(ZERO)] }) as unknown as Protocol["markets"][number]["market"];
 const phoenix = {
@@ -62,7 +62,8 @@ function fake(init: { protocol: Protocol; series?: Series[]; markSlot?: bigint; 
   });
   const simulated: (string | undefined)[] = [];
   const simulate = vi.fn(async (ixs: { programAddress: string; data?: Uint8Array }[]) => {
-    simulated.push(nameOf(ixs.find((i) => i.programAddress === UNWICKED_PROGRAM_ID)!));
+    // our instructions in order, joined: "hedge", or "update_series+hedge" with a prefix
+    simulated.push(ixs.filter((i) => i.programAddress === UNWICKED_PROGRAM_ID).map(nameOf).join("+"));
     return { ok: true } as { ok: boolean; errorName?: string; error?: string };
   });
   const markSlot = init.markSlot ?? 2_000n;
@@ -181,6 +182,29 @@ describe("hedge job", () => {
     expect(f.send).not.toHaveBeenCalled();
     const g = fake({ protocol: protocol([], 5n) }); // a position left over: still hedged (unwound)
     expect(await hedgeMarket(g.ctx, MARKET)).toBe("sent");
+  });
+});
+
+describe("hedge update prefix", () => {
+  it("puts update_series in front for the market's series with positions whose cache is too old, never an empty one", async () => {
+    const held = addr(61);
+    const idle = addr(62);
+    const f = fake({ protocol: protocol([held, idle]), slot: 2_010n });
+    f.state.series = [
+      { address: held, series: seriesAt({ cacheSlot: 1_000n }) }, // 1,025 slots old when it lands
+      { address: idle, series: emptySeries({ cacheSlot: 0n }) }, // older still, but empty
+    ];
+    expect(await hedgeMarket(f.ctx, MARKET)).toBe("sent");
+    expect(f.simulated).toEqual(["update_series+hedge"]);
+    const [ixs] = f.send.mock.calls[0] as unknown as [{ programAddress: string; data?: Uint8Array; accounts?: { address: string }[] }[]];
+    const ours = ixs.filter((i) => i.programAddress === UNWICKED_PROGRAM_ID);
+    expect(ours.map(nameOf)).toEqual(["update_series", "hedge"]);
+    expect(ours[0]!.accounts!.some((a) => a.address === held)).toBe(true);
+    // fresh caches: the hedge alone
+    const g = fake({ protocol: protocol([held]), slot: 2_010n, series: [] });
+    g.state.series = [{ address: held, series: seriesAt({ cacheSlot: 2_000n }) }];
+    expect(await hedgeMarket(g.ctx, MARKET)).toBe("sent");
+    expect(g.simulated).toEqual(["hedge"]);
   });
 });
 
@@ -314,6 +338,11 @@ describe("settle job", () => {
     const g = fake({ protocol: p, series: [seriesAt({ status: 1, sampleCount: 1 })] });
     expect(await settleJob(1_000).run(g.ctx)).toMatch(/paused/);
     expect(g.send).not.toHaveBeenCalled();
+    // a series with positions waits even when its samples are complete
+    setNow(302);
+    const h = fake({ protocol: p, series: [seriesAt({ status: 1, sampleCount: 15, lastSampleBucket: 14n, lastSampleMarkSlot: 1_900n })] });
+    expect(await settleJob(1_000).run(h.ctx)).toMatch(/paused/);
+    expect(h.send).not.toHaveBeenCalled();
   });
 
   it("does nothing while the protocol is paused", async () => {

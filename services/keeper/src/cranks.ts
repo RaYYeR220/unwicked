@@ -6,18 +6,24 @@
 import type { Address, Instruction, TransactionSigner } from "@solana/kit";
 import {
   MAX_STRIKE_SLOTS,
+  type Series,
   allLiveSeries,
+  cacheInfoOf,
+  errorNameFromCode,
+  extractCustomErrorCode,
+  isVaultBusy,
   liveSeriesOf,
   marketSymbol,
   packUpdateBatches,
-  refreshNavIx,
+  planVaultRefresh,
+  refreshNavPrefix,
   seriesIsEmpty,
   setComputeUnitLimitIx,
   updateSeriesCu,
   updateSeriesIx,
 } from "@unwicked/sdk";
 import type { LookupTableManager } from "./alt.js";
-import type { Chain } from "./chain.js";
+import type { Chain, SendOptions } from "./chain.js";
 import type { KeeperConfig } from "./config.js";
 import { type EventsFile, earningsFromMetadata, type Earnings } from "./events.js";
 import type { PhoenixRest } from "./collateral.js";
@@ -304,11 +310,72 @@ export function updateBatches(queue: UpdateItem[]): UpdateItem[][] {
   return packUpdateBatches(queue.filter((q) => q.hasPositions));
 }
 
+/** What one update pass did. */
+export interface UpdatePassResult {
+  ok: number;
+  held: number;
+  empty: number;
+  skipped: number;
+  failed: number;
+}
+
+export const describeUpdatePass = (r: UpdatePassResult): string =>
+  `updated ${r.ok}/${r.held} with positions, ${r.empty} empty left alone${r.skipped ? `, ${r.skipped} skipped (simulation)` : ""}${r.failed ? `, ${r.failed} failed` : ""}`;
+
+/**
+ * One update pass: every live series with positions, in batches. Each transaction is simulated first and
+ * sent only if it would succeed. A batch the program refuses is retried one series at a time and a series
+ * that still fails is skipped (no fee spent). A failed simulation request (RPC) is retried once and then
+ * counted as failed, never split: it says nothing about the series.
+ */
+export async function runUpdatePass(ctx: JobContext): Promise<UpdatePassResult> {
+  const snap = await ctx.state.refresh(0);
+  const queue = updateQueue(snap);
+  const r: UpdatePassResult = { ok: 0, held: 0, empty: queue.filter((q) => !q.hasPositions).length, skipped: 0, failed: 0 };
+  r.held = queue.length - r.empty;
+  // one transaction per batch so a failing one cannot block the rest; a few at a time
+  const batches = updateBatches(queue);
+  await Promise.all(
+    Array.from({ length: 5 }, async () => {
+      for (let b = batches.shift(); b; b = batches.shift()) {
+        const tag = b.map((s) => s.series).join(",");
+        try {
+          const ixs = [
+            setComputeUnitLimitIx(b.reduce((a, s) => a + updateSeriesCu(s.usedSlots), 0)),
+            ...(await Promise.all(b.map((s) => updateSeriesIx(s.market, s.series, snap.protocol.phoenix)))),
+          ];
+          let sim = await ctx.chain.simulate(ixs, ctx.keeper.address);
+          if (sim.rpcError) sim = await ctx.chain.simulate(ixs, ctx.keeper.address);
+          if (sim.rpcError) {
+            r.failed += b.length;
+            ctx.log(`[update_series] ${tag}: ${sim.error}`);
+            continue;
+          }
+          if (!sim.ok) {
+            if (b.length > 1) {
+              batches.push(...b.map((s) => [s])); // find the one the program refuses
+            } else {
+              r.skipped++;
+              ctx.log(`[update_series] ${tag}: simulation failed (${sim.errorName ?? sim.error}), skipped`);
+            }
+            continue;
+          }
+          await ctx.chain.send(ixs, ctx.keeper);
+          r.ok += b.length;
+        } catch (e) {
+          r.failed += b.length;
+          ctx.log(`[update_series] ${tag}: ${(e as Error).message}`);
+        }
+      }
+    }),
+  );
+  return r;
+}
+
 /**
  * The caches of the series with positions must stay inside the program's mark window (50 slots, about 20 s)
  * for deposits and withdrawals, so each is updated once per pass and a pass starts every `intervalMs` (fixed
- * rate). Each transaction is simulated first and sent only if it would succeed; a batch that fails the
- * simulation is retried one series at a time, and a series that still fails is skipped (no fee spent).
+ * rate). See `runUpdatePass`.
  */
 export const updateSeriesJob = (intervalMs: number): Job => ({
   name: "update_series",
@@ -316,60 +383,58 @@ export const updateSeriesJob = (intervalMs: number): Job => ({
   fixedRate: true,
   enabled: true,
   async run(ctx) {
-    const snap = await ctx.state.refresh(0);
-    const queue = updateQueue(snap);
-    const empty = queue.filter((q) => !q.hasPositions).length;
-    let ok = 0;
-    let skipped = 0;
-    let failed = 0;
-    // one transaction per batch so a failing one cannot block the rest; a few at a time
-    const batches = updateBatches(queue);
-    await Promise.all(
-      Array.from({ length: 5 }, async () => {
-        for (let b = batches.shift(); b; b = batches.shift()) {
-          const tag = b.map((s) => s.series).join(",");
-          try {
-            const ixs = [
-              setComputeUnitLimitIx(b.reduce((a, s) => a + updateSeriesCu(s.usedSlots), 0)),
-              ...(await Promise.all(b.map((s) => updateSeriesIx(s.market, s.series, snap.protocol.phoenix)))),
-            ];
-            const sim = await ctx.chain.simulate(ixs, ctx.keeper.address);
-            if (!sim.ok) {
-              if (b.length > 1) {
-                batches.push(...b.map((s) => [s])); // find the one that fails
-              } else {
-                skipped++;
-                ctx.log(`[update_series] ${tag}: simulation failed (${sim.errorName ?? sim.error}), skipped`);
-              }
-              continue;
-            }
-            await ctx.chain.send(ixs, ctx.keeper);
-            ok += b.length;
-          } catch (e) {
-            failed += b.length;
-            ctx.log(`[update_series] ${tag}: ${(e as Error).message}`);
-          }
-        }
-      }),
-    );
-    const held = queue.length - empty;
-    return `updated ${ok}/${held} with positions, ${empty} empty left alone${skipped ? `, ${skipped} skipped (simulation)` : ""}${failed ? `, ${failed} failed` : ""}`;
+    return describeUpdatePass(await runUpdatePass(ctx));
   },
 });
 
+const programErrorName = (e: unknown): string | undefined => {
+  const code = extractCustomErrorCode(e);
+  return code === undefined ? undefined : errorNameFromCode(code);
+};
+
+const cacheEntries = (snap: Snapshot): [string, Series][] => snap.series.map((s) => [s.address, s.series]);
+
+/**
+ * `refresh_nav`, with `update_series` in front for every series with positions whose cache would be past
+ * `cache_fresh_slots` when the transaction lands (`planVaultRefresh`; empty series never need one).
+ */
+async function sendRefreshNav(ctx: JobContext, snap: Snapshot, opts: SendOptions): Promise<string> {
+  const currentSlot = (await ctx.chain.rpc.getSlot({ commitment: "confirmed" }).send()) as bigint;
+  const cache = snap.protocol.config.cacheFreshSlots;
+  const plan = planVaultRefresh({
+    markets: snap.protocol.markets,
+    freshSlots: { mark: cache, cache },
+    fresh: { currentSlot, caches: cacheInfoOf(cacheEntries(snap)) },
+    createsAccount: false,
+  });
+  const ixs = [setComputeUnitLimitIx(plan.computeUnits), ...(await refreshNavPrefix(snap.protocol, plan.updates))];
+  const res = await ctx.chain.send(ixs as Instruction[], ctx.keeper, opts);
+  return `nav refreshed${plan.updates.length ? ` with ${plan.updates.length} update_series in front` : ""} ${res.signature}`;
+}
+
+/**
+ * Every `intervalMs` (fixed rate, so the NAV never ages past `nav_fresh_slots` while a pass is slow). A
+ * stale cache that slipped in between passes (`CacheStale`), or more stale caches than one transaction
+ * carries (`VaultBusy`), triggers an immediate update pass and one more try.
+ */
 export const refreshNavJob = (intervalMs: number): Job => ({
   name: "refresh_nav",
   intervalMs,
+  fixedRate: true,
   enabled: true,
   async run(ctx) {
     const snap = await ctx.state.refresh(0);
     const t = await ctx.lut.ensure(snap.protocol);
     if (!t.ready) return "waiting for lookup table to cover every live series";
-    const ix = await refreshNavIx(snap.protocol);
-    const res = await ctx.chain.send([setComputeUnitLimitIx(1_400_000), ix] as Instruction[], ctx.keeper, {
-      lookupTables: { [t.table]: t.addresses },
-    });
-    return `nav refreshed ${res.signature}`;
+    const opts: SendOptions = { lookupTables: { [t.table]: t.addresses } };
+    try {
+      return await sendRefreshNav(ctx, snap, opts);
+    } catch (e) {
+      if (!isVaultBusy(e) && programErrorName(e) !== "CacheStale") throw e;
+      const pass = await runUpdatePass(ctx);
+      ctx.log(`[refresh_nav] ${isVaultBusy(e) ? "VaultBusy" : "CacheStale"}: ran an update pass (${describeUpdatePass(pass)}), retrying`);
+      return `${await sendRefreshNav(ctx, await ctx.state.refresh(0), opts)} (retried after an update pass)`;
+    }
   },
 });
 
