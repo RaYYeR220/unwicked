@@ -1,9 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { Side, UnwickedError, maxLeverage, mulDiv, notionalUsdc, strikeAt } from "../src/math/index.js";
 import { maxCostWithSlippage, minProceedsWithSlippage, quoteBuy, quoteClose } from "../src/quote.js";
-import { NOW, makeMarket, makeSeries, px, usd } from "./fixtures.js";
+import { NOW, makeConfig, makeMarket, makeSeries, px, usd } from "./fixtures.js";
 
-const base = { market: makeMarket(), now: NOW };
+const config = makeConfig();
+const base = { config, market: makeMarket(), now: NOW };
 
 function err(fn: () => unknown): string {
   try {
@@ -83,7 +84,8 @@ describe("quote_respects_new_slot_minimum", () => {
   const p = { ...base, mark: px(100), side: Side.Long as Side, leverage: 10 };
   it("a new slot needs $25 notional, reported as minMarginUsdc", () => {
     const series = makeSeries();
-    const q = quoteBuy({ ...p, series, marginUsdc: usd(1) });
+    expect(err(() => quoteBuy({ ...p, series, marginUsdc: usd(1) }))).toBe("BelowMinNotional");
+    const q = quoteBuy({ ...p, series, marginUsdc: usd(1), strict: false });
     expect(q.opensNewSlot).toBe(true);
     expect(q.belowMinimum).toBe(true);
     // K = 90: margin/(S-K) units, notional = qty * S -> need margin >= 25 * 10/100 = 2.5 USDC
@@ -91,7 +93,7 @@ describe("quote_respects_new_slot_minimum", () => {
     const at = quoteBuy({ ...p, series, marginUsdc: q.minMarginUsdc });
     expect(at.belowMinimum).toBe(false);
     expect(at.notionalUsdc).toBeGreaterThanOrEqual(usd(25));
-    const below = quoteBuy({ ...p, series, marginUsdc: q.minMarginUsdc - 1n });
+    const below = quoteBuy({ ...p, series, marginUsdc: q.minMarginUsdc - 1n, strict: false });
     expect(below.belowMinimum).toBe(true);
     expect(notionalUsdc(below.qty, px(100), "floor")).toBeLessThan(usd(25));
   });
@@ -107,7 +109,7 @@ describe("quote_respects_new_slot_minimum", () => {
 
 describe("weekly_caps_leverage_at_10x", () => {
   const market = makeMarket({ maxLev: 20 });
-  const p = { market, now: NOW, mark: px(100), side: Side.Long as Side, marginUsdc: usd(100) };
+  const p = { config, market, now: NOW, mark: px(100), side: Side.Long as Side, marginUsdc: usd(100) };
   it("maxLeverage by kind", () => {
     expect(maxLeverage(0, 20)).toBe(20);
     expect(maxLeverage(1, 20)).toBe(10);
@@ -125,6 +127,45 @@ describe("weekly_caps_leverage_at_10x", () => {
   });
   it("leverage <= 1 is refused", () => {
     expect(err(() => quoteBuy({ ...p, series: makeSeries(), leverage: 1 }))).toBe("LeverageOutOfBounds");
+  });
+});
+
+describe("leverage band", () => {
+  const p = { ...base, mark: px(100) + 300_000_000_000n, leverage: 2, marginUsdc: usd(100) }; // S = 100.3
+  it("two_x_long_snaps_inside_band", () => {
+    const series = makeSeries();
+    const q = quoteBuy({ ...p, series, side: Side.Long });
+    // S/2 = 50.15 is off grid: 50.0 (idx -100) would break 2K >= S, so snap up to 50.5
+    expect(q.strikeIdx).toBe(-99);
+    expect(q.floorPrice).toBe(px(100) * 5050n / 10000n);
+    expect(q.floorPrice * 2n).toBeGreaterThanOrEqual(p.mark);
+  });
+  it("two_x_short_snaps_inside_band", () => {
+    const series = makeSeries();
+    const q = quoteBuy({ ...p, series, side: Side.Short });
+    // 1.5 S = 150.45: 150.5 (idx 101) would break 2K <= 3S, so snap down to 150.0
+    expect(q.strikeIdx).toBe(100);
+    expect(q.floorPrice * 2n).toBeLessThanOrEqual(p.mark * 3n);
+  });
+  it("leverage_below_two_refused", () => {
+    for (const leverage of [1.9, 1.5, 1, 0.5]) {
+      expect(err(() => quoteBuy({ ...p, series: makeSeries(), side: Side.Long, leverage }))).toBe("LeverageOutOfBounds");
+    }
+  });
+  it("presets 2/3/5/10/20 all quote", () => {
+    for (const leverage of [2, 3, 5, 10, 20]) {
+      for (const side of [Side.Long, Side.Short] as Side[]) {
+        expect(quoteBuy({ ...p, series: makeSeries(), side, leverage }).qty).toBeGreaterThan(0n);
+      }
+    }
+  });
+});
+
+describe("config checks", () => {
+  const p = { ...base, mark: px(100), side: Side.Long as Side, leverage: 5, marginUsdc: usd(100), series: makeSeries() };
+  it("paused and stale params", () => {
+    expect(err(() => quoteBuy({ ...p, config: makeConfig({ paused: true }) }))).toBe("Paused");
+    expect(err(() => quoteBuy({ ...p, now: NOW + 20_000n, series: makeSeries({ expiryTs: NOW + 90_000n }) }))).toBe("ParamsStale");
   });
 });
 

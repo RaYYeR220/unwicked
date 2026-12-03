@@ -52,6 +52,8 @@ import {
 } from "./constants.js";
 import idl from "./idl/unwicked.json" with { type: "json" };
 import type { Side } from "./math/bs.js";
+import { UnwickedError } from "./math/errors.js";
+import type { BuyQuote } from "./quote.js";
 import {
   associatedTokenPda,
   configPda,
@@ -270,6 +272,9 @@ export interface BuyParams {
   /** Defaults to the buyer's USDC associated token account. */
   buyerUsdc?: Address;
   computeUnits?: number;
+  /** The quote this buy is built from; a `belowMinimum` quote is refused unless `allowBelowMinimum`. */
+  quote?: BuyQuote;
+  allowBelowMinimum?: boolean;
 }
 
 /** The `buy` instruction alone. */
@@ -302,6 +307,9 @@ export async function buyIx(p: BuyParams): Promise<Instruction> {
  * The program creates the buyer's Token-2022 position account itself.
  */
 export async function buyTx(p: BuyParams): Promise<Instruction[]> {
+  if (p.quote?.belowMinimum && !p.allowBelowMinimum) {
+    throw new UnwickedError("BelowMinNotional", "quote is below the minimum size; the program would refuse it");
+  }
   const ixs: Instruction[] = [setComputeUnitLimitIx(p.computeUnits ?? TRADE_CU)];
   if (!p.positionMintExists) {
     ixs.push(await initPositionMintIx({ payer: p.buyer, market: p.market, series: p.series, strikeIdx: p.strikeIdx, side: p.side }));

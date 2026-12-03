@@ -17,12 +17,13 @@ Built on `@solana/kit` (the same stack as Phoenix's `@ellipsis-labs/rise`).
 import { quoteBuy, decodeMarket, decodeSeries, Side } from "@unwicked/sdk";
 
 const q = quoteBuy({
+  config,            // decodeConfig(bytes)
   market,            // decodeMarket(bytes)
   series,            // decodeSeries(bytes)
   mark,              // Phoenix mark, FP (1e12 = $1)
   now: BigInt(Math.floor(Date.now() / 1000)),
   side: Side.Long,
-  leverage: 10,      // capped at 10x on weekly and event series
+  leverage: 10,      // 2 <= L <= cap (cap is 10x on weekly and event series)
   marginUsdc: 100_000_000n, // $100
 });
 
@@ -30,7 +31,7 @@ q.floorPrice;   // the strike you are protected at, FP
 q.qty;          // position size, 1e-8 units
 q.costUsdc;     // all-in price, exactly what `buy` takes
 q.maxLossUsdc;  // what you can lose
-q.minMarginUsdc; // below this the program refuses (new strikes need $25 notional)
+q.minMarginUsdc; // below this quoteBuy throws BelowMinNotional (new strikes need $25 notional); pass strict: false to get the quote anyway
 ```
 
 Longs get the highest grid strike at or under `S(1 - 1/L)`, shorts the lowest at
@@ -59,7 +60,7 @@ const message = toTransactionMessage({ instructions, feePayer: signer.address, b
 ```
 
 `buyTx` prepends the compute budget and, for a new strike, `init_position_mint`.
-`closeTx` does the same for selling back.
+`closeTx` does the same for selling back. Pass `quote` to `buyTx` and it refuses a below-minimum quote.
 
 ## Vault deposits and withdrawals
 

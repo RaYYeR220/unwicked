@@ -2,12 +2,14 @@
  * Quote engine: turns "margin M at leverage L" into the exact strike, qty and
  * price the program will charge, using the BigInt mirrors of the on-chain math.
  *
- * Not modelled here (they depend on live vault state, so the program decides):
- * the vault stress cap, the market open-notional cap, mark and NAV freshness,
- * and the paused switch. Quote, then send; a refusal moves nothing.
+ * Modelled: paused, series open, sale cutoff, params freshness, strike grid,
+ * leverage band, minimum notional (and the $25 new-slot rule).
+ * Not modelled (they depend on live vault/oracle state, so the program decides):
+ * the vault stress cap, the market open-notional cap, mark freshness (the
+ * caller supplies the mark), NAV freshness, strike-slot races with other
+ * buyers, and vault liquidity on close. Quote, then send; a refusal moves nothing.
  */
-import type { Market, Series } from "./accounts.js";
-import { PARAMS_STALE_SECS } from "./constants.js";
+import type { Config, Market, Series } from "./accounts.js";
 import { Side, strikeEval } from "./math/bs.js";
 import { UnwickedError } from "./math/errors.js";
 import { absBig, u64 } from "./math/fixed.js";
@@ -37,6 +39,8 @@ const QTY_PER_UNIT = 100_000_000n;
 type Secs = number | bigint;
 
 export interface BuyQuoteParams {
+  /** Needs `paused` and `paramsStaleSecs`. */
+  config: Pick<Config, "paused" | "paramsStaleSecs">;
   market: Market;
   series: Series;
   /** Phoenix mark in FP (1e12 = $1). */
@@ -44,10 +48,12 @@ export interface BuyQuoteParams {
   /** Unix seconds. */
   now: Secs;
   side: Side;
-  /** Target leverage, 1 < L <= maxLeverage(series.kind, market.maxLev). */
+  /** Target leverage, valid range 2 <= L <= maxLeverage(series.kind, market.maxLev). */
   leverage: number;
   /** USDC (6 dp) at risk between the mark and the floor/ceiling. */
   marginUsdc: bigint;
+  /** Default true: throw BelowMinNotional when the margin is under `minMarginUsdc`. false returns the quote with `belowMinimum: true`. */
+  strict?: boolean;
 }
 
 export interface BuyQuote {
@@ -137,6 +143,38 @@ function targetIdx(series: Series, mark: bigint, side: Side, leverage: number): 
 }
 
 /**
+ * The program also requires 2K >= S (long) / 2K <= 3S (short). If the target
+ * strike fell outside that band (e.g. S/2 is not on the grid at 2x), clamp to
+ * the band edge: the nearest grid strike inside the band.
+ */
+function snapIntoBand(series: Series, mark: bigint, side: Side, idx: number): number {
+  const k = (i: number) => strikeAt(series.refPrice, i, series.spacingBps);
+  const [lo0, hi0] = idxBounds(series.spacingBps);
+  if (side === Side.Long) {
+    if (2n * k(idx) >= mark) return idx;
+    let lo = idx;
+    let hi = hi0; // smallest idx with 2K >= S
+    if (2n * k(hi) < mark) throw new UnwickedError("LeverageOutOfBounds", "no strike inside the band");
+    while (lo < hi) {
+      const mid = Math.floor((lo + hi) / 2);
+      if (2n * k(mid) >= mark) hi = mid;
+      else lo = mid + 1;
+    }
+    return lo;
+  }
+  if (2n * k(idx) <= 3n * mark) return idx;
+  let lo = lo0; // largest idx with 2K <= 3S
+  let hi = idx;
+  if (2n * k(lo) > 3n * mark) throw new UnwickedError("LeverageOutOfBounds", "no strike inside the band");
+  while (lo < hi) {
+    const mid = Math.ceil((lo + hi) / 2);
+    if (2n * k(mid) <= 3n * mark) lo = mid;
+    else hi = mid - 1;
+  }
+  return lo;
+}
+
+/**
  * Quote a protected position. Picks the strike, sizes qty = margin / |S - K|
  * (floored to 8 dp) and prices it exactly as `buy` does.
  *
@@ -149,15 +187,18 @@ function targetIdx(series: Series, mark: bigint, side: Side, leverage: number): 
 export function quoteBuy(p: BuyQuoteParams): BuyQuote {
   const { market, series, mark, side, marginUsdc } = p;
   const now = toBig(p.now);
+  if (p.config.paused) throw new UnwickedError("Paused");
   if (series.status !== STATUS_OPEN) throw new UnwickedError("SeriesNotOpen");
   if (now >= series.expiryTs - series.saleCutoffSecs) throw new UnwickedError("InsideSaleCutoff");
+  if (now - market.paramsTs > p.config.paramsStaleSecs) throw new UnwickedError("ParamsStale");
   const cap = maxLeverage(series.kind, market.maxLev);
-  if (!(p.leverage > 1) || p.leverage > cap) {
-    throw new UnwickedError("LeverageOutOfBounds", `leverage ${p.leverage} not in (1, ${cap}]`);
+  if (!(p.leverage >= 2) || p.leverage > cap) {
+    throw new UnwickedError("LeverageOutOfBounds", `valid leverage is 2 <= L <= ${cap}, got ${p.leverage}`);
   }
   if (marginUsdc < 0n) throw new UnwickedError("BelowMinNotional");
 
   let idx = targetIdx(series, mark, side, p.leverage);
+  idx = snapIntoBand(series, mark, side, idx);
   const used = series.slots.filter((s) => s.used);
   const hasSlot = (i: number) => used.some((s) => s.idx === i);
   const boundsOk = (i: number) => {
@@ -196,6 +237,9 @@ export function quoteBuy(p: BuyQuoteParams): BuyQuote {
     else lo = mid + 1n;
   }
   const minMarginUsdc = lo;
+  if (p.strict !== false && marginUsdc < minMarginUsdc) {
+    throw new UnwickedError("BelowMinNotional", `margin ${marginUsdc} < minimum ${minMarginUsdc}`);
+  }
 
   const qty = qtyFor(marginUsdc);
   const v = valueOf(market, series, mark, now, strike, side, qty);
@@ -222,6 +266,8 @@ export function quoteBuy(p: BuyQuoteParams): BuyQuote {
 }
 
 export interface CloseQuoteParams {
+  /** Needs `paramsStaleSecs` (stale params double the close spread). */
+  config: Pick<Config, "paramsStaleSecs">;
   market: Market;
   series: Series;
   mark: bigint;
@@ -230,8 +276,6 @@ export interface CloseQuoteParams {
   side: Side;
   /** qty (1e-8 units) to sell back. */
   qty: bigint;
-  /** Defaults to the program's 10_800 s. Stale params double the close spread. */
-  paramsStaleSecs?: Secs;
 }
 
 export interface CloseQuote {
@@ -260,8 +304,7 @@ export function quoteClose(p: CloseQuoteParams): CloseQuote {
   const strike = strikeAt(series.refPrice, p.strikeIdx, series.spacingBps);
   const v = valueOf(market, series, mark, now, strike, side, qty);
   const feeNotional = notionalUsdc(qty, mark, "ceil");
-  const stale = toBig(p.paramsStaleSecs ?? PARAMS_STALE_SECS);
-  const fresh = now - market.paramsTs <= stale;
+  const fresh = now - market.paramsTs <= p.config.paramsStaleSecs;
   const spread = fresh ? BigInt(market.spreadBps) : (BigInt(market.spreadBps) * 2n < BPS ? BigInt(market.spreadBps) * 2n : BPS);
   const proceeds = bidUsdc(v.model, v.intrinsic, feeNotional, spread, market.minFeeBps);
   return {

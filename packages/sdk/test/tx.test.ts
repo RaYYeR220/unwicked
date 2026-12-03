@@ -78,6 +78,15 @@ describe("buyTx / closeTx", () => {
   });
 });
 
+describe("buyTx guard", () => {
+  it("refuses a belowMinimum quote unless allowed", async () => {
+    const quote: any = { belowMinimum: true };
+    const args = { buyer: addr(70), market: addr(2), series: addr(60), strikeIdx: -20, side: 0 as const, qty: 1n, maxCostUsdc: 1n, usdcMint: addr(13), phoenix };
+    await expect(buyTx({ ...args, quote })).rejects.toThrow(/BelowMinNotional/);
+    expect(await buyTx({ ...args, quote, allowBelowMinimum: true })).toHaveLength(3);
+  });
+});
+
 describe("deposit / withdraw", () => {
   it("prepends update_series per live series and refresh_nav, in order", async () => {
     const ixs = await depositTx({ user: addr(72), protocol, usdcAmount: 1_000_000n, minShares: 1n });
