@@ -17,6 +17,7 @@ no-idl = []
 no-log-ix-name = []
 custom-heap = []
 custom-panic = []
+localnet-debug = []
 anchor-debug = []
 idl-build = ["anchor-lang/idl-build", "anchor-spl/idl-build"]
 
@@ -28,3 +29,8 @@ phoenix-rise-ix = { version = "0.12", features = ["solana"] }
 
 [dev-dependencies]
 libm = "0.2"
+litesvm = "0.18"
+solana-keypair = "3"
+solana-signer = "3"
+solana-message = "4"
+solana-transaction = "4"

@@ -1,10 +1,13 @@
 //! Deterministic integer fixed-point math (no floats), scale `FP` = 1e12.
 //!
 //! The TypeScript SDK re-implements these exact integer algorithms with
-//! BigInt; every division below is integer division (truncation toward zero
-//! for signed values, floor for unsigned) unless stated otherwise. Internal
-//! working precision is 1e18 (`S18`) so that the final rounding to 1e12 is the
-//! only visible error source.
+//! BigInt. Internally everything runs in binary fixed point (Q60 = 2^60 is
+//! 1.0; Q40 for the cdf polynomials) so that rescaling is a multiply + shift
+//! instead of a 128-bit division (software-emulated and expensive on SBF).
+//! Conventions: `>>` on signed values is an arithmetic (floor) shift; signed
+//! `/` truncates toward zero; unsigned `/` floors. Decimal -> binary
+//! conversion multiplies by a precomputed rounded reciprocal of FP
+//! (`R100 = round(2^100 / FP)`, `R103 = round(2^103 / FP)`).
 use anchor_lang::prelude::*;
 
 use crate::errors::UnwickedError;
@@ -13,19 +16,66 @@ use crate::errors::UnwickedError;
 pub const FP: u128 = 1_000_000_000_000;
 
 const FP_I: i128 = FP as i128;
-/// Internal working scale (1e18).
-const S18: i128 = 1_000_000_000_000_000_000;
-/// Factor from FP scale (1e12) to the internal scale (1e18).
-const UP: i128 = 1_000_000;
-/// ln(2) at 1e18 scale (0.693147180559945309417...).
-const LN2_18: i128 = 693_147_180_559_945_309;
-/// sqrt(2) at 1e18 scale (1.414213562373095048801...).
-const SQRT2_18: i128 = 1_414_213_562_373_095_049;
-/// |x| from which the normal tail is below 1e-12 (7.07106781186547 at 1e12).
+/// 1.0 in Q60.
+const Q60: i128 = 1 << 60;
+/// round(2^100 / FP) and round(2^103 / FP).
+const R100: u128 = ((1u128 << 100) + FP / 2) / FP;
+const R103: u128 = ((1u128 << 103) + FP / 2) / FP;
+/// ln(2) in Q60 (from ln2 * 1e20 = 69314718055994530942).
+const LN2_Q60: i128 = (((69_314_718_055_994_530_942u128 << 60) + 50_000_000_000_000_000_000)
+    / 100_000_000_000_000_000_000) as i128;
+/// 1/ln(2) in Q60 (from 1.4426950408889634074 * 1e19).
+const INV_LN2_Q60: i128 = (((14_426_950_408_889_634_074u128 << 60) + 5_000_000_000_000_000_000)
+    / 10_000_000_000_000_000_000) as i128;
+/// sqrt(2) in Q60 (from 1.41421356237309504880 * 1e20).
+const SQRT2_Q60: i128 = (((141_421_356_237_309_504_880u128 << 60) + 50_000_000_000_000_000_000)
+    / 100_000_000_000_000_000_000) as i128;
+/// |x| from which the normal tail is below 1.3e-12 (7.071067811865 at 1e12).
 const CDF_CUT: u128 = 7_071_067_811_865;
+
+/// round(2^60 / (2n+1)) for n = 0..8 (atanh series coefficients).
+const LN_TERMS: usize = 8;
+const INV_ODD: [i128; LN_TERMS] = {
+    let mut a = [0i128; LN_TERMS];
+    let mut n = 0;
+    while n < LN_TERMS {
+        let d = (2 * n + 1) as i128;
+        a[n] = (Q60 + d / 2) / d;
+        n += 1;
+    }
+    a
+};
+/// round(2^60 / n!) for n = 0..=12 (Taylor coefficients).
+const EXP_DEG: usize = 12;
+const INV_FACT: [i128; EXP_DEG + 1] = {
+    let mut a = [Q60; EXP_DEG + 1];
+    let mut f: i128 = 1;
+    let mut n = 1;
+    while n <= EXP_DEG {
+        f *= n as i128;
+        a[n] = (Q60 + f / 2) / f;
+        n += 1;
+    }
+    a
+};
 
 fn overflow() -> Error {
     error!(UnwickedError::MathOverflow)
+}
+
+/// Unchecked 128-bit multiplies for the hot paths. The release profile has
+/// `overflow-checks = true`, which turns every `*` into a slow checked 128-bit
+/// multiply on SBF. Every call site is range-bounded (see the doc comments);
+/// host debug builds assert no overflow happens.
+#[inline(always)]
+fn wm(a: i128, b: i128) -> i128 {
+    debug_assert!(a.checked_mul(b).is_some());
+    a.wrapping_mul(b)
+}
+#[inline(always)]
+fn wmu(a: u128, b: u128) -> u128 {
+    debug_assert!(a.checked_mul(b).is_some());
+    a.wrapping_mul(b)
 }
 
 /// floor(a * b / FP). Overflow of `a * b` -> MathOverflow.
@@ -56,65 +106,65 @@ pub fn fp_div_ceil(a: u128, b: u128) -> Result<u128> {
     Ok(n / b + (n % b != 0) as u128)
 }
 
-/// n / d rounded half away from zero (d > 0).
-fn round_div(n: i128, d: i128) -> i128 {
-    if n >= 0 {
-        (n + d / 2) / d
-    } else {
-        -((-n + d / 2) / d)
-    }
-}
-
 /// Natural log of a positive FP value; result is signed FP.
 ///
-/// Algorithm: write x = m * 2^k with m in [sqrt(2)/2, sqrt(2)] (m kept at 1e18
-/// scale; right shifts round half up, left shifts are exact; if m > SQRT2_18
-/// then m >>= 1 and k += 1). With z = (m-1)/(m+1) (truncating, 1e18 scale),
-/// ln m = 2 * (z + z^3/3 + z^5/5 + ... + z^17/17): exactly 9 terms, where
-/// z2 = z*z/1e18 and term_{n+1} = term_n * z2 / 1e18. Result =
-/// round_half_away((k * LN2_18 + 2 * sum) / 1e6). `x == 0` or `x * 1e6`
-/// overflow (x > ~3.4e32 raw) -> MathOverflow.
+/// Algorithm (one 128-bit division in total):
+/// 1. b = bitlen(x); x_n = x << (64-b) or x >> (b-64) (top 64 bits, in
+///    [2^63, 2^64)). q = x_n * R103 (< 2^128), sq = bitlen(q), s = sq - 61,
+///    m = q >> s in [2^60, 2^61) i.e. m/2^60 in [1,2), exponent
+///    k = s + b - 107 so that x/FP = (m/2^60) * 2^k. If m > SQRT2_Q60 then
+///    m >>= 1, k += 1 (m/2^60 in [sqrt2/2, sqrt2]).
+/// 2. z = ((m - Q60) * 2^60) / (m + Q60) (truncating signed division, Q60),
+///    z2 = (z*z) >> 60. ln(m) = 2 * z * P(z2) with the 8-term atanh series
+///    P(w) = 1 + w/3 + w^2/5 + ... + w^7/15 by Horner:
+///    p = INV_ODD[7]; for n = 6..=0: p = INV_ODD[n] + ((p*z2) >> 60);
+///    sum = (z*p) >> 60.
+/// 3. ln_q = k * LN2_Q60 + 2*sum; result = (ln_q * FP + 2^59) >> 60.
+/// `x == 0` -> MathOverflow.
 pub fn ln_fp(x: u128) -> Result<i128> {
     if x == 0 {
         return Err(overflow());
     }
-    let x18 = x.checked_mul(UP as u128).ok_or_else(overflow)?;
-    let mut k: i32;
-    let m: u128;
-    if x >= FP {
-        k = (127 - (x / FP).leading_zeros()) as i32; // floor(log2(x / FP))
-        m = if k == 0 { x18 } else { (x18 + (1u128 << (k - 1))) >> k };
-    } else {
-        let mut j = x.leading_zeros() - FP.leading_zeros();
-        if (x << j) < FP {
-            j += 1;
-        }
-        k = -(j as i32);
-        m = x18 << j;
-    }
-    let mut m = m as i128;
-    if m > SQRT2_18 {
+    let b = 128 - x.leading_zeros() as i32;
+    let xn = if b <= 64 { x << (64 - b) } else { x >> (b - 64) };
+    let q = wmu(xn, R103);
+    let s = 128 - q.leading_zeros() as i32 - 61;
+    let mut m = (q >> s) as i128;
+    let mut k = s + b - 107;
+    if m > SQRT2_Q60 {
         m >>= 1;
         k += 1;
     }
-    let z = (m - S18) * S18 / (m + S18);
-    let z2 = z * z / S18;
-    let mut term = z;
-    let mut sum: i128 = 0;
-    for n in 0..9i128 {
-        sum += term / (2 * n + 1);
-        term = term * z2 / S18;
+    let z = ((m - Q60) << 60) / (m + Q60);
+    let z2 = wm(z, z) >> 60;
+    let mut p = INV_ODD[LN_TERMS - 1];
+    for n in (0..LN_TERMS - 1).rev() {
+        p = INV_ODD[n] + (wm(p, z2) >> 60);
     }
-    Ok(round_div(k as i128 * LN2_18 + 2 * sum, UP))
+    let sum = wm(z, p) >> 60;
+    let ln_q = wm(k as i128, LN2_Q60) + 2 * sum;
+    Ok((wm(ln_q, FP_I) + (1 << 59)) >> 60)
 }
 
-/// e^x for signed FP x; result is FP.
+/// e^x for x in Q60 (|x| <= 40) as (t, k) with e^x = (t / 2^60) * 2^k.
+/// k = (x*INV_LN2 + 2^119) >> 120 (nearest integer to x/ln2), r = x - k*LN2
+/// (|r| ~<= ln2/2), t = degree-12 Taylor of e^r by Horner:
+/// t = INV_FACT[12]; for n = 11..=0: t = INV_FACT[n] + ((t*r) >> 60).
+fn exp_parts(x_q: i128) -> (i128, i32) {
+    let k = ((wm(x_q, INV_LN2_Q60) + (1i128 << 119)) >> 120) as i32;
+    let r = x_q - wm(k as i128, LN2_Q60);
+    let mut t = INV_FACT[EXP_DEG];
+    for n in (0..EXP_DEG).rev() {
+        t = INV_FACT[n] + (wm(t, r) >> 60);
+    }
+    (t, k)
+}
+
+/// e^x for signed FP x; result is FP. No division.
 ///
-/// Algorithm: x18 = x * 1e6; k = floor((x18 + LN2_18/2) / LN2_18) (Euclidean),
-/// r = x18 - k * LN2_18 (|r| <= ln2/2). e^r by a fixed 16-step Horner
-/// evaluation of the Taylor series: t = 1e18; for n = 16..=1:
-/// t = 1e18 + t * r / (n * 1e18) (truncating). Result is t * 2^k / 1e6
-/// rounded half up. `x > 40 * FP` -> MathOverflow; `x < -40 * FP` -> 0.
+/// x_q = (x * R100 + 2^39) >> 40 (Q60), then `exp_parts`; result =
+/// (t * FP + 2^(sh-1)) >> sh with sh = 60 - k (rounds half up).
+/// `x > 40 * FP` -> MathOverflow; `x < -40 * FP` -> 0.
 pub fn exp_fp(x: i128) -> Result<u128> {
     if x > 40 * FP_I {
         return Err(overflow());
@@ -122,51 +172,72 @@ pub fn exp_fp(x: i128) -> Result<u128> {
     if x < -40 * FP_I {
         return Ok(0);
     }
-    let x18 = x * UP;
-    let k = (x18 + LN2_18 / 2).div_euclid(LN2_18);
-    let r = x18 - k * LN2_18;
-    let mut t = S18;
-    for n in (1..=16i128).rev() {
-        t = S18 + t * r / (n * S18);
-    }
-    let t = t as u128;
-    let up = UP as u128;
-    if k >= 0 {
-        Ok(((t << k) + up / 2) / up)
-    } else {
-        let d = up << ((-k) as u32);
-        Ok((t + d / 2) / d)
-    }
+    let x_q = (wm(x, R100 as i128) + (1i128 << 39)) >> 40;
+    let (t, k) = exp_parts(x_q);
+    // |x| <= 40 => k in [-58, 58] => sh in [2, 118]
+    let sh = (60 - k) as u32;
+    Ok((wmu(t as u128, FP) + (1u128 << (sh - 1))) >> sh)
 }
 
-/// Floor integer square root (Newton from a power-of-two upper bound; the
-/// result is the exact floor so iteration count does not affect it).
-fn isqrt(n: u128) -> u128 {
-    if n < 2 {
-        return n;
+/// Exact floor sqrt of a u64, digit-by-digit (shift/subtract, native 64-bit
+/// ops, at most 32 iterations).
+fn isqrt64(mut n: u64) -> u64 {
+    if n == 0 {
+        return 0;
     }
-    let mut x = 1u128 << ((128 - n.leading_zeros() + 1) / 2);
-    loop {
-        let y = (x + n / x) / 2;
-        if y >= x {
-            return x;
+    let mut res = 0u64;
+    let mut bit = 1u64 << ((63 - n.leading_zeros()) & !1);
+    while bit != 0 {
+        if n >= res + bit {
+            n -= res + bit;
+            res = (res >> 1) + bit;
+        } else {
+            res >>= 1;
         }
-        x = y;
+        bit >>= 2;
     }
+    res
 }
 
-/// sqrt of an FP value, floor(sqrt(x * FP)) i.e. exact for perfect squares.
-/// If `x * FP` overflows u128 (x > ~3.4e26 raw) it falls back to
-/// isqrt(x) * 1e6, which is within 1e6 raw of the true value.
-pub fn sqrt_fp(x: u128) -> u128 {
-    match x.checked_mul(FP) {
-        Some(p) => isqrt(p),
-        None => isqrt(x) * 1_000_000,
+/// Exact floor integer square root of a u128 (the result is the exact floor,
+/// so any implementation, e.g. a BigInt Newton loop, gives the same value).
+/// Algorithm: if n < 2^64 use `isqrt64`. Otherwise s = ceil((bitlen-64)/2),
+/// r0 = isqrt64(n >> 2s) << s (relative error < 2^-31), one Newton step
+/// y = (r0 + n / r0) >> 1 (y is floor(sqrt n) or floor(sqrt n) + 1), then
+/// decrement y while y*y > n.
+fn isqrt(n: u128) -> u128 {
+    let nb = 128 - n.leading_zeros();
+    if nb <= 64 {
+        return isqrt64(n as u64) as u128;
     }
+    let s = (nb - 64 + 1) / 2;
+    let r0 = (isqrt64((n >> (2 * s)) as u64) as u128) << s;
+    let mut y = (r0 + n / r0) >> 1;
+    while y.checked_mul(y).map_or(true, |sq| sq > n) {
+        y -= 1;
+    }
+    y
 }
 
-// Hart (1968) / West double-precision coefficients, rounded to 1e12 scale.
-const CDF_NUM: [u128; 7] = [
+/// sqrt of an FP value: floor(sqrt(x * FP)) (exact for perfect squares).
+/// `x * FP` overflowing u128 (x > ~3.4e26 raw) -> MathOverflow.
+pub fn sqrt_fp(x: u128) -> Result<u128> {
+    Ok(isqrt(x.checked_mul(FP).ok_or_else(overflow)?))
+}
+
+const fn conv40<const N: usize>(a: [u128; N]) -> [u128; N] {
+    let mut o = [0u128; N];
+    let mut i = 0;
+    while i < N {
+        o[i] = ((a[i] << 40) + FP / 2) / FP;
+        i += 1;
+    }
+    o
+}
+
+// Hart (1968) / West double-precision coefficients, rounded to 1e12 and then
+// converted to Q40 at compile time.
+const CDF_NUM: [u128; 7] = conv40([
     35_262_496_600,
     700_383_064_444,
     6_373_962_203_532,
@@ -174,8 +245,8 @@ const CDF_NUM: [u128; 7] = [
     112_079_291_497_871,
     221_213_596_169_931,
     220_206_867_912_376,
-];
-const CDF_DEN: [u128; 8] = [
+]);
+const CDF_DEN: [u128; 8] = conv40([
     88_388_347_648,
     1_755_667_163_183,
     16_064_177_579_207,
@@ -184,37 +255,46 @@ const CDF_DEN: [u128; 8] = [
     637_333_633_378_831,
     793_826_512_519_948,
     440_413_735_824_752,
-];
+]);
 
-/// Standard normal CDF, result in [0, FP].
+/// Standard normal CDF, result in [0, FP]. No u128 division except one.
 ///
 /// Algorithm: Hart/West rational approximation of the upper tail
-/// Q(a) = exp(-a^2/2) * P6(a) / P7(a) for a = |x|, with P6/P7 evaluated by
-/// Horner at 1e12 scale (`p = p * a / FP + c`, floor). exp argument is
-/// round_half_up(a^2 / 2) from `exp_fp`. Q is clamped to FP/2; cdf = Q for
-/// x < 0 and FP - Q for x >= 0 (so cdf(x) + cdf(-x) == FP exactly). For
+/// Q(a) = exp(-a^2/2) * P6(a) / P7(a), a = |x|:
+/// a_q = (a*R100 + 2^39) >> 40 (Q60); h = (a_q^2 + 2^60) >> 61 (= a^2/2,
+/// Q60); e = exp_parts(-h) rounded to Q60 (k <= 0 because -h <= 0, so the
+/// right shift is by at most 36 bits); P6/P7 by Horner in Q40 with
+/// a40 = a_q >> 20: p = ((p*a40) >> 40) + c; q60 = e * P6 / P7 (the only
+/// division); tail = (q60 * FP + 2^59) >> 60, clamped to FP/2. cdf = tail for
+/// x < 0 and FP - tail for x >= 0 (cdf(x) + cdf(-x) == FP exactly). For
 /// a >= 7.071067811865 the tail is < 1.3e-12 and the result is 0 / FP.
-/// Max abs error vs erfc is ~1e-12 (checked < 1e-8 in tests).
 pub fn norm_cdf_fp(x: i128) -> u128 {
     let a = x.unsigned_abs();
-    let q = if a >= CDF_CUT {
+    let tail = if a >= CDF_CUT {
         0
     } else {
-        let e = exp_fp(-(((a * a + FP) / (2 * FP)) as i128)).unwrap_or(0);
+        let a_q = (wmu(a, R100) + (1u128 << 39)) >> 40;
+        let h = ((wmu(a_q, a_q) + (1u128 << 60)) >> 61) as i128;
+        let (t, k) = exp_parts(-h);
+        debug_assert!((-36..=0).contains(&k));
+        let sh = (-k) as u32;
+        let e = if sh == 0 { t as u128 } else { ((t as u128) + (1u128 << (sh - 1))) >> sh };
+        let a40 = a_q >> 20;
         let mut num = CDF_NUM[0];
         for c in &CDF_NUM[1..] {
-            num = num * a / FP + c;
+            num = (wmu(num, a40) >> 40) + c;
         }
         let mut den = CDF_DEN[0];
         for c in &CDF_DEN[1..] {
-            den = den * a / FP + c;
+            den = (wmu(den, a40) >> 40) + c;
         }
-        (e * num / FP * FP / den).min(FP / 2)
+        let q60 = wmu(e, num) / den;
+        ((wmu(q60, FP) + (1u128 << 59)) >> 60).min(FP / 2)
     };
     if x < 0 {
-        q
+        tail
     } else {
-        FP - q
+        FP - tail
     }
 }
 
@@ -246,6 +326,7 @@ mod tests {
         assert!(ln_fp(0).is_err());
     }
 
+#[test]    fn ln_extremes_no_overflow() {        for raw in [1u128, 2, 3, FP - 1, FP + 1, 1u128 << 64, (1u128 << 64) + 1, 1u128 << 100, (1u128 << 100) + 1, u128::MAX / 3, u128::MAX] {            let want = libm::log(raw as f64 / F) * F;            let got = ln_fp(raw).unwrap() as f64;            assert!((got - want).abs() <= 1e-10 * want.abs().max(1.0) + 2.0, "ln raw={raw} got={got} want={want}");        }    }
     #[test]
     fn exp_matches_f64() {
         let mut max_rel = 0f64;
@@ -269,17 +350,19 @@ mod tests {
         assert!(exp_fp(40 * FP as i128).is_ok());
     }
 
+#[test]    fn isqrt_exact_floor() {        let mut s: u64 = 12345;        let mut rnd = move || {            s ^= s >> 12;            s ^= s << 25;            s ^= s >> 27;            s.wrapping_mul(0x2545_F491_4F6C_DD1D)        };        let mut cases: Vec<u128> = vec![0, 1, 2, 3, 4, 15, 16, u64::MAX as u128, (u64::MAX as u128) + 1, u128::MAX, u128::MAX - 1, 1u128 << 127, (1u128 << 126) - 1];        for _ in 0..20000 {            let bits = 1 + rnd() % 128;            let v = (((rnd() as u128) << 64) | rnd() as u128) >> (128 - bits);            cases.push(v);        }        for n in cases {            let r = isqrt(n);            assert!(r.checked_mul(r).map_or(false, |sq| sq <= n), "too big {n}");            assert!((r + 1).checked_mul(r + 1).map_or(true, |sq| sq > n), "too small {n}");        }    }
     #[test]
     fn sqrt_exact_squares() {
-        assert_eq!(sqrt_fp(4 * FP), 2 * FP);
-        assert_eq!(sqrt_fp(0), 0);
-        assert_eq!(sqrt_fp(FP), FP);
-        assert_eq!(sqrt_fp(2 * FP), 1_414_213_562_373);
+        assert_eq!(sqrt_fp(4 * FP).unwrap(), 2 * FP);
+        assert_eq!(sqrt_fp(0).unwrap(), 0);
+        assert_eq!(sqrt_fp(FP).unwrap(), FP);
+        assert_eq!(sqrt_fp(2 * FP).unwrap(), 1_414_213_562_373);
         for k in [1u128, 3, 7, 1000, 123_456] {
-            assert_eq!(sqrt_fp(k * k * FP), k * FP);
+            assert_eq!(sqrt_fp(k * k * FP).unwrap(), k * FP);
         }
         // huge input does not panic
-        let _ = sqrt_fp(u128::MAX);
+        assert!(sqrt_fp(u128::MAX).is_err());
+        assert!(sqrt_fp(u128::MAX / FP).is_ok());
     }
 
     #[test]
@@ -350,13 +433,13 @@ mod tests {
             s.wrapping_mul(0x2545_F491_4F6C_DD1D)
         };
         let fp = FP as i128;
-        let mut ln_in: Vec<u128> = vec![1, 2, 999, 1_000_000, FP / 2, FP - 1, FP, FP + 1, 2 * FP,
+        let mut ln_in: Vec<u128> = vec![0, 1, 2, 999, 1_000_000, FP / 2, FP - 1, FP, FP + 1, 2 * FP,
             1_414_213_562_373, 1_414_213_562_374, 3 * FP, 10 * FP, 1_000_000 * FP, 123_456_789 * FP];
         for i in 0..45 {
             let e = -6.0 + 12.0 * (i as f64) / 44.0;
             ln_in.push((libm::pow(10.0, e) * F).round() as u128);
         }
-        let mut exp_in: Vec<i128> = vec![-40 * fp, -41 * fp, -30 * fp, -fp, -1, 0, 1, fp, 2 * fp, 10 * fp, 40 * fp,
+        let mut exp_in: Vec<i128> = vec![-40 * fp, -41 * fp, 41 * fp, 40 * fp + 1, -30 * fp, -fp, -1, 0, 1, fp, 2 * fp, 10 * fp, 40 * fp,
             693_147_180_559, 693_147_180_560, -693_147_180_560];
         for _ in 0..46 {
             exp_in.push((rnd() % 70_000_000_000_000) as i128 - 30 * fp);
@@ -378,28 +461,41 @@ mod tests {
             cdf_in.push((rnd() % 16_000_000_000_000) as i128 - 8 * fp);
         }
         let mut bin_in: Vec<(u128, u128)> = vec![(0, 0), (1, 1), (FP, FP), (2 * FP, 3 * FP), (1, FP), (FP, 3 * FP),
-            (7 * FP, 3 * FP), (123_456_789_012, 987_654_321_098)];
+            (7 * FP, 3 * FP), (123_456_789_012, 987_654_321_098),
+            (FP, 0), (0, 0), (u128::MAX, 2), (u128::MAX / FP + 1, FP)];
         for _ in 0..30 {
             bin_in.push(((rnd() as u128) % (1_000_000 * FP), 1 + (rnd() as u128) % (1_000_000 * FP)));
         }
 
+        let err = "ERR".to_string();
         let one = |name: &str, rows: Vec<(String, String)>| -> String {
-            let body: Vec<String> = rows.iter()
-                .map(|(x, o)| format!("    {{ \"x\": \"{x}\", \"out\": \"{o}\" }}")).collect();
+            let body: Vec<String> = rows.iter().map(|(x, o)| {
+                if o == "ERR" {
+                    format!("    {{ \"x\": \"{x}\", \"err\": \"MathOverflow\" }}")
+                } else {
+                    format!("    {{ \"x\": \"{x}\", \"out\": \"{o}\" }}")
+                }
+            }).collect();
             format!("  \"{name}\": [\n{}\n  ]", body.join(",\n"))
         };
         let two = |name: &str, rows: Vec<(String, String, String)>| -> String {
-            let body: Vec<String> = rows.iter()
-                .map(|(x, y, o)| format!("    {{ \"x\": \"{x}\", \"y\": \"{y}\", \"out\": \"{o}\" }}")).collect();
+            let body: Vec<String> = rows.iter().map(|(x, y, o)| {
+                if o == "ERR" {
+                    format!("    {{ \"x\": \"{x}\", \"y\": \"{y}\", \"err\": \"MathOverflow\" }}")
+                } else {
+                    format!("    {{ \"x\": \"{x}\", \"y\": \"{y}\", \"out\": \"{o}\" }}")
+                }
+            }).collect();
             format!("  \"{name}\": [\n{}\n  ]", body.join(",\n"))
         };
-        let ln_rows = ln_in.iter().map(|&x| (x.to_string(), ln_fp(x).unwrap().to_string())).collect();
-        let exp_rows = exp_in.iter().filter_map(|&x| exp_fp(x).ok().map(|o| (x.to_string(), o.to_string()))).collect();
-        let sqrt_rows = sqrt_in.iter().map(|&x| (x.to_string(), sqrt_fp(x).to_string())).collect();
+        let ln_rows = ln_in.iter().map(|&x| (x.to_string(), ln_fp(x).map_or(err.clone(), |o| o.to_string()))).collect();
+        let exp_rows = exp_in.iter().map(|&x| (x.to_string(), exp_fp(x).map_or(err.clone(), |o| o.to_string()))).collect();
+        let sqrt_rows = sqrt_in.iter().map(|&x| (x.to_string(), sqrt_fp(x).map_or(err.clone(), |o| o.to_string()))).collect();
         let cdf_rows = cdf_in.iter().map(|&x| (x.to_string(), norm_cdf_fp(x).to_string())).collect();
-        let mul_rows = bin_in.iter().map(|&(a, b)| (a.to_string(), b.to_string(), fp_mul(a, b).unwrap().to_string())).collect();
-        let div_rows = bin_in.iter().filter(|&&(_, b)| b != 0)
-            .map(|&(a, b)| (a.to_string(), b.to_string(), fp_div(a, b).unwrap().to_string())).collect();
+        let mul_rows = bin_in.iter()
+            .map(|&(a, b)| (a.to_string(), b.to_string(), fp_mul(a, b).map_or(err.clone(), |o| o.to_string()))).collect();
+        let div_rows = bin_in.iter()
+            .map(|&(a, b)| (a.to_string(), b.to_string(), fp_div(a, b).map_or(err.clone(), |o| o.to_string()))).collect();
         let json = format!("{{\n{},\n{},\n{},\n{},\n{},\n{}\n}}\n",
             one("ln", ln_rows), one("exp", exp_rows), one("sqrt", sqrt_rows),
             one("norm_cdf", cdf_rows), two("fp_mul", mul_rows), two("fp_div", div_rows));
