@@ -33,21 +33,25 @@ Install once: `pnpm install`, then `pnpm --filter @unwicked/sdk build` (the scri
 
 ## Funding
 
-Send both to the deployer, `4jT49J3R...vuFgT`. Numbers come from mainnet's `getMinimumBalanceForRentExemption` (5,080 lamports per byte plus the 128-byte header) and the size of `target/deploy/unwicked.so` (1,070,520 bytes today). Re-run the arithmetic after a rebuild: `solana rent` reads whatever cluster your CLI points at (devnet by default here), so use `--url https://api.mainnet-beta.solana.com` or ask `pnpm init:mainnet`, which prints its own estimate.
+Send both to the deployer, `4jT49J3R...vuFgT`. Numbers come from mainnet's `getMinimumBalanceForRentExemption` (5,080 lamports per byte plus the 128-byte header) and the size of `target/deploy/unwicked.so` (875,448 bytes with the size-optimised release profile; the sha256 goes in the launch notes). Re-run the arithmetic after a rebuild: `solana rent` reads whatever cluster your CLI points at (devnet by default here), so use `--url https://api.mainnet-beta.solana.com` or ask `pnpm init:mainnet`, which prints its own estimate. The figures below are the read-only RPC call `getMinimumBalanceForRentExemption` on mainnet-beta for 963,045 bytes (program data account: 45-byte header + `--max-len 963000`, the binary plus about 10%), 875,485 bytes (upload buffer: 37-byte header + binary) and 36 bytes (program account):
+
+```sh
+curl -s https://api.mainnet-beta.solana.com -H 'content-type: application/json'   -d '{"jsonrpc":"2.0","id":1,"method":"getMinimumBalanceForRentExemption","params":[963045]}'   # 4,892,918,840 lamports
+```
 
 **SOL**
 
 | Item | SOL |
 | - | - |
-| Program data account, `--max-len 1200000` (permanent) | 6.097 |
-| Upload buffer, same size as the binary (refunded when the deploy finishes) | 5.439 |
+| Program data account, `--max-len 963000` (permanent) | 4.893 |
+| Upload buffer, same size as the binary (refunded when the deploy finishes) | 4.448 |
 | Program account | 0.001 |
-| **Peak during `solana program deploy`** | **11.54** |
+| **Peak during `solana program deploy`** (rent only; about 0.01 more for the roughly 900 write transactions, more with a priority fee) | **9.34** |
 | Init: Config, Vault, 10 markets, 20 series, token accounts, Phoenix trader accounts, lookup table, demo SOL, fees | 0.21 (0.25 with buffer) |
-| **Have in the wallet before you start** | **about 12.0** |
-| Left locked after the deploy refund | about 6.35 |
+| **Have in the wallet before you start** (peak + init with buffer + 0.1 for deploy fees) | **about 9.7** |
+| Left locked after the deploy refund (program data + program account) | about 4.894 |
 
-`--max-len 1200000` leaves about 12% room for a bigger upgrade. Without it the data account is exactly the binary's size (5.439 SOL, peak 10.88 SOL) and any larger build needs `solana program extend`. Your call; the table above assumes the headroom.
+`--max-len 963000` leaves about 10% room for a bigger upgrade. Without it the data account is exactly the binary's size (4.448 SOL, peak 8.90 SOL) and any larger build needs `solana program extend`. Your call; the table above assumes the headroom.
 
 The keeper wallet also needs SOL to run. With 20 live series it sends about 60 transactions a minute, roughly 0.4 SOL a day at the base fee (an estimate; priority fees are extra). Put 5 SOL on it for the first two weeks and watch `/health`.
 
@@ -128,7 +132,7 @@ solana program deploy target/deploy/unwicked.so \
   --keypair ~/.config/solana/unwicked/deployer.json \
   --program-id ~/.config/solana/unwicked/program-unwicked.json \
   --upgrade-authority ~/.config/solana/unwicked/deployer.json \
-  --max-len 1200000 \
+  --max-len 963000 \
   --with-compute-unit-price 20000
 ```
 
