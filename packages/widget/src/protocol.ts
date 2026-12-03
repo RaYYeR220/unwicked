@@ -31,6 +31,9 @@ export type HostMessage =
  * Parse an `?origin=` value: one or more comma-separated exact origins (scheme + host + port).
  * A wildcard, "null", a path or a non-http(s) scheme is dropped, so an empty result means "talk to nobody".
  */
+/** Plain ASCII origins only: lowercase host of letters, digits, dots and hyphens, optional port. Rules out `;`, `'`, `,` and friends that a URL parser tolerates. */
+const STRICT_ORIGIN = /^https?:\/\/[a-z0-9.-]+(:\d{1,5})?$/;
+
 export function parseOrigins(param: string | null | undefined): string[] {
   const out: string[] = [];
   for (const raw of (param ?? "").split(",")) {
@@ -38,7 +41,7 @@ export function parseOrigins(param: string | null | undefined): string[] {
     if (!s) continue;
     try {
       const u = new URL(s);
-      if ((u.protocol === "https:" || u.protocol === "http:") && u.origin === s && !out.includes(s)) out.push(s);
+      if ((u.protocol === "https:" || u.protocol === "http:") && u.origin === s && STRICT_ORIGIN.test(s) && !out.includes(s)) out.push(s);
     } catch {
       // not an origin: dropped
     }
@@ -53,8 +56,10 @@ export function parseOrigins(param: string | null | undefined): string[] {
  */
 export function frameAncestors(originParam: string | null | undefined, allowEnv?: string | null): string {
   let origins = parseOrigins(originParam);
+  const envSet = (allowEnv ?? "").trim() !== "";
   const allowed = parseOrigins((allowEnv ?? "").trim().replace(/\s+/g, ","));
-  if (allowed.length > 0) origins = origins.filter((o) => allowed.includes(o));
+  // a set but unusable allowlist fails closed
+  if (envSet) origins = origins.filter((o) => allowed.includes(o));
   return `frame-ancestors ${origins.length > 0 ? origins.join(" ") : "'none'"}`;
 }
 

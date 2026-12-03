@@ -15,6 +15,10 @@ describe("origin allowlist", () => {
     expect(parseOrigins("https://wallet.example/")).toEqual([]);
     expect(parseOrigins("javascript:alert(1)")).toEqual([]);
     expect(parseOrigins("https://a.example,https://a.example")).toEqual(["https://a.example"]);
+    for (const bad of ["https://a.com;sandbox", "https://a.com'", "https://A.com", "https://a.com:99999999"]) expect(parseOrigins(bad)).toEqual([]);
+    // a comma separates entries, so the quote-bearing one is dropped and the clean one stays
+    expect(parseOrigins("https://a.com,'self'")).toEqual(["https://a.com"]);
+    expect(parseOrigins("https://a.com,https://b.com;x")).toEqual(["https://a.com"]);
     expect(parseOrigins(null)).toEqual([]);
   });
 });
@@ -139,8 +143,11 @@ describe("frame-ancestors", () => {
   it("WIDGET_FRAME_ANCESTORS narrows the request and never widens it", () => {
     expect(frameAncestors("https://a.example,https://b.example", "https://b.example https://c.example")).toBe("frame-ancestors https://b.example");
     expect(frameAncestors("https://a.example", "https://b.example")).toBe("frame-ancestors 'none'");
-    expect(frameAncestors("https://a.example", "")).toBe("frame-ancestors https://a.example");
+    expect(frameAncestors("https://a.example", "  ")).toBe("frame-ancestors https://a.example");
     expect(frameAncestors(null, "https://b.example")).toBe("frame-ancestors 'none'");
+    // set but with no valid origin: fail closed
+    expect(frameAncestors("https://a.example", "*")).toBe("frame-ancestors 'none'");
+    expect(frameAncestors("https://a.example", "garbage;x")).toBe("frame-ancestors 'none'");
   });
 });
 

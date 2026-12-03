@@ -58,6 +58,8 @@ export interface ChainSource {
   latestBlockhash(): Promise<{ blockhash: Blockhash; lastValidBlockHeight: bigint }>;
   simulate(wireBase64: string): Promise<SimResult>;
   confirm(signature: string, lastValidBlockHeight: bigint): Promise<{ err: unknown }>;
+  /** Fee payer of a landed transaction, base58 (null if it cannot be found). Used to check a host's signed buy. */
+  feePayerOf?(signature: string): Promise<string | null>;
 }
 
 export const positionKey = (series: string, strikeIdx: number, side: number) => `${series}:${strikeIdx}:${side}`;

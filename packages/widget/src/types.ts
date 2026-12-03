@@ -36,8 +36,8 @@ export interface ChainReads {
   simulate(wireBase64: string): Promise<{ err: unknown; logs: readonly string[] }>;
   /** Required outside preview: a signature is only shown as success once it has confirmed. */
   confirm?(signature: string, lastValidBlockHeight: bigint): Promise<{ err: unknown }>;
-  /** Optional: the fee payer of a confirmed transaction (base58). When present it must equal the buyer. */
-  feePayerOf?(signature: string): Promise<string | null>;
+  /** Optional: the fee payer of a confirmed transaction (base58; null if it cannot be found, undefined if this chain cannot say). Anything but undefined must equal the buyer. */
+  feePayerOf?(signature: string): Promise<string | null | undefined>;
 }
 
 /** Everything the ticket reads: markets and series, the live mark, and the chain. */

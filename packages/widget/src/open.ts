@@ -110,7 +110,6 @@ export interface Opened {
   quote: BuyQuote;
 }
 
-/** The whole sign path. Resolves to the signature the host's wallet returned; throws a TxError otherwise. */
 /** Is `signature` a valid ed25519 signature by `buyer` over exactly `messageBytes`? Never throws. */
 export async function signatureCovers(buyer: string, signature: string, messageBytes: Uint8Array): Promise<boolean> {
   try {
@@ -157,7 +156,7 @@ export async function openProtected(a: OpenArgs): Promise<Opened> {
   }
   if (!preview && a.source.feePayerOf) {
     const payer = await a.source.feePayerOf(signature);
-    if (payer !== a.signer.address) {
+    if (payer !== undefined && payer !== a.signer.address) {
       throw new TxError("Signature not accepted", "The confirmed transaction was not paid for by the buyer address.", undefined, signature);
     }
   }

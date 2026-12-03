@@ -41,6 +41,10 @@ export function createKeeperSource(opts: KeeperSourceOptions): TicketSource {
     latestBlockhash: via("latestBlockhash"),
     simulate: via("simulate"),
     confirm: via("confirm"),
+    async feePayerOf(signature) {
+      const c = await chain();
+      return c.feePayerOf ? c.feePayerOf(signature) : undefined;
+    },
     async mark(symbol) {
       const j = await getJson<{ markPrice: { price: number | string } }>(`${opts.phoenixUrl}/v1/market/${encodeURIComponent(symbol)}/mark-price`);
       return fpFromUsd(Number(j.markPrice.price));
