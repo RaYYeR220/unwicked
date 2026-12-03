@@ -167,6 +167,15 @@ describe("signature verification (live mode)", () => {
     expect(p.source.feePayerOf).toHaveBeenCalledTimes(3);
   });
 
+  it("fee payer: a read that throws every time counts as null, so details-pending", async () => {
+    const p = await paid(async () => {
+      throw new Error("RPC lag");
+    });
+    const r = await p.run();
+    expect(r.detailsPending).toBe(true);
+    expect(p.source.feePayerOf).toHaveBeenCalledTimes(3);
+  });
+
   it("fee payer: a non-null mismatch is refused", async () => {
     const p = await paid(async () => OWNER);
     await expect(p.run()).rejects.toMatchObject({ title: "Signature not accepted" });

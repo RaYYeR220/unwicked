@@ -127,9 +127,10 @@ export async function signatureCovers(buyer: string, signature: string, messageB
 }
 
 /**
- * The whole sign path (one line: eligibility, re-quote, host signature, verification). Resolves only for a signature that is the buyer's valid ed25519 signature over the exact
- * message the widget sent and, outside preview, a transaction that has confirmed with the buyer as fee payer.
- * A host that answers with anything else gets a TxError and no success is shown.
+ * The whole sign path. Resolves after the eligibility check, the re-quote, the host's signature, ed25519
+ * verification of that signature against the sent message, and confirmation. Outside preview the fee payer is also
+ * checked when the chain can report it; if that read lags (null or throws on all 3 tries) it resolves with
+ * `detailsPending` instead of failing. Anything else throws a TxError and shows no success.
  */
 export async function openProtected(a: OpenArgs): Promise<Opened> {
   const preview = !!a.source.preview;
