@@ -588,6 +588,9 @@ fn no_settlement_with_two_samples() {
 #[test]
 fn sample_outside_accept_window_refused() {
     let mut w = world();
+    // a position: an empty series would settle without waiting for the window
+    init_mint(&mut w.env, w.e, -20, Side::Long);
+    buy_ok(&mut w, -20, Side::Long, UNIT);
     let accept = SETTLE_SAMPLE_ACCEPT_SECS;
     let gap = SETTLE_MIN_SAMPLE_GAP_SECS;
     // bucket 0 takes samples in [e, e + 5) only (the clock only moves on:
@@ -968,6 +971,102 @@ fn late_samples_allowed_until_three() {
     assert!(want > 0);
     ok(redeem(&mut w, -20, Side::Long, qty), "redeem");
     assert_eq!(token_amount(&w.env, &w.buyer.usdc), usdc0 + want);
+}
+
+/// An empty series (here: bought, then closed) settles from its expiry on
+/// without a single sample: price 0, nothing owed, its live slot and the
+/// global count freed. Its leftover cache moves no NAV.
+#[test]
+fn empty_series_finalizes_without_samples() {
+    let mut w = world();
+    let skey = series_pda("SOL", w.e);
+    init_mint(&mut w.env, w.e, -20, Side::Long);
+    buy_ok(&mut w, -20, Side::Long, UNIT);
+    let ix = close_ix(&w.env, &w.buyer, w.e, -20, Side::Long, UNIT);
+    ok(send(&mut w.env, vec![ix]), "close");
+    let mut s = series(&w.env, "SOL", w.e);
+    assert!(s.is_empty());
+    s.liability_usdc = 321 * USDC;
+    s.net_delta_fp = 7;
+    store_acct(&mut w.env, &skey, &s);
+    let (m0, v0, live0) = (
+        market(&w.env, "SOL"),
+        vault(&w.env),
+        config(&w.env).total_live_series,
+    );
+    assert_eq!(m0.live_series[0], skey);
+
+    set_now(&mut w.env, w.e - 1);
+    expect_code(finalize(&mut w), UnwickedError::NotEnoughSamples);
+    set_now(&mut w.env, w.e);
+    let fin = ok(finalize(&mut w), "finalize at the expiry");
+    let ev: Settled = event(&fin);
+    assert_eq!(
+        (ev.series, ev.settle_price, ev.samples, ev.total_payout),
+        (skey, 0, 0, 0)
+    );
+    let s = series(&w.env, "SOL", w.e);
+    assert_eq!(
+        (s.status, s.settle_price, s.sample_count),
+        (STATUS_SETTLED, 0, 0)
+    );
+    assert_eq!((s.liability_usdc, s.net_delta_fp), (0, 0));
+    let m = market(&w.env, "SOL");
+    assert_eq!(m.live_series[0], Pubkey::default());
+    assert_eq!(m.open_notional_usdc, m0.open_notional_usdc);
+    assert_eq!(config(&w.env).total_live_series, live0 - 1);
+    let v = vault(&w.env);
+    assert_eq!(
+        (v.nav_usdc, v.pending_payouts),
+        (v0.nav_usdc, v0.pending_payouts)
+    );
+    expect_code(finalize(&mut w), UnwickedError::AlreadySettled);
+    expect_code(sample(&mut w), UnwickedError::AlreadySettled);
+    eprintln!(
+        "CU finalize_settlement (empty, no samples) {}",
+        our_cu(&fin)
+    );
+    // refresh_nav takes the new (empty) live set
+    let ix = refresh_nav_ix(&w.env);
+    ok(send(&mut w.env, vec![ix]), "refresh_nav");
+    assert_eq!(vault(&w.env).nav_usdc, v0.nav_usdc);
+
+    // a series never bought settles the same way
+    let e2 = now_ts(&w.env) + MIN_EXPIRY_SECS;
+    let ix = create_series_ix_cutoff(&w.env, e2);
+    ok(send(&mut w.env, vec![ix]), "create_series");
+    set_now(&mut w.env, e2);
+    let fin = ok(send(&mut w.env, vec![finalize_ix(e2)]), "finalize unused");
+    let ev: Settled = event(&fin);
+    assert_eq!((ev.samples, ev.settle_price, ev.total_payout), (0, 0, 0));
+    assert_eq!(config(&w.env).total_live_series, live0 - 1);
+}
+
+/// One unit left anywhere keeps the full rule: the window and three
+/// samples, however long after the expiry.
+#[test]
+fn non_empty_series_still_needs_three_samples() {
+    let mut w = world();
+    init_mint(&mut w.env, w.e, -20, Side::Long);
+    buy_ok(&mut w, -20, Side::Long, UNIT);
+    // close all but the smallest unit
+    let ix = close_ix(&w.env, &w.buyer, w.e, -20, Side::Long, UNIT - 1);
+    ok(send(&mut w.env, vec![ix]), "close all but 1");
+    let s = series(&w.env, "SOL", w.e);
+    assert!(!s.is_empty());
+    assert_eq!(s.slots[0].long_qty, 1);
+    for dt in [0, SETTLE_WINDOW_SECS, 10 * SETTLE_WINDOW_SECS] {
+        set_now(&mut w.env, w.e + dt);
+        expect_code(finalize(&mut w), UnwickedError::NotEnoughSamples);
+    }
+    let late = 10 * SETTLE_WINDOW_SECS + SETTLE_MIN_SAMPLE_GAP_SECS;
+    sample_at(&mut w, late, 150.0);
+    sample_at(&mut w, late + SETTLE_MIN_SAMPLE_GAP_SECS, 151.0);
+    expect_code(finalize(&mut w), UnwickedError::NotEnoughSamples);
+    sample_at(&mut w, late + 2 * SETTLE_MIN_SAMPLE_GAP_SECS, 152.0);
+    let fin = ok(finalize(&mut w), "finalize with three samples");
+    assert_eq!(event::<Settled>(&fin).samples, 3);
+    assert_eq!(series(&w.env, "SOL", w.e).status, STATUS_SETTLED);
 }
 
 #[test]

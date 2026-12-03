@@ -45,7 +45,14 @@
 //!   `SETTLE_MIN_SAMPLES` samples, else `NotEnoughSamples`; it settles on
 //!   the samples recorded, nothing else (those in the window, plus the late
 //!   ones that brought a short series up to `SETTLE_MIN_SAMPLES`);
-//! - `settle_price = floor(samples_sum / sample_count)`;
+//! - except an empty series (`Series::is_empty`: no strike slot holds a
+//!   long or short quantity): it pays nothing at any price, so it settles
+//!   once `now >= expiry_ts` (else `NotEnoughSamples`), with any number of
+//!   samples, zero included. Nothing can be bought or closed from the
+//!   expiry on, so it stays empty. The keeper finalizes such series right
+//!   after the expiry without sampling them;
+//! - `settle_price = floor(samples_sum / sample_count)`, 0 with no samples
+//!   (only an empty series gets there);
 //! - total payout = sum over the used strike slots of
 //!   `payoff_usdc(Long, K, settle, long_qty) + payoff_usdc(Short, K, settle,
 //!   short_qty)`, `K = strike_at(ref_price, idx, spacing_bps)`, each floored;
@@ -54,8 +61,9 @@
 //! - status settled; the series caches (delta, liability, stress) are zeroed
 //!   and `cache_slot` stamped: the liability now sits in the pending payouts;
 //! - the stored NAV moves as `refresh_nav` would on the same inputs: `+
-//!   cached liability - payout` (floored at 0). The vault stress figure is
-//!   left for `refresh_nav` to recompute (conservative, as `close`);
+//!   cached liability - payout` (floored at 0), the liability taken as 0 for
+//!   an empty series as `refresh_nav` does. The vault stress figure is left
+//!   for `refresh_nav` to recompute (conservative, as `close`);
 //! - the market's open notional drops by `floor(sum of outstanding qty *
 //!   ref_price / 1e14)`, the whole series closed at once in `close`'s
 //!   convention. Buys add `ceil` per trade and closes take `floor`, so this
@@ -189,12 +197,18 @@ pub fn quote_settlement(series: &Series, now: i64) -> Result<Settlement> {
         series.status != STATUS_SETTLED,
         UnwickedError::AlreadySettled
     );
-    require!(
+    let ready = if series.is_empty() {
+        // nothing to pay: no price needed, only the expiry
+        now >= series.expiry_ts
+    } else {
         now >= series.expiry_ts.saturating_add(SETTLE_WINDOW_SECS)
-            && series.sample_count >= SETTLE_MIN_SAMPLES,
-        UnwickedError::NotEnoughSamples
-    );
-    let settle_price = series.samples_sum / series.sample_count as u128;
+            && series.sample_count >= SETTLE_MIN_SAMPLES
+    };
+    require!(ready, UnwickedError::NotEnoughSamples);
+    let settle_price = match series.sample_count {
+        0 => 0,
+        n => series.samples_sum / n as u128,
+    };
     let mut payout: u128 = 0;
     let mut qty: u128 = 0;
     for sl in series.slots.iter().filter(|s| s.used) {
@@ -221,7 +235,12 @@ pub fn apply_settlement(
     config: &mut Config,
     slot: u64,
 ) -> Result<()> {
-    let liability = series.liability_usdc;
+    // `refresh_nav` counts an empty series as 0 whatever its cache says
+    let liability = if series.is_empty() {
+        0
+    } else {
+        series.liability_usdc
+    };
     series.settle_price = st.settle_price;
     series.status = STATUS_SETTLED;
     series.net_delta_fp = 0;
@@ -812,6 +831,73 @@ mod tests {
             code(quote_settlement(&done, EXPIRY + SETTLE_WINDOW_SECS)),
             ours(UnwickedError::AlreadySettled)
         );
+    }
+
+    /// An empty series (no open quantity in any slot) needs only the expiry:
+    /// no samples, price 0, nothing to pay or release.
+    #[test]
+    fn empty_series_settles_at_the_expiry_without_samples() {
+        let mut empty = series();
+        for sl in empty.slots.iter_mut() {
+            sl.long_qty = 0;
+            sl.short_qty = 0;
+        }
+        assert!(empty.is_empty() && !series().is_empty());
+        assert_eq!(
+            code(quote_settlement(&empty, EXPIRY - 1)),
+            ours(UnwickedError::NotEnoughSamples)
+        );
+        let st = quote_settlement(&empty, EXPIRY).unwrap();
+        assert_eq!(st, Settlement::default());
+        // a sample or two taken anyway: their mean, still nothing owed
+        let mut one = empty.clone();
+        apply_sample(&mut one, 150 * FP, 1, EXPIRY).unwrap();
+        apply_sample(&mut one, 153 * FP, 2, EXPIRY + GAP).unwrap();
+        let st = quote_settlement(&one, EXPIRY + GAP).unwrap();
+        assert_eq!(
+            (st.settle_price, st.total_payout_usdc, st.open_notional_usdc),
+            (151 * FP + FP / 2, 0, 0)
+        );
+        // one unit anywhere and the full rule is back
+        let mut held = empty.clone();
+        held.slots[9].short_qty = 1;
+        assert_eq!(
+            code(quote_settlement(&held, EXPIRY + 10 * SETTLE_WINDOW_SECS)),
+            ours(UnwickedError::NotEnoughSamples)
+        );
+        let mut done = empty.clone();
+        done.status = STATUS_SETTLED;
+        assert_eq!(
+            code(quote_settlement(&done, EXPIRY)),
+            ours(UnwickedError::AlreadySettled)
+        );
+    }
+
+    /// A stale cache left in an empty series doesn't move NAV at finalize:
+    /// `refresh_nav` already counted it as 0.
+    #[test]
+    fn apply_settlement_ignores_an_empty_series_cache() {
+        let key = Pubkey::new_unique();
+        let mut s = series();
+        for sl in s.slots.iter_mut() {
+            sl.long_qty = 0;
+            sl.short_qty = 0;
+        }
+        assert_eq!(s.liability_usdc, 40 * USDC);
+        let mut m = market(&[key]);
+        let (mut v, mut c) = (vault(), config(1));
+        let (nav0, pending0, open0) = (v.nav_usdc, v.pending_payouts, m.open_notional_usdc);
+        let st = quote_settlement(&s, EXPIRY).unwrap();
+        apply_settlement(&st, &key, &mut s, &mut m, &mut v, &mut c, 42).unwrap();
+        assert_eq!(
+            (s.status, s.settle_price, s.sample_count),
+            (STATUS_SETTLED, 0, 0)
+        );
+        assert_eq!((s.net_delta_fp, s.liability_usdc, s.cache_slot), (0, 0, 42));
+        assert_eq!((v.nav_usdc, v.pending_payouts), (nav0, pending0));
+        assert_eq!(m.open_notional_usdc, open0);
+        assert_eq!(m.live_series, [Pubkey::default(); MAX_LIVE_SERIES]);
+        assert_eq!(c.total_live_series, 0);
     }
 
     /// Floor mean, payoff per slot side (floored), open notional of every
