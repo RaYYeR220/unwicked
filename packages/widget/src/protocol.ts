@@ -27,13 +27,13 @@ export type HostMessage =
   | { type: "unwicked:signed"; id: string; signature: string }
   | { type: "unwicked:rejected"; id: string; reason?: string };
 
+/** Plain ASCII origins only: lowercase host of letters, digits, dots and hyphens, optional port. Rules out `;`, `'`, `,` and friends that a URL parser tolerates. */
+const STRICT_ORIGIN = /^https?:\/\/[a-z0-9.-]+(:\d{1,5})?$/;
+
 /**
  * Parse an `?origin=` value: one or more comma-separated exact origins (scheme + host + port).
  * A wildcard, "null", a path or a non-http(s) scheme is dropped, so an empty result means "talk to nobody".
  */
-/** Plain ASCII origins only: lowercase host of letters, digits, dots and hyphens, optional port. Rules out `;`, `'`, `,` and friends that a URL parser tolerates. */
-const STRICT_ORIGIN = /^https?:\/\/[a-z0-9.-]+(:\d{1,5})?$/;
-
 export function parseOrigins(param: string | null | undefined): string[] {
   const out: string[] = [];
   for (const raw of (param ?? "").split(",")) {

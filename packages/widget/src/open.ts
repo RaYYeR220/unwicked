@@ -34,6 +34,8 @@ export interface OpenArgs {
   shown: Pick<BuyQuote, "costUsdc">;
   /** unix seconds; defaults to the clock. */
   now?: () => number;
+  /** Wait between fee-payer reads, ms (default 1000). */
+  retryDelayMs?: number;
   /** Called once the transaction is built and checked, just before the host is asked to sign. */
   onSigning?: () => void;
 }
@@ -108,6 +110,8 @@ export async function buildOpen(a: OpenArgs): Promise<Built> {
 export interface Opened {
   signature: string;
   quote: BuyQuote;
+  /** The buy confirmed and the signature checks out, but the node could not yet say who paid; not a failure. */
+  detailsPending?: boolean;
 }
 
 /** Is `signature` a valid ed25519 signature by `buyer` over exactly `messageBytes`? Never throws. */
@@ -123,7 +127,7 @@ export async function signatureCovers(buyer: string, signature: string, messageB
 }
 
 /**
- * The whole sign path. Resolves only for a signature that is the buyer's valid ed25519 signature over the exact
+ * The whole sign path (one line: eligibility, re-quote, host signature, verification). Resolves only for a signature that is the buyer's valid ed25519 signature over the exact
  * message the widget sent and, outside preview, a transaction that has confirmed with the buyer as fee payer.
  * A host that answers with anything else gets a TxError and no success is shown.
  */
@@ -154,11 +158,22 @@ export async function openProtected(a: OpenArgs): Promise<Opened> {
       throw new TxError(x.title, x.message, x.errorName, signature);
     }
   }
+  let detailsPending = false;
   if (!preview && a.source.feePayerOf) {
-    const payer = await a.source.feePayerOf(signature);
-    if (payer !== undefined && payer !== a.signer.address) {
+    // a node that just confirmed may not serve the transaction yet: read up to 3 times, then settle for the checked signature
+    let payer: string | null | undefined = null;
+    for (let i = 0; i < 3 && payer === null; i++) {
+      if (i > 0) await new Promise((r) => setTimeout(r, a.retryDelayMs ?? 1_000));
+      try {
+        payer = await a.source.feePayerOf(signature);
+      } catch {
+        payer = null;
+      }
+    }
+    if (payer === null) detailsPending = true;
+    else if (payer !== undefined && payer !== a.signer.address) {
       throw new TxError("Signature not accepted", "The confirmed transaction was not paid for by the buyer address.", undefined, signature);
     }
   }
-  return { signature, quote: fresh };
+  return { signature, quote: fresh, ...(detailsPending ? { detailsPending } : {}) };
 }

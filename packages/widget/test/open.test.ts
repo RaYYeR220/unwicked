@@ -140,6 +140,39 @@ describe("signature verification (live mode)", () => {
     expect(await signatureCovers(buyer.address, "not base58!", msg)).toBe(false);
   });
 
+  async function paid(feePayerOf: (s: string, buyer: string) => Promise<string | null | undefined>) {
+    const { t, buyer, source } = await live();
+    Object.assign(source, { feePayerOf: vi.fn((s: string) => feePayerOf(s, buyer.address)) });
+    const signer = { address: buyer.address, signAndSend: async (tx: Uint8Array) => b58.decode(await signBytes(buyer.keyPair.privateKey, tx.slice(65))) };
+    return { t, buyer, source, run: () => openProtected({ ...t.args, source, signer, retryDelayMs: 1 }) };
+  }
+
+  it("fee payer: undefined skips the check", async () => {
+    const p = await paid(async () => undefined);
+    await expect(p.run()).resolves.toMatchObject({ signature: expect.any(String) });
+  });
+
+  it("fee payer: null then the buyer succeeds after a retry", async () => {
+    let n = 0;
+    const p = await paid(async (_s, buyer) => (n++ < 1 ? null : buyer));
+    const r = await p.run();
+    expect(r.detailsPending).toBeUndefined();
+    expect(p.source.feePayerOf).toHaveBeenCalledTimes(2);
+  });
+
+  it("fee payer: still null after 3 reads is a success marked details-pending, not a failure", async () => {
+    const p = await paid(async () => null);
+    const r = await p.run();
+    expect(r.detailsPending).toBe(true);
+    expect(p.source.feePayerOf).toHaveBeenCalledTimes(3);
+  });
+
+  it("fee payer: a non-null mismatch is refused", async () => {
+    const p = await paid(async () => OWNER);
+    await expect(p.run()).rejects.toMatchObject({ title: "Signature not accepted" });
+    expect(p.source.feePayerOf).toHaveBeenCalledTimes(1);
+  });
+
   it("refuses to run without confirm outside preview, and checks the fee payer when it can", async () => {
     const { t, buyer, source } = await live();
     const noConfirm = Object.assign(Object.create(t.source), { preview: false, confirm: undefined });

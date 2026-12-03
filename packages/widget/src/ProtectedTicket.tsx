@@ -51,6 +51,7 @@ export function ProtectedTicket(props: ProtectedTicketProps) {
   const [busy, setBusy] = useState<Busy>(null);
   const [fail, setFail] = useState<{ title: string; message: string } | null>(null);
   const [signature, setSignature] = useState<string | null>(null);
+  const [detailsPending, setDetailsPending] = useState(false);
   const [attestedAt, setAttested] = useAttestation();
 
   useEffect(() => setSide(props.side ?? "long"), [props.side]);
@@ -158,6 +159,7 @@ export function ProtectedTicket(props: ProtectedTicketProps) {
         onSigning: () => setBusy("signing"),
       });
       setSignature(done.signature);
+      setDetailsPending(!!done.detailsPending);
       onSigned?.(done.signature);
     } catch (e) {
       const x = explainError(e);
@@ -319,7 +321,7 @@ export function ProtectedTicket(props: ProtectedTicketProps) {
       ) : null}
       {signature ? (
         <p className="uw-done" role="status" data-testid="uw-signature">
-          Opened. Signature <span className="uw-num">{signature}</span>
+          {detailsPending ? "Opened — confirmation details still loading. " : "Opened. "}Signature <span className="uw-num">{signature}</span>
         </p>
       ) : null}
 
