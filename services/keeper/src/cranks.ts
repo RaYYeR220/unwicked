@@ -3,13 +3,16 @@
  * never overlaps itself and never takes the process down: errors are counted and
  * logged. The hedge, collateral and settlement jobs live in `ops-jobs.ts`.
  */
-import type { Instruction, TransactionSigner } from "@solana/kit";
+import type { Address, Instruction, TransactionSigner } from "@solana/kit";
 import {
+  MAX_STRIKE_SLOTS,
   allLiveSeries,
   liveSeriesOf,
   marketSymbol,
+  packUpdateBatches,
   refreshNavIx,
   setComputeUnitLimitIx,
+  updateSeriesCu,
   updateSeriesIx,
 } from "@unwicked/sdk";
 import type { LookupTableManager } from "./alt.js";
@@ -22,7 +25,7 @@ import { type OracleSource, decideRiskParams, realisedVolAnnualised, volSource }
 import { type HedgeGate, collateralJob, hedgeJob, settleJob, sweepJob, syncHedgeJob } from "./ops-jobs.js";
 import type { ClockSkew, SettleTracker } from "./settlement.js";
 import { planSeries, type MarketState } from "./scheduler.js";
-import type { KeeperState, OracleStatus } from "./state.js";
+import type { KeeperState, OracleStatus, Snapshot } from "./state.js";
 import type { Store } from "./store.js";
 
 export interface JobContext {
@@ -50,6 +53,8 @@ export interface Job {
   name: string;
   intervalMs: number;
   enabled: boolean;
+  /** Start the next run `intervalMs` after the previous one STARTED (not finished), so a slow pass does not stretch the cadence. */
+  fixedRate?: boolean;
   /** Why a job is off (shown by /health). */
   disabledReason?: string;
   run(ctx: JobContext): Promise<string | void>;
@@ -110,8 +115,10 @@ export class JobRunner {
       if (!job.enabled) continue;
       const tick = async () => {
         if (this.stopped) return;
+        const started = Date.now();
         await this.runOnce(job);
-        if (!this.stopped) this.timers.set(job.name, setTimeout(tick, job.intervalMs));
+        const wait = job.fixedRate ? Math.max(0, job.intervalMs - (Date.now() - started)) : job.intervalMs;
+        if (!this.stopped) this.timers.set(job.name, setTimeout(tick, wait));
       };
       // stagger starts so the first tick does not fire everything at once
       this.timers.set(job.name, setTimeout(tick, 500 + Math.floor(Math.random() * 3_000)));
@@ -256,32 +263,78 @@ export const schedulerJob = (intervalMs: number): Job => ({
 
 // ----------------------------------------------------------------- cranks
 
+export interface UpdateItem {
+  market: Address;
+  series: Address;
+  usedSlots: number;
+  /** Any strike slot with an open quantity: such series are updated first. */
+  hasPositions: boolean;
+  cacheSlot: bigint;
+}
+
+/** Live series with what the update order and the compute limit depend on: positions first, then most slots, then oldest cache. */
+export function updateQueue(snap: Snapshot): UpdateItem[] {
+  const bySeries = new Map(snap.series.map((s) => [s.address, s.series]));
+  return allLiveSeries(snap.protocol.markets)
+    .map((l): UpdateItem => {
+      const s = bySeries.get(l.series);
+      return {
+        ...l,
+        // series account missing from the snapshot: assume the worst so the limit still fits
+        usedSlots: s ? s.slots.filter((x) => x.used).length : MAX_STRIKE_SLOTS,
+        hasPositions: s ? s.slots.some((x) => x.used && (x.longQty > 0n || x.shortQty > 0n)) : true,
+        cacheSlot: s?.cacheSlot ?? 0n,
+      };
+    })
+    .sort(
+      (a, b) =>
+        Number(b.hasPositions) - Number(a.hasPositions) ||
+        b.usedSlots - a.usedSlots ||
+        Number(a.cacheSlot - b.cacheSlot),
+    );
+}
+
+/** Transactions for one update pass, in priority order: cheap series share a transaction, expensive ones go alone. */
+export function updateBatches(queue: UpdateItem[]): UpdateItem[][] {
+  const withPos = packUpdateBatches(queue.filter((q) => q.hasPositions));
+  const idle = packUpdateBatches(queue.filter((q) => !q.hasPositions));
+  return [...withPos, ...idle];
+}
+
+/**
+ * Every live series' cache must stay inside the program's mark window (50 slots, about 20 s) for deposits and
+ * withdrawals, so each series is updated once per pass and a pass starts every `intervalMs` (fixed rate).
+ */
 export const updateSeriesJob = (intervalMs: number): Job => ({
   name: "update_series",
   intervalMs,
+  fixedRate: true,
   enabled: true,
   async run(ctx) {
     const snap = await ctx.state.refresh(0);
-    const live = allLiveSeries(snap.protocol.markets);
+    const queue = updateQueue(snap);
     let ok = 0;
     let failed = 0;
-    // one transaction per series so a failing one cannot block the rest; a few at a time
-    const queue = [...live];
+    // one transaction per batch so a failing one cannot block the rest; a few at a time
+    const batches = updateBatches(queue);
     await Promise.all(
-      Array.from({ length: 4 }, async () => {
-        for (let s = queue.shift(); s; s = queue.shift()) {
+      Array.from({ length: 5 }, async () => {
+        for (let b = batches.shift(); b; b = batches.shift()) {
           try {
-            const ix = await updateSeriesIx(s.market, s.series, snap.protocol.phoenix);
-            await ctx.chain.send([setComputeUnitLimitIx(400_000), ix], ctx.keeper);
-            ok++;
+            const ixs = await Promise.all(b.map((s) => updateSeriesIx(s.market, s.series, snap.protocol.phoenix)));
+            await ctx.chain.send(
+              [setComputeUnitLimitIx(b.reduce((a, s) => a + updateSeriesCu(s.usedSlots), 0)), ...ixs],
+              ctx.keeper,
+            );
+            ok += b.length;
           } catch (e) {
-            failed++;
-            ctx.log(`[update_series] ${s.series}: ${(e as Error).message}`);
+            failed += b.length;
+            ctx.log(`[update_series] ${b.map((s) => s.series).join(",")}: ${(e as Error).message}`);
           }
         }
       }),
     );
-    return `updated ${ok}/${live.length}${failed ? `, ${failed} failed` : ""}`;
+    return `updated ${ok}/${queue.length}${failed ? `, ${failed} failed` : ""}`;
   },
 });
 

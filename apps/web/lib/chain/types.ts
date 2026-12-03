@@ -1,6 +1,6 @@
 /** What the app reads from the chain. One RPC implementation and one preview implementation. */
 import type { Address, Blockhash } from "@solana/kit";
-import type { Market, PhoenixAddresses, Protocol, Series, Side } from "@unwicked/sdk";
+import type { Market, PhoenixAddresses, Protocol, Series, Side, VaultFreshness } from "@unwicked/sdk";
 
 export interface BuyContext {
   usdcMint: Address;
@@ -51,6 +51,8 @@ export interface ChainSource {
   fills(owner: Address, positions: PositionRef[]): Promise<Map<string, Fill>>;
   vaultHolder(shareMint: Address, owner?: Address): Promise<VaultHolder>;
   protocol(): Promise<Protocol>;
+  /** Cluster slot and the cache slot of every live series, for planning which update_series a vault transaction needs. */
+  vaultFreshness(protocol: Protocol): Promise<VaultFreshness>;
   lookupTables(): Promise<Record<Address, Address[]>>;
   accountExists(addr: Address): Promise<boolean>;
   latestBlockhash(): Promise<{ blockhash: Blockhash; lastValidBlockHeight: bigint }>;

@@ -31,7 +31,7 @@ Test commands below assume the setup in the [README](README.md#run-locally). The
 | 11 | Fee = time value + spread on the time value (20% by default, at most 50%) + min fee on notional (5 bps by default, at most 1%) + expected funding at the current rate. Every rounding favours the vault. | REPRODUCIBLE | `ask_usdc`, `bid_usdc`, `funding_addon_usdc` in `src/math/quote.rs`; `DEFAULT_SPREAD_BPS`, `MAX_SPREAD_BPS`, `MIN_FEE_BPS`, `MAX_MIN_FEE_BPS` in `src/constants.rs`; tests `ask_ge_model_ge_bid` (lib), `dust_orders_refused_and_rounding_favours_vault` (trade). |
 | 12 | The SDK quote is the on-chain price to the micro-USDC for the same inputs (mark, time, parameters); the `max_cost_usdc` you sign bounds any difference if the mark moves before the transaction lands. | REPRODUCIBLE | `pnpm --filter @unwicked/sdk test` replays `programs/unwicked/tests/vectors/math.json` (341 cases) and `bs.json` (642 cases) and requires an exact match. The program's unit tests generate these files and replay `bs.json` (`replay_vectors`). |
 | 13 | The backtest prices with the same formula, as a float port. | REPRODUCIBLE | `python -I -m pytest backtest`: `test_vectors.py` checks `backtest/pricing.py` against the 303 Black-Scholes cases in `bs.json` to 1e-5 relative. |
-| 14 | A buy fits comfortably in a transaction: ~92k compute units (~104k when it creates the token account), close ~81k. | REPRODUCIBLE | Printed by `buy_pays_the_ask_and_mints_tokens` and `buy_then_close_round_trip` (trade) with `-- --nocapture`. |
+| 14 | A buy fits comfortably in a transaction (program built with opt-level "z"): ~134k compute units when it creates the position account, close ~110k; the builders request 400k. | REPRODUCIBLE | Printed by `buy_pays_the_ask_and_mints_tokens` and `buy_then_close_round_trip` (trade) with `-- --nocapture`. |
 
 ## Vault and risk
 
@@ -51,7 +51,7 @@ Test commands below assume the setup in the [README](README.md#run-locally). The
 | 21 | The vault hedges its net delta on Phoenix perps by CPI from our program, signed by the hedger PDA `FifMA3hxCWRdKY1geJkWgEEN1EV54RQXQ9EDQ2JTPe6A`. No operator wallet holds the hedge. | REPRODUCIBLE / VERIFIED-LIVE | `src/ix/hedge.rs`, `src/phoenix/cpi.rs`; tests `buy_update_hedge_matches_target`, `isolated_sub_hedge` (hedge), `pda_hedger_sells_and_withdraws` (phoenix_cpi). Live: `{{HEDGE_TX}}`. |
 | 22 | One hedge order per market per slot, at most 1% past the mark (0.3% by default), sent only when the gap to the target is worth more than the market's band, and at most the market's step size per order. | REPRODUCIBLE | `MAX_SLIPPAGE_BPS`, `DEFAULT_SLIPPAGE_BPS` in `src/constants.rs`; tests `second_hedge_in_same_slot_refused`, `hedge_band_respected` (hedge), `slippage_cap_is_100_bps` (admin). |
 | 23 | Collateral only moves between the vault's USDC account and the hedger's own accounts; no key can send it anywhere else. | REPRODUCIBLE | `src/ix/collateral.rs` module doc; tests `move_collateral_cannot_leave_vault`, `only_keeper_moves_collateral` (hedge), `collateral_moves_only_through_hedger_token_accounts` (phoenix_cpi). |
-| 24 | A hedge costs ~111k compute units with 1 live series and ~112k with 4. | REPRODUCIBLE | Printed by `buy_update_hedge_matches_target` and `hedge_cu_four_live_series` (hedge) with `-- --nocapture`. |
+| 24 | A hedge costs ~137k compute units with 4 live series (opt-level "z"); the builders request 1M. | REPRODUCIBLE | Printed by `buy_update_hedge_matches_target` and `hedge_cu_four_live_series` (hedge) with `-- --nocapture`. |
 
 ## Settlement
 

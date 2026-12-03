@@ -11,6 +11,7 @@ import { fmtAgo, fmtPrice, fmtUnits, fmtUsd, fmtUsdCompact, fpToNumber, parseUni
 import type { KActivity } from "@/lib/keeper";
 import { fitAccountLimit } from "@/lib/fit";
 import { TxError, explainError, sendInstructions } from "@/lib/tx";
+import { VAULT_BUSY_TEXT, VAULT_BUSY_TITLE, withVaultBusyRetry } from "@/lib/vault-busy";
 import { useSender } from "@/lib/wallet/WalletProvider";
 import { SectionHead, Skeleton, TxLink, ui } from "@/components/ui";
 import { useToast } from "@/components/shell/Toasts";
@@ -253,18 +254,25 @@ function Stake({
     setBusy(true);
     try {
       const c = await chain();
-      const [protocol, tables] = await Promise.all([c.protocol(), c.lookupTables()]);
-      const ixs =
-        tab === "deposit"
-          ? await depositTx({ user: sender.address, protocol, usdcAmount: usdcIn!, minShares: preview.min! })
-          : await withdrawTx({ user: sender.address, protocol, shares: sharesIn!, minUsdc: preview.min! });
-      // near the series cap a vault transaction can pass Solana's 64-account limit: see lib/fit.ts
-      const { pre, main } = fitAccountLimit(ixs);
-      for (const ix of pre) {
-        const ata = ix.accounts?.[1]?.address;
-        if (ata && !(await c.accountExists(ata))) await sendInstructions(sender, [ix]);
-      }
-      const sig = await sendInstructions(sender, main, { lookupTables: tables });
+      // a busy vault (too many stale caches for one transaction) is retried once after a few seconds
+      const sig = await withVaultBusyRetry(
+        async () => {
+          const [protocol, tables] = await Promise.all([c.protocol(), c.lookupTables()]);
+          const fresh = await c.vaultFreshness(protocol);
+          const ixs =
+            tab === "deposit"
+              ? await depositTx({ user: sender.address, protocol, usdcAmount: usdcIn!, minShares: preview.min!, fresh })
+              : await withdrawTx({ user: sender.address, protocol, shares: sharesIn!, minUsdc: preview.min!, fresh });
+          // near the series cap a vault transaction can pass Solana's 64-account limit: see lib/fit.ts
+          const { pre, main } = fitAccountLimit(ixs);
+          for (const ix of pre) {
+            const ata = ix.accounts?.[1]?.address;
+            if (ata && !(await c.accountExists(ata))) await sendInstructions(sender, [ix]);
+          }
+          return sendInstructions(sender, main, { lookupTables: tables });
+        },
+        () => toast({ kind: "info", title: VAULT_BUSY_TITLE, body: VAULT_BUSY_TEXT }),
+      );
       toast({
         kind: "ok",
         title: tab === "deposit" ? `Deposited ${fmtUsd(usdcIn!)}` : `Withdrew ${fmtUsd(preview.out!)}`,

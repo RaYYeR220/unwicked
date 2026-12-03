@@ -17,6 +17,7 @@ import {
   setComputeUnitLimitIx,
   sweepCollateralTx,
   syncHedgeTx,
+  updateSeriesCu,
   updateSeriesIx,
 } from "@unwicked/sdk";
 import type { Chain, SendOptions } from "./chain.js";
@@ -318,7 +319,7 @@ export const settleJob = (intervalMs: number): Job => ({
         // keep the expired series' cache warm so refresh_nav and hedge do not stall on it (never ahead of a sample)
         if ((plan.kind === "sample" || plan.kind === "wait") && Number(slot - series.cacheSlot) > 75 && ctx.settle.dueForUpdate(address, local)) {
           const ix = await updateSeriesIx(series.market, address, snap.protocol.phoenix);
-          await ctx.chain.send([setComputeUnitLimitIx(400_000), ix], ctx.keeper);
+          await ctx.chain.send([setComputeUnitLimitIx(updateSeriesCu(series.slots.filter((x) => x.used).length)), ix], ctx.keeper);
         }
       } catch (e) {
         out.push(`${tag} ${plan.kind} failed: ${(e as Error).message}`);

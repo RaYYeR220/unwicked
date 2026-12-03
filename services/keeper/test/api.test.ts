@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { Address } from "@solana/kit";
-import { createApp, normaliseIp, type ApiDeps } from "../src/api.js";
+import { positionMintPda } from "@unwicked/sdk";
+import { createApp, formatExpiry, formatStrike, normaliseIp, positionName, type ApiDeps } from "../src/api.js";
 import { DemoError } from "../src/demo.js";
 import type { Snapshot } from "../src/state.js";
 import { MemoryStore } from "../src/store.js";
@@ -105,6 +106,42 @@ describe("api", () => {
   it("404s metadata for an unknown mint", async () => {
     const { app: a } = app();
     expect((await get(a, "/api/meta/9xQeWvG816bUx9EPjHmaT23yvVM2ZWbrrpZb9PusVFin")).status).toBe(404);
+  });
+
+  it("serves metadata consistent with the on-chain name and symbol, on the web origin", async () => {
+    const FPX = 1_000_000_000_000n;
+    const sol = {
+      at: Date.now(),
+      protocol: { ...snapshot.protocol, markets: [{ address: "MarketSOL", market: { ...snapshot.protocol.markets[0]!.market, symbol: sym("SOL") } }] },
+      series: [{
+        address: "9xQeWvG816bUx9EPjHmaT23yvVM2ZWbrrpZb9PusVFin" as Address,
+        series: { market: "MarketSOL", expiryTs: 1_796_504_400n, kind: 0, refPrice: 150n * FPX, spacingBps: 50, slots: [{ idx: 0, used: true, longQty: 1n, shortQty: 0n }] },
+      }],
+    } as unknown as Snapshot;
+    const { app: a } = app({ getSnapshot: () => sol, cfg: { corsOrigins: ["*"], trustProxy: true, metaImageBase: "https://web.test/img", webOrigin: "https://web.test" } });
+    const [floorMint] = await positionMintPda("9xQeWvG816bUx9EPjHmaT23yvVM2ZWbrrpZb9PusVFin" as Address, 0, 0);
+    const [ceilMint] = await positionMintPda("9xQeWvG816bUx9EPjHmaT23yvVM2ZWbrrpZb9PusVFin" as Address, 0, 1);
+    const f = await get(a, `/api/meta/${floorMint}`);
+    expect(f.status).toBe(200);
+    expect(f.body.name).toBe("SOL ↑ floor 150.00 · 05 Dec 21:00 UTC");
+    expect(f.body.symbol).toBe("UW-SOL");
+    expect(f.body.image).toBe("https://web.test/img/position-floor.svg");
+    expect(f.body.external_url).toBe("https://web.test/trade");
+    const c = await get(a, `/api/meta/${ceilMint}`);
+    expect(c.body.name).toBe("SOL ↓ ceiling 150.00 · 05 Dec 21:00 UTC");
+    expect(c.body.image).toBe("https://web.test/img/position-ceiling.svg");
+    expect(JSON.stringify(f.body)).not.toContain("unwicked.app");
+  });
+
+  it("formats names exactly like the program's position_name", () => {
+    const fp = 1_000_000_000_000n;
+    expect(positionName("SOL", true, 135n * fp, 1_796_504_400)).toBe("SOL ↑ floor 135.00 · 05 Dec 21:00 UTC");
+    expect(positionName("SOL", false, 165n * fp, 1_796_504_400)).toBe("SOL ↓ ceiling 165.00 · 05 Dec 21:00 UTC");
+    expect(formatStrike(fp / 200n)).toBe("0.01");
+    expect(formatStrike(fp / 200n - 1n)).toBe("0.00");
+    expect(formatStrike(1_234_565_000_000_000n)).toBe("1234.57");
+    expect(formatStrike(1_234_564_999_999_999n)).toBe("1234.56");
+    expect(formatExpiry(1_796_504_400)).toBe("05 Dec 21:00");
   });
 
   it("POST /demo/try validates the body and maps limit errors to 429", async () => {

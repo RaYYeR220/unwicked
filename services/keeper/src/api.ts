@@ -11,7 +11,7 @@ import {
   strikeAt,
   type Series,
 } from "@unwicked/sdk";
-import type { KeeperConfig } from "./config.js";
+import { DEFAULT_WEB_ORIGIN, type KeeperConfig } from "./config.js";
 import type { JobStatus } from "./cranks.js";
 import { DemoError, type DemoService } from "./demo.js";
 import { ASSET_CLASS } from "./oracle.js";
@@ -21,7 +21,7 @@ import { ACTIVITY_TYPES, type ActivityType, type Store } from "./store.js";
 
 export interface ApiDeps {
   cfg: Pick<KeeperConfig, "corsOrigins" | "trustProxy" | "metaImageBase"> &
-    Partial<Pick<KeeperConfig, "trustedProxyHops" | "trustedIpHeader">>;
+    Partial<Pick<KeeperConfig, "trustedProxyHops" | "trustedIpHeader" | "webOrigin">>;
   store: Store;
   getSnapshot(): Snapshot | undefined;
   oracle: Map<string, OracleStatus>;
@@ -51,6 +51,30 @@ const fmtUsd = (fp: bigint) => {
   const n = Number(fp) / FP;
   return n >= 1000 ? n.toLocaleString("en-US", { maximumFractionDigits: 0 }) : n >= 1 ? n.toFixed(2) : n.toPrecision(4);
 };
+
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const pad2 = (n: number) => String(n).padStart(2, "0");
+
+/** Strike (FP = 1e12) with exactly two decimals, rounded half-up (as the program's `format_strike`). */
+export function formatStrike(fp: bigint): string {
+  const CENT = 10_000_000_000n;
+  const cents = fp / CENT + (fp % CENT >= CENT / 2n ? 1n : 0n);
+  return `${cents / 100n}.${pad2(Number(cents % 100n))}`;
+}
+
+/** "05 Dec 21:00" (UTC), as the program's `format_expiry`. */
+export function formatExpiry(ts: number): string {
+  const d = new Date(ts * 1000);
+  return `${pad2(d.getUTCDate())} ${MONTHS[d.getUTCMonth()]} ${pad2(d.getUTCHours())}:${pad2(d.getUTCMinutes())}`;
+}
+
+/** The on-chain Token-2022 name: "SOL ↑ floor 135.00 · 05 Dec 21:00 UTC" (the program's `position_name`). */
+export function positionName(symbol: string, long: boolean, strikeFp: bigint, expiryTs: number): string {
+  return `${symbol} ${long ? "↑ floor" : "↓ ceiling"} ${formatStrike(strikeFp)} · ${formatExpiry(expiryTs)} UTC`;
+}
+
+/** The on-chain Token-2022 symbol, same for both sides. */
+export const positionSymbol = (symbol: string) => `UW-${symbol}`;
 
 function seriesView(address: Address, s: Series, symbol: string) {
   return {
@@ -234,14 +258,14 @@ export function createApp(deps: ApiDeps): Hono {
     const day = expiry.toISOString().slice(0, 10);
     const kind = KIND[info.seriesData.kind] ?? "daily";
     return respond(c, {
-      name: `${info.symbol} ${long ? "floor" : "ceiling"} $${fmtUsd(strike)}`,
-      symbol: `UW-${info.symbol}-${long ? "F" : "C"}`,
+      name: positionName(info.symbol, long, strike, Number(info.seriesData.expiryTs)),
+      symbol: positionSymbol(info.symbol),
       description:
         `Unwicked protected ${long ? "long" : "short"} on ${info.symbol}: ${long ? "floor" : "ceiling"} $${fmtUsd(strike)}, ` +
         `${kind} series expiring ${expiry.toISOString().slice(0, 16).replace("T", " ")} UTC. ` +
         `Pays out the move beyond the strike at settlement; the most you can lose is what you paid.`,
       image: `${deps.cfg.metaImageBase}/position-${long ? "floor" : "ceiling"}.svg`,
-      external_url: `https://unwicked.app/series/${info.series}`,
+      external_url: `${(deps.cfg.webOrigin ?? DEFAULT_WEB_ORIGIN).replace(/\/+$/, "")}/trade`,
       attributes: [
         { trait_type: "Market", value: info.symbol },
         { trait_type: "Side", value: long ? "Long (floor)" : "Short (ceiling)" },

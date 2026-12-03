@@ -57,6 +57,8 @@ import type { Side } from "./math/bs.js";
 import { UnwickedError } from "./math/errors.js";
 import { type BuyQuote, type CloseQuote, maxCostWithSlippage, minProceedsWithSlippage } from "./quote.js";
 import { settlementState } from "./settle.js";
+import { BUDGET_CU } from "./cu.js";
+import { type VaultFreshness, planVaultRefresh } from "./vault-plan.js";
 import {
   associatedTokenPda,
   configPda,
@@ -271,7 +273,7 @@ export async function initPositionMintIx(p: InitPositionMintParams): Promise<Ins
 
 // -------------------------------------------------------------- buy / close
 
-const TRADE_CU = 400_000;
+const TRADE_CU = BUDGET_CU.trade;
 
 export interface BuyParams {
   buyer: Signerish;
@@ -435,17 +437,38 @@ export async function refreshNavIx(p: Protocol): Promise<Instruction> {
   );
 }
 
-/** update_series for every live series, then refresh_nav: the prefix deposits and withdrawals need in the same tx. */
-export async function refreshNavPrefix(p: Protocol): Promise<Instruction[]> {
-  const updates = await Promise.all(allLiveSeries(p.markets).map((s) => updateSeriesIx(s.market, s.series, p.phoenix)));
-  return [...updates, await refreshNavIx(p)];
+/** update_series for the given series (see `planVaultRefresh`), then refresh_nav: the prefix deposits and withdrawals need in the same tx. */
+export async function refreshNavPrefix(p: Protocol, updates: { market: Address; series: Address }[]): Promise<Instruction[]> {
+  const ups = await Promise.all(updates.map((s) => updateSeriesIx(s.market, s.series, p.phoenix)));
+  return [...ups, await refreshNavIx(p)];
+}
+
+function planFor(p: { protocol: Protocol; fresh: VaultFreshness; landingSlots?: number; computeUnits?: number }, createsAccount: boolean) {
+  return planVaultRefresh({
+    markets: p.protocol.markets,
+    freshSlots: { mark: p.protocol.config.markFreshSlots, cache: p.protocol.config.cacheFreshSlots },
+    fresh: p.fresh,
+    landingSlots: p.landingSlots,
+    createsAccount,
+    // a caller-set limit replaces the computed one, and is the cap the plan must fit
+    maxCu: p.computeUnits,
+  });
 }
 
 // ---------------------------------------------------- deposit / withdraw
 
-const VAULT_CU = 1_400_000;
+export interface VaultTxFreshness {
+  /**
+   * Cluster slot and per-series cache slots as just read. Only the series whose cache would be too old
+   * by the time the transaction lands get an `update_series` in it; if those do not fit one transaction
+   * `depositTx`/`withdrawTx` throw `VaultBusyError` (retry in a few seconds, the keeper is refreshing them).
+   */
+  fresh: VaultFreshness;
+  /** Slots between reading `fresh.currentSlot` and landing (default 15, about 6 s). */
+  landingSlots?: number;
+}
 
-export interface DepositParams {
+export interface DepositParams extends VaultTxFreshness {
   user: Signerish;
   protocol: Protocol;
   usdcAmount: bigint;
@@ -466,7 +489,7 @@ async function vaultAccounts(user: Signerish, protocol: Protocol) {
 }
 
 /**
- * compute budget, ATA creates, update_series x live, refresh_nav, deposit.
+ * compute budget, ATA create, update_series for the stale series only, refresh_nav, deposit.
  * Needs a v0 transaction with a lookup table on mainnet (see the module note).
  */
 export async function depositTx(p: DepositParams): Promise<Instruction[]> {
@@ -479,15 +502,16 @@ export async function depositTx(p: DepositParams): Promise<Instruction[]> {
     ],
     encodeIx("deposit", [{ t: "u64", v: p.usdcAmount }, { t: "u64", v: p.minShares }]),
   );
+  const plan = planFor(p, true);
   return [
-    setComputeUnitLimitIx(p.computeUnits ?? VAULT_CU),
+    setComputeUnitLimitIx(p.computeUnits ?? plan.computeUnits),
     createAtaIdempotentIx(p.user, a.userShares, a.u, a.shareMint, TOKEN_2022_PROGRAM),
-    ...(await refreshNavPrefix(p.protocol)),
+    ...(await refreshNavPrefix(p.protocol, plan.updates)),
     deposit,
   ];
 }
 
-export interface WithdrawParams {
+export interface WithdrawParams extends VaultTxFreshness {
   user: Signerish;
   protocol: Protocol;
   shares: bigint;
@@ -507,19 +531,20 @@ export async function withdrawTx(p: WithdrawParams): Promise<Instruction[]> {
     ],
     encodeIx("withdraw", [{ t: "u64", v: p.shares }, { t: "u64", v: p.minUsdc }]),
   );
+  const plan = planFor(p, true);
   return [
-    setComputeUnitLimitIx(p.computeUnits ?? VAULT_CU),
+    setComputeUnitLimitIx(p.computeUnits ?? plan.computeUnits),
     createAtaIdempotentIx(p.user, a.userUsdc, a.u, p.protocol.config.usdcMint),
-    ...(await refreshNavPrefix(p.protocol)),
+    ...(await refreshNavPrefix(p.protocol, plan.updates)),
     withdraw,
   ];
 }
 
 // ------------------------------------------------------------ hedge (part B)
 
-const HEDGE_CU = 1_000_000;
-const COLLATERAL_CU = 1_400_000;
-const SETTLE_CU = 400_000;
+const HEDGE_CU = BUDGET_CU.hedge;
+const COLLATERAL_CU = BUDGET_CU.collateral;
+const SETTLE_CU = BUDGET_CU.record;
 
 const marketEntry = (p: Protocol, market: Address): Market => {
   const m = p.markets.find((x) => x.address === market);

@@ -35,6 +35,7 @@ but sends nothing (signatures are fake), which is the way to watch a new deploym
 | `PHOENIX_API_BASE` | `https://perp-api.phoenix.trade` | Candles, funding, markets, mark price. |
 | `PHOENIX_CLUSTER` | `prod` | `beta` selects the beta Phoenix program addresses. |
 | `DERIBIT_API_BASE` | `https://www.deribit.com/api/v2` | Public, keyless. |
+| `WEB_ORIGIN` / `META_IMAGE_BASE` | `https://unwicked.vercel.app` / `<WEB_ORIGIN>/img` | Web origin used in `/api/meta` links and the image base (static SVGs shipped by the web app). |
 | `HTTP_PACE_MS` | `1000` | Spacing between calls to the public APIs. |
 | `EVENTS_PATH` | `services/keeper/events.json` | Event calendar. |
 | `CORS_ORIGINS` | `*` | Comma-separated origins allowed to call the API. |
@@ -42,7 +43,7 @@ but sends nothing (signatures are fake), which is the way to watch a new deploym
 | `TRUSTED_IP_HEADER` | none | A header your edge sets itself (`Fly-Client-IP`, `CF-Connecting-IP`, `X-Real-IP`): used verbatim as the visitor's address. Preferred. |
 | `TRUST_PROXY` / `TRUSTED_PROXY_HOPS` | off / 1 | Without a trusted header: read `X-Forwarded-For` and take the entry `TRUSTED_PROXY_HOPS` from the **right** (proxies append, so the left side is client-controlled). **Behind a proxy with `TRUST_PROXY` off, every visitor shares the proxy's socket address and so one demo bucket (3 trades a day for everyone).** Set `TRUSTED_IP_HEADER` or `TRUST_PROXY=1` there. |
 | `LOOKUP_TABLE_ADDRESS` | none | Existing ALT; otherwise the keeper creates one and stores its address. |
-| `ORACLE_INTERVAL_MS` / `SCHEDULER_INTERVAL_MS` / `UPDATE_SERIES_INTERVAL_MS` / `REFRESH_NAV_INTERVAL_MS` / `INDEXER_POLL_MS` | 900000 / 60000 / 20000 / 45000 / 30000 | Job cadence. NAV defaults to 45 s because `nav_fresh_slots` is 150 (~60 s). |
+| `ORACLE_INTERVAL_MS` / `SCHEDULER_INTERVAL_MS` / `UPDATE_SERIES_INTERVAL_MS` / `REFRESH_NAV_INTERVAL_MS` / `INDEXER_POLL_MS` | 900000 / 60000 / 10000 / 45000 / 30000 | Job cadence. NAV defaults to 45 s because `nav_fresh_slots` is 150 (~60 s). |
 | `HEDGE_INTERVAL_MS` / `SYNC_HEDGE_INTERVAL_MS` / `COLLATERAL_INTERVAL_MS` / `SWEEP_INTERVAL_MS` / `SETTLE_INTERVAL_MS` | 20000 / 60000 / 60000 / 300000 / 1000 | Cadence of the hedge, collateral and settlement jobs. |
 | `DEMO_ENABLED` | on | `0` turns the demo off. |
 | `DEMO_MARGIN_USDC` | `2000000` | Micro-USDC margin per demo trade ($2). |
@@ -59,7 +60,7 @@ counted (see `GET /health`), never fatal.
 | - | - | - |
 | `oracle` | 15 min | Per market: 30 days of hourly Phoenix candles, realised vol = stdev of log returns x sqrt(24*365), blended 50/50 with the Deribit ATM IV for BTC/ETH (`currency=BTC/ETH`) and SOL (`currency=USDC`, `SOL_USDC` instruments; expiry nearest 30 days, at least 7 out; strike nearest spot, call/put average). Skews from the class table, funding from the mean of the last 24 hourly Phoenix funding rows (floored at 0, capped at 500 ppm/h). Clamps sigma to the market bounds and every value to the program's +-25% step, then `set_risk_params`. Skips a market whose params are under an hour old and unchanged within 1%. Also skips (keeping the on-chain params, valid up to 3 h) when BTC/ETH/SOL has no Deribit IV this cycle, or when fewer than 500 hourly candles (~21 days) came back; it never degrades to realised-only for those three. Reasons are visible at `GET /oracle`. Keeps the stored `spread_bps` / `min_fee_bps`. |
 | `scheduler` | 60 s | Creates missing series (calendar below) within 4 live per market and 24 total; new series PDAs go into the lookup table straight away. Retires nothing. |
-| `update_series` | 20 s | One `update_series` tx per live series (400k CU, four in flight). |
+| `update_series` | 10 s (fixed rate) | Every live series once per pass, so deposits and withdrawals find caches inside the 50-slot mark window. Series with open positions first; compute limit = 20k + 58k per used strike slot (cap 1.4M), cheap series share a tx (<= 4 ix, <= 1M CU), five tx in flight. |
 | `refresh_nav` | 45 s | Makes sure the lookup table holds every live series (extends it if not, then waits a slot), then v0 `refresh_nav`. |
 | `hedge` | 20 s | `hedge` per market with a live series or an open hedge. A gap inside the band is `HedgeBandNotExceeded`: skipped quietly. A gate allows at most one send per market per 1.5 s (the program takes one order per market per slot). |
 | `sync_hedge` | 60 s | `sync_hedge` per market, so `refresh_nav` (which trusts `Market.hedge_base_lots`) sees the real Phoenix position after a liquidation. |
@@ -105,7 +106,7 @@ JSON, CORS enabled. 64/128-bit integers are strings.
 - `GET /markets`, `GET /series`, `GET /vault` (with the refusal scoreboard)
 - `GET /positions/:owner` net Bought minus Closed and Redeemed from indexed events; the Token-2022 balance on chain is the source of truth
 - `GET /activity?type=hedge|refusal|settle|trade&limit=` newest first
-- `GET /api/meta/:mint` Token-2022 metadata JSON (name, symbol, description, image, attributes) for a position mint of a live series; image is a placeholder under `META_IMAGE_BASE`
+- `GET /api/meta/:mint` Token-2022 metadata JSON (name, symbol, description, image, attributes) for a position mint of a live series; name and symbol match the on-chain Token-2022 metadata (`SOL ↑ floor 135.00 · 05 Dec 21:00 UTC`, `UW-SOL`); `image` is a static SVG under `META_IMAGE_BASE` (default `<WEB_ORIGIN>/img`), `external_url` points at `WEB_ORIGIN` (default https://unwicked.vercel.app). The program bakes `https://unwicked.vercel.app/api/meta/<mint>` into the mints; the web app proxies that route to this endpoint
 - `POST /demo/try {market, side: "long"|"short", leverage}` buys $2 of margin from the demo wallet
 - `POST /demo/try-refused {market}` sends a deliberate over-leverage buy (21x, or cap+1) and returns the failed signature and error name
 
