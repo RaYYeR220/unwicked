@@ -59,19 +59,6 @@ export function explainError(e: unknown, logs: readonly string[] = []): { title:
   return { title: "Transaction failed", message: msg || "The network refused the transaction." };
 }
 
-/** Solana's per-transaction account limit. */
-export const MAX_TX_ACCOUNTS = 64;
-
-/** Distinct accounts (programs included) a set of instructions locks. */
-export function uniqueAccounts(instructions: readonly Instruction[]): number {
-  const s = new Set<string>();
-  for (const ix of instructions) {
-    s.add(ix.programAddress);
-    for (const a of ix.accounts ?? []) s.add(a.address);
-  }
-  return s.size;
-}
-
 export interface SendOptions {
   lookupTables?: Record<Address, Address[]>;
 }

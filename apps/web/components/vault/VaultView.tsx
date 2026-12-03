@@ -2,14 +2,15 @@
 import { useMemo, useState } from "react";
 import { type Address, address } from "@solana/kit";
 import { useSelectedWalletAccount } from "@solana/react";
-import { ASSOCIATED_TOKEN_PROGRAM, depositShares, depositTx, withdrawTx, withdrawUsdc } from "@unwicked/sdk";
+import { depositShares, depositTx, withdrawTx, withdrawUsdc } from "@unwicked/sdk";
 import { useSWRConfig } from "swr";
 import { chain } from "@/lib/chain";
 import { VAULT_SLIPPAGE_BPS } from "@/lib/config";
 import { useActivity, useChain, useMarkets, useMarks, useNow, useSeriesList, useVault } from "@/lib/data";
 import { fmtAgo, fmtPrice, fmtUnits, fmtUsd, fmtUsdCompact, fpToNumber, parseUnits, parseUsd } from "@/lib/format";
 import type { KActivity } from "@/lib/keeper";
-import { MAX_TX_ACCOUNTS, TxError, explainError, sendInstructions, uniqueAccounts } from "@/lib/tx";
+import { fitAccountLimit } from "@/lib/fit";
+import { TxError, explainError, sendInstructions } from "@/lib/tx";
 import { useSender } from "@/lib/wallet/WalletProvider";
 import { SectionHead, Skeleton, TxLink, ui } from "@/components/ui";
 import { useToast } from "@/components/shell/Toasts";
@@ -257,16 +258,11 @@ function Stake({
         tab === "deposit"
           ? await depositTx({ user: sender.address, protocol, usdcAmount: usdcIn!, minShares: preview.min! })
           : await withdrawTx({ user: sender.address, protocol, shares: sharesIn!, minUsdc: preview.min! });
-      // With every live series in refresh_nav, the idempotent account create can push the transaction past
-      // Solana's 64-account limit. Then create the account on its own first (only if it is missing).
-      let main = ixs;
-      if (uniqueAccounts(ixs) > MAX_TX_ACCOUNTS) {
-        const creates = ixs.filter((ix) => ix.programAddress === ASSOCIATED_TOKEN_PROGRAM);
-        main = ixs.filter((ix) => ix.programAddress !== ASSOCIATED_TOKEN_PROGRAM);
-        for (const ix of creates) {
-          const ata = ix.accounts?.[1]?.address;
-          if (ata && !(await c.accountExists(ata))) await sendInstructions(sender, [ix]);
-        }
+      // near the series cap a vault transaction can pass Solana's 64-account limit: see lib/fit.ts
+      const { pre, main } = fitAccountLimit(ixs);
+      for (const ix of pre) {
+        const ata = ix.accounts?.[1]?.address;
+        if (ata && !(await c.accountExists(ata))) await sendInstructions(sender, [ix]);
       }
       const sig = await sendInstructions(sender, main, { lookupTables: tables });
       toast({
