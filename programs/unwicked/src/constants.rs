@@ -44,7 +44,14 @@ pub const DEFAULT_SPREAD_BPS: u16 = 2_000;
 pub const MIN_FEE_BPS: u16 = 5;
 pub const MAX_SPREAD_BPS: u16 = 5_000;
 pub const MAX_MIN_FEE_BPS: u16 = 100;
-pub const MAX_SLIPPAGE_BPS: u16 = 1_000;
+/// Cap on a market's hedge price band (`Market.slippage_bps`): every hedge
+/// order may pay up to this much past the mark, and a sandwich around the
+/// permissionless `hedge` can take all of it.
+pub const MAX_SLIPPAGE_BPS: u16 = 100;
+/// Hedge price band `add_market` callers pass by default: a few spreads of
+/// a liquid Phoenix book, so an IOC fills in normal markets, while a
+/// sandwich gains at most 0.3% of an order's notional.
+pub const DEFAULT_SLIPPAGE_BPS: u16 = 30;
 pub const BPS: u64 = 10_000;
 /// USDC decimals; Phoenix collateral (Ember's 1:1 wrap of USDC) must match.
 pub const USDC_DECIMALS: u8 = 6;

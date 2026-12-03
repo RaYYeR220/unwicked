@@ -294,7 +294,7 @@ pub fn handle_debug_open_isolated<'info>(
 pub struct DebugCollateral<'info> {
     pub admin: Signer<'info>,
     #[account(seeds = [CONFIG_SEED], bump = config.bump, has_one = admin @ UnwickedError::Unauthorized)]
-    pub config: Account<'info, Config>,
+    pub config: Box<Account<'info, Config>>,
     #[account(seeds = [VAULT_SEED], bump = vault.bump)]
     pub vault: Account<'info, Vault>,
     /// CHECK: the hedger PDA
@@ -344,7 +344,7 @@ pub struct DebugCollateral<'info> {
 pub struct DebugHedge<'info> {
     pub admin: Signer<'info>,
     #[account(seeds = [CONFIG_SEED], bump = config.bump, has_one = admin @ UnwickedError::Unauthorized)]
-    pub config: Account<'info, Config>,
+    pub config: Box<Account<'info, Config>>,
     #[account(seeds = [VAULT_SEED], bump = vault.bump)]
     pub vault: Account<'info, Vault>,
     #[account(seeds = [MARKET_SEED, market.symbol.as_ref()], bump = market.bump)]
@@ -378,7 +378,7 @@ pub struct DebugIsolated<'info> {
     #[account(mut)]
     pub admin: Signer<'info>,
     #[account(seeds = [CONFIG_SEED], bump = config.bump, has_one = admin @ UnwickedError::Unauthorized)]
-    pub config: Account<'info, Config>,
+    pub config: Box<Account<'info, Config>>,
     #[account(seeds = [VAULT_SEED], bump = vault.bump)]
     pub vault: Account<'info, Vault>,
     #[account(seeds = [MARKET_SEED, market.symbol.as_ref()], bump = market.bump)]
@@ -415,7 +415,7 @@ pub struct DebugIsolated<'info> {
 pub struct DebugRead<'info> {
     pub admin: Signer<'info>,
     #[account(seeds = [CONFIG_SEED], bump = config.bump, has_one = admin @ UnwickedError::Unauthorized)]
-    pub config: Account<'info, Config>,
+    pub config: Box<Account<'info, Config>>,
     #[account(seeds = [VAULT_SEED], bump = vault.bump)]
     pub vault: Account<'info, Vault>,
     #[account(seeds = [MARKET_SEED, market.symbol.as_ref()], bump = market.bump)]

@@ -109,13 +109,31 @@ fn set_hedge_lots(env: &mut Env, symbol: &str, lots: i64) {
     store_acct(env, &key, &m);
 }
 
-/// Add `n` more markets mapped onto the fixture's SOL perp.
+/// Add `n` more markets mapped onto the fixture's SOL perp, each on its own
+/// isolated subaccount (`add_market` refuses two markets on one Phoenix
+/// market and subaccount).
 fn add_mapped_markets(env: &mut Env, names: &[&str]) {
     let ixs: Vec<Instruction> = names
         .iter()
-        .map(|s| add_market_mapped_ix(env, s, "SOL", 0))
+        .enumerate()
+        .map(|(i, s)| add_market_mapped_ix(env, s, "SOL", i as u8 + 1))
         .collect();
     send_ok(env, ixs, "add markets");
+}
+
+/// Our market `symbol` on the fixture's `phoenix_symbol` perp at isolated
+/// subaccount `sub`, even where another market already uses that pair. The
+/// fixture has three perps, so the launch-size layout puts several markets
+/// on one; `add_market` refuses a shared pair (they would trade one Phoenix
+/// position), so the market is registered on the spare subaccount `spare`
+/// and then pointed back at `sub`. Layout only: these markets never hedge.
+fn add_shared_market(env: &mut Env, symbol: &str, phoenix_symbol: &str, sub: u8, spare: u8) {
+    let ix = add_market_mapped_ix(env, symbol, phoenix_symbol, spare);
+    send_ok(env, vec![ix], "add market");
+    let key = market_pda(symbol);
+    let mut m: Market = load_acct(env, &key);
+    m.isolated_sub = sub;
+    store_acct(env, &key, &m);
 }
 
 #[test]
@@ -509,11 +527,9 @@ fn refresh_nav_cu_launch_size() {
         ("WTIOIL", "ETH", 2),
         ("EURUSD", "SOL", 0),
     ];
-    let ixs: Vec<Instruction> = extra
-        .iter()
-        .map(|(s, p, sub)| add_market_mapped_ix(&env, s, p, *sub))
-        .collect();
-    send_ok(&mut env, ixs, "add launch markets");
+    for (i, (s, p, sub)) in extra.iter().enumerate() {
+        add_shared_market(&mut env, s, p, *sub, 100 + i as u8);
+    }
     let hedger_usdc = env.hedger_usdc;
     set_token_amount(&mut env, &hedger_usdc, 10_000 * USDC);
     let ix = debug_deposit_ix(&env, 10_000 * USDC);

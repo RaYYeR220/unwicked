@@ -107,7 +107,7 @@ pub struct CreateSeries<'info> {
     #[account(mut)]
     pub signer: Signer<'info>,
     #[account(mut, seeds = [CONFIG_SEED], bump = config.bump)]
-    pub config: Account<'info, Config>,
+    pub config: Box<Account<'info, Config>>,
     #[account(mut, seeds = [MARKET_SEED, market.symbol.as_ref()], bump = market.bump)]
     pub market: Account<'info, Market>,
     #[account(

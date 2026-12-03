@@ -85,6 +85,14 @@ fn check_limits(
     Ok(())
 }
 
+/// Another registered market (other than index `skip`) already hedges on
+/// `(phoenix_market, sub)`.
+fn book_taken(cfg: &Config, phoenix_market: &Pubkey, sub: u8, skip: Option<usize>) -> bool {
+    (0..cfg.market_count as usize).any(|i| {
+        Some(i) != skip && cfg.hedge_books[i] == *phoenix_market && cfg.hedge_subs[i] == sub
+    })
+}
+
 /// Non-empty ASCII uppercase/digits, then zero padding only.
 pub fn valid_symbol(s: &[u8; 16]) -> bool {
     let n = s.iter().position(|&b| b == 0).unwrap_or(s.len());
@@ -120,6 +128,8 @@ pub fn handle_init_config(ctx: Context<InitConfig>, p: InitConfigParams) -> Resu
     c.market_count = 0;
     c.total_live_series = 0;
     c.bump = ctx.bumps.config;
+    c.hedge_books = [Pubkey::default(); MAX_MARKETS];
+    c.hedge_subs = [0; MAX_MARKETS];
     emit!(ConfigInitialized {
         admin: c.admin,
         usdc_mint: c.usdc_mint
@@ -189,6 +199,10 @@ pub fn handle_add_market(ctx: Context<AddMarket>, a: AddMarketArgs) -> Result<()
         (cfg.market_count as usize) < MAX_MARKETS,
         UnwickedError::ParamOutOfBounds
     );
+    require!(
+        !book_taken(cfg, &a.phoenix_market, a.isolated_sub, None),
+        UnwickedError::ParamOutOfBounds
+    );
 
     let m = &mut ctx.accounts.market;
     m.symbol = a.symbol;
@@ -216,9 +230,12 @@ pub fn handle_add_market(ctx: Context<AddMarket>, a: AddMarketArgs) -> Result<()
     m.params_ts = Clock::get()?.unix_timestamp;
     m.live_series = [Pubkey::default(); MAX_LIVE_SERIES];
     m.bump = ctx.bumps.market;
+    m.last_order_slot = 0;
 
     let n = cfg.market_count as usize;
     cfg.markets[n] = m.key();
+    cfg.hedge_books[n] = a.phoenix_market;
+    cfg.hedge_subs[n] = a.isolated_sub;
     cfg.market_count += 1;
     emit!(MarketAdded {
         market: m.key(),
@@ -237,13 +254,25 @@ pub fn handle_update_market(ctx: Context<UpdateMarket>, a: UpdateMarketArgs) -> 
         a.sigma_max_ppm,
     )?;
     let m = &mut ctx.accounts.market;
-    // the hedge's subaccount can't move under live series or an open hedge
+    // the hedge's subaccount can't move under live series or an open hedge,
+    // nor onto a subaccount another market hedges on the same book
     if a.isolated_sub != m.isolated_sub {
         let live = m.live_series.iter().any(|k| *k != Pubkey::default());
         require!(
             !live && m.hedge_base_lots == 0,
             UnwickedError::ParamOutOfBounds
         );
+        let cfg = &mut ctx.accounts.config;
+        let key = m.key();
+        let i = cfg.markets[..cfg.market_count as usize]
+            .iter()
+            .position(|k| *k == key)
+            .ok_or(UnwickedError::ParamOutOfBounds)?;
+        require!(
+            !book_taken(cfg, &m.phoenix_market, a.isolated_sub, Some(i)),
+            UnwickedError::ParamOutOfBounds
+        );
+        cfg.hedge_subs[i] = a.isolated_sub;
     }
     // keep the stored sigma inside the new bounds
     require!(
@@ -281,7 +310,7 @@ pub struct InitConfig<'info> {
         seeds = [CONFIG_SEED],
         bump
     )]
-    pub config: Account<'info, Config>,
+    pub config: Box<Account<'info, Config>>,
     pub usdc_mint: Account<'info, UsdcMint>,
     /// This program; its upgrade authority is the only party allowed to init.
     #[account(constraint = program.programdata_address()? == Some(program_data.key()) @ UnwickedError::Unauthorized)]
@@ -301,7 +330,7 @@ pub struct InitVault<'info> {
         has_one = admin @ UnwickedError::Unauthorized,
         has_one = usdc_mint,
     )]
-    pub config: Account<'info, Config>,
+    pub config: Box<Account<'info, Config>>,
     #[account(
         init,
         payer = admin,
@@ -349,7 +378,7 @@ pub struct AddMarket<'info> {
         bump = config.bump,
         has_one = admin @ UnwickedError::Unauthorized,
     )]
-    pub config: Account<'info, Config>,
+    pub config: Box<Account<'info, Config>>,
     #[account(
         init,
         payer = admin,
@@ -365,11 +394,12 @@ pub struct AddMarket<'info> {
 pub struct UpdateMarket<'info> {
     pub admin: Signer<'info>,
     #[account(
+        mut,
         seeds = [CONFIG_SEED],
         bump = config.bump,
         has_one = admin @ UnwickedError::Unauthorized,
     )]
-    pub config: Account<'info, Config>,
+    pub config: Box<Account<'info, Config>>,
     #[account(mut, seeds = [MARKET_SEED, market.symbol.as_ref()], bump = market.bump)]
     pub market: Account<'info, Market>,
 }
@@ -383,7 +413,7 @@ pub struct SetPaused<'info> {
         bump = config.bump,
         has_one = admin @ UnwickedError::Unauthorized,
     )]
-    pub config: Account<'info, Config>,
+    pub config: Box<Account<'info, Config>>,
 }
 
 #[cfg(test)]

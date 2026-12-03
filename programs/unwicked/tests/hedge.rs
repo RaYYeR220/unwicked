@@ -518,7 +518,9 @@ fn buy_update_hedge_matches_target() {
     let m = market(&env, "SOL");
     assert_eq!((m.hedge_base_lots, m.hedge_slot), (pos, current_slot(&env)));
     assert_eq!(h.market, market_pda("SOL"));
-    // within the band now
+    assert_eq!(m.last_order_slot, current_slot(&env));
+    // within the band now (next slot: one order per slot)
+    warp_slots(&mut env, 1);
     expect_code(hedge(&mut env, "SOL"), UnwickedError::HedgeBandNotExceeded);
 
     // SOL drops: the calls' delta falls, the hedge shrinks, reduce-only
@@ -534,6 +536,7 @@ fn buy_update_hedge_matches_target() {
     assert_eq!(market(&env, "SOL").hedge_base_lots, pos);
 
     // SOL rallies past where it started: the hedge grows
+    warp_slots(&mut env, 1);
     env.ctx.move_market_price_usd("SOL", 156.0);
     update(&mut env, "SOL", e);
     let up = sol_target(&env, "SOL");
@@ -545,6 +548,46 @@ fn buy_update_hedge_matches_target() {
     assert!(pos.abs_diff(up) <= 1, "position {pos} vs target {up}");
     assert_eq!(market(&env, "SOL").hedge_base_lots, pos);
     eprintln!("hedge targets: {target} at $150, {down} at $145, {up} at $156");
+}
+
+/// Stacked `hedge` instructions can't walk the whole gap in one slot: the
+/// second order of a slot is refused, which reverts the whole transaction.
+#[test]
+fn second_hedge_in_same_slot_refused() {
+    let (mut env, e, buyer) = world();
+    move_ok(&mut env, 2_000 * USDC, true);
+    buy_long(&mut env, &buyer, "SOL", e, -10, 10 * UNIT);
+    // no band, 100-lot steps: the gap takes several orders
+    set_market(&mut env, "SOL", 0, 100);
+    update(&mut env, "SOL", e);
+    let target = sol_target(&env, "SOL");
+    assert!(target > 300, "target {target}");
+
+    let ixs = vec![hedge_ix(&env, "SOL"), hedge_ix(&env, "SOL")];
+    let err = send(&mut env, ixs).expect_err("stacked hedges must be refused");
+    let want = format!(
+        "InstructionError(2, {})",
+        custom(6000 + UnwickedError::HedgeBandNotExceeded as u32)
+    );
+    assert!(format!("{:?}", err.err).contains(&want), "{:?}", err.err);
+    assert_eq!(position(&mut env, "SOL"), 0);
+    assert_eq!(market(&env, "SOL").last_order_slot, 0);
+
+    // one order in this slot, then refused until the next
+    let (h, _) = hedge_ok(&mut env, "SOL");
+    assert_eq!((h.lots, h.after), (100, 100));
+    let slot = current_slot(&env);
+    assert_eq!(market(&env, "SOL").last_order_slot, slot);
+    expect_code(hedge(&mut env, "SOL"), UnwickedError::HedgeBandNotExceeded);
+    // sync_hedge records the position but doesn't reopen the slot
+    let ix = sync_hedge_ix(&env, "SOL");
+    send_ok(&mut env, vec![ix], "sync_hedge");
+    expect_code(hedge(&mut env, "SOL"), UnwickedError::HedgeBandNotExceeded);
+    assert_eq!(position(&mut env, "SOL"), 100);
+    warp_slots(&mut env, 1);
+    let (h, _) = hedge_ok(&mut env, "SOL");
+    assert_eq!((h.before, h.after), (100, 200));
+    assert_eq!(market(&env, "SOL").last_order_slot, slot + 1);
 }
 
 #[test]
@@ -563,7 +606,9 @@ fn hedge_band_respected() {
     set_market(&mut env, "SOL", 1_000 * USDC, 10_000);
     let (h, _) = hedge_ok(&mut env, "SOL");
     assert_eq!(h.after, target);
-    // a small move stays inside the band
+    // a small move stays inside the band (a later slot, so the band is what
+    // refuses, not the one-order-per-slot rule)
+    warp_slots(&mut env, 1);
     env.ctx.move_market_price_usd("SOL", 149.0);
     update(&mut env, "SOL", e);
     let t2 = sol_target(&env, "SOL");
@@ -658,7 +703,7 @@ fn isolated_sub_hedge() {
     // run on the unopened subaccount
     update(&mut env, "GOLD", e);
     let ix = hedge_mapped_ix(&env, "GOLD", "SOL");
-    assert!(send(&mut env, vec![ix]).is_err());
+    expect_anchor(send(&mut env, vec![ix]), ErrorCode::ConstraintOwner);
 
     // vault -> cross -> sub 1 (registered on the way)
     let vault0 = vault_usdc(&env);
@@ -689,7 +734,9 @@ fn isolated_sub_hedge() {
     assert_eq!(h.after, sub);
     assert_eq!(read_sub(&mut env, "GOLD", "SOL", 0).position.base_lots, 0);
     assert_eq!(market(&env, "GOLD").hedge_base_lots, sub);
-    // the cross account can't stand in for the sub
+    // the cross account can't stand in for the sub (next slot, so the
+    // one-order-per-slot rule isn't what refuses it)
+    warp_slots(&mut env, 1);
     let mut ix = hedge_mapped_ix(&env, "GOLD", "SOL");
     swap_key(&mut ix, trader_pda(&env.hedger, 0, 1), env.trader);
     expect_code(send(&mut env, vec![ix]), UnwickedError::Unauthorized);
@@ -886,6 +933,31 @@ fn move_collateral_cannot_leave_vault() {
     assert_eq!(token_amount(&env, &buyer.usdc), 0);
 }
 
+/// Lamports sent to the trader PDA of a subaccount that isn't open yet
+/// (anyone can do that) must not block its registration.
+#[test]
+fn prefunded_sub_pda_still_registers() {
+    let mut env = funded();
+    let gold = add_market_mapped_ix(&env, "GOLD", "SOL", 1);
+    send_ok(&mut env, vec![gold], "add GOLD");
+    let child = trader_pda(&env.hedger, 0, 1);
+    let mut data = vec![2u8, 0, 0, 0];
+    data.extend_from_slice(&5_000_000u64.to_le_bytes());
+    let gift = Instruction {
+        program_id: anchor_lang::system_program::ID,
+        accounts: vec![
+            AccountMeta::new(env.admin, true),
+            AccountMeta::new(child, false),
+        ],
+        data,
+    };
+    send_ok(&mut env, vec![gift], "lamports to the sub PDA");
+    assert_eq!(env.ctx.svm.get_account(&child).unwrap().lamports, 5_000_000);
+    let ix = move_ix(&env, env.admin, 500 * USDC, true, 1, Some("GOLD"));
+    send_ok(&mut env, vec![ix], "move to the prefunded sub");
+    assert_eq!(read_sub(&mut env, "GOLD", "SOL", 1).equity, 500 * USDC);
+}
+
 #[test]
 fn only_keeper_moves_collateral() {
     let mut env = funded();
@@ -972,8 +1044,9 @@ fn queued_withdraw_tracked_then_swept() {
     assert_eq!((s.unwrapped, s.returned), (0, 0));
     assert_eq!(vault_usdc(&env), vault0 + 1_000 * USDC);
 
-    // Phoenix drops a queued request when the trader withdraws again: the
-    // pending amount follows the queue down instead of waiting forever
+    // Phoenix drops a queued request when the trader withdraws again: a
+    // withdrawal that arrives resets the pending amount instead of leaving
+    // it to wait forever
     set_withdraw_budget(&mut env, 0, 0);
     after_cooldown(&mut env);
     let (m, _) = move_ok(&mut env, 500 * USDC, false);

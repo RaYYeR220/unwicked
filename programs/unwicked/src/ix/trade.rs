@@ -816,6 +816,8 @@ mod tests {
             market_count: 1,
             total_live_series: 1,
             bump: 0,
+            hedge_books: [Pubkey::default(); MAX_MARKETS],
+            hedge_subs: [0; MAX_MARKETS],
         }
     }
 
@@ -865,6 +867,7 @@ mod tests {
             params_ts: NOW - 60,
             live_series: [Pubkey::default(); MAX_LIVE_SERIES],
             bump: 0,
+            last_order_slot: 0,
         }
     }
 

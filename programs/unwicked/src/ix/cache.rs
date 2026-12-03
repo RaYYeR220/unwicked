@@ -182,7 +182,7 @@ pub fn handle_update_series(ctx: Context<UpdateSeries>) -> Result<()> {
 #[derive(Accounts)]
 pub struct UpdateSeries<'info> {
     #[account(seeds = [CONFIG_SEED], bump = config.bump)]
-    pub config: Account<'info, Config>,
+    pub config: Box<Account<'info, Config>>,
     #[account(
         address = series.market,
         seeds = [MARKET_SEED, market.symbol.as_ref()],

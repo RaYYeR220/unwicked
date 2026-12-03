@@ -2,6 +2,12 @@
 //! bookkeeping (`sync_hedge`) and the hedger PDA's admin marker.
 //!
 //! `hedge` (permissionless):
+//! - One order per market per slot: a market that already placed a hedge
+//!   order this slot (`Market.last_order_slot`) is refused with
+//!   `HedgeBandNotExceeded`. Otherwise stacked `hedge` instructions in one
+//!   transaction would walk the whole gap at once, each re-reading the
+//!   position, and one sandwich could make the vault pay the full slippage
+//!   band (`slippage_bps`, at most `MAX_SLIPPAGE_BPS`) on all of it.
 //! - target = sum of `net_delta_fp` over every live series of the market
 //!   (each cache within `cache_fresh_slots`), in base lots rounded toward
 //!   zero. The series caches hold the users' delta; the vault, short those
@@ -17,6 +23,11 @@
 //! - The position is read again after the order (partial fills, a
 //!   liquidated subaccount) and stored in `Market.hedge_base_lots` with the
 //!   slot; `refresh_nav`'s stress test uses it.
+//!
+//! `refresh_nav` trusts `Market.hedge_base_lots` without reading Phoenix.
+//! Between hedges the position can still change (a liquidation, an
+//! isolated subaccount wiped out), so the keeper must call `sync_hedge` for
+//! every market with a hedge on a regular schedule, not only after errors.
 //!
 //! Accounts after the named ones (`remaining_accounts`): Phoenix's global
 //! trader index group then active trader buffer group (writable), then
@@ -165,6 +176,11 @@ pub fn handle_hedge<'info>(ctx: Context<'info, Hedge<'info>>) -> Result<()> {
     let a = &ctx.accounts;
     let slot = Clock::get()?.slot;
     let market = &a.market;
+    // one order per market per slot (module docs)
+    require!(
+        slot > market.last_order_slot,
+        UnwickedError::HedgeBandNotExceeded
+    );
     let sub = market.isolated_sub;
     let bump = a.vault.hedger_bump;
     let (h, series) = HedgerCtx::new(
@@ -231,6 +247,7 @@ pub fn handle_hedge<'info>(ctx: Context<'info, Hedge<'info>>) -> Result<()> {
     let m = &mut ctx.accounts.market;
     m.hedge_base_lots = after;
     m.hedge_slot = slot;
+    m.last_order_slot = slot;
     emit!(Hedged {
         market: key,
         before,
@@ -292,7 +309,7 @@ pub struct InitHedger<'info> {
         bump = config.bump,
         has_one = admin @ UnwickedError::Unauthorized,
     )]
-    pub config: Account<'info, Config>,
+    pub config: Box<Account<'info, Config>>,
     #[account(mut, seeds = [VAULT_SEED], bump = vault.bump)]
     pub vault: Account<'info, Vault>,
     /// CHECK: address only; the Phoenix trader authority, signs by seeds.

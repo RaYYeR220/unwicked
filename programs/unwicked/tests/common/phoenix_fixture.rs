@@ -389,6 +389,8 @@ pub fn add_market_mapped_ix(
         isolated_sub,
         hedge_band_usdc: 1_000_000_000,
         max_hedge_step_lots: 1_000,
+        // above DEFAULT_SLIPPAGE_BPS: the fixture's best maker levels sit
+        // 0.33% off the mark
         slippage_bps: 50,
         max_lev: 20,
         spacing_bps: 50,

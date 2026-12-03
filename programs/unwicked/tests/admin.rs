@@ -11,7 +11,7 @@ use solana_signer::Signer;
 use solana_transaction::Transaction;
 use unwicked::constants::*;
 use unwicked::errors::UnwickedError;
-use unwicked::ix::admin::{AddMarketArgs, InitConfigParams};
+use unwicked::ix::admin::{AddMarketArgs, InitConfigParams, UpdateMarketArgs};
 use unwicked::math::bs::VolParams;
 use unwicked::state::config::Config;
 use unwicked::state::market::Market;
@@ -491,4 +491,106 @@ fn spread_cap_is_5000_bps() {
     set(&mut env, 2_000).unwrap();
     set(&mut env, 5_000).unwrap();
     assert_eq!(load_market(&env, "BTC").spread_bps, 5_000);
+}
+
+fn add_market_with(env: &mut Env, args: AddMarketArgs) -> Result<(), String> {
+    let admin = env.admin.insecure_clone();
+    let ix = Instruction {
+        program_id: unwicked::ID,
+        accounts: unwicked::accounts::AddMarket {
+            admin: admin.pubkey(),
+            config: pda(&[b"config"]),
+            market: pda(&[b"market", &args.symbol]),
+            system_program: system_program::ID,
+        }
+        .to_account_metas(None),
+        data: unwicked::instruction::AddMarket { args }.data(),
+    };
+    send(env, &[ix], &[&admin])
+}
+
+/// `update_market` of `name` keeping every knob but the isolated sub.
+fn set_sub(env: &mut Env, name: &str, isolated_sub: u8) -> Result<(), String> {
+    let admin = env.admin.insecure_clone();
+    let m = load_market(env, name);
+    let args = UpdateMarketArgs {
+        isolated_sub,
+        hedge_band_usdc: m.hedge_band_usdc,
+        max_hedge_step_lots: m.max_hedge_step_lots,
+        slippage_bps: m.slippage_bps,
+        max_lev: m.max_lev,
+        spacing_bps: m.spacing_bps,
+        gap_bps: m.gap_bps,
+        max_open_notional_usdc: m.max_open_notional_usdc,
+        sigma_min_ppm: m.sigma_min_ppm,
+        sigma_max_ppm: m.sigma_max_ppm,
+    };
+    let ix = Instruction {
+        program_id: unwicked::ID,
+        accounts: unwicked::accounts::UpdateMarket {
+            admin: admin.pubkey(),
+            config: pda(&[b"config"]),
+            market: pda(&[b"market", &sym(name)]),
+        }
+        .to_account_metas(None),
+        data: unwicked::instruction::UpdateMarket { args }.data(),
+    };
+    send(env, &[ix], &[&admin])
+}
+
+#[test]
+fn slippage_cap_is_100_bps() {
+    assert_eq!((MAX_SLIPPAGE_BPS, DEFAULT_SLIPPAGE_BPS), (100, 30));
+    let mut env = new_env();
+    init_config(&mut env).unwrap();
+    let mut args = market_args("BTC");
+    args.slippage_bps = 101;
+    expect_err(
+        add_market_with(&mut env, args),
+        UnwickedError::ParamOutOfBounds,
+    );
+    let mut args = market_args("BTC");
+    args.slippage_bps = 100;
+    add_market_with(&mut env, args).unwrap();
+    assert_eq!(load_market(&env, "BTC").slippage_bps, 100);
+}
+
+/// Two markets on one Phoenix market and subaccount would trade one
+/// position; add_market and update_market refuse the second.
+#[test]
+fn one_market_per_phoenix_book_and_sub() {
+    let mut env = new_env();
+    init_config(&mut env).unwrap();
+    let book = Pubkey::new_unique();
+    let on = |name: &str, sub: u8| {
+        let mut a = market_args(name);
+        a.phoenix_market = book;
+        a.isolated_sub = sub;
+        a
+    };
+    add_market_with(&mut env, on("AAA", 0)).unwrap();
+    expect_err(
+        add_market_with(&mut env, on("BBB", 0)),
+        UnwickedError::ParamOutOfBounds,
+    );
+    // the same book on another subaccount is a separate position
+    add_market_with(&mut env, on("BBB", 1)).unwrap();
+    expect_err(
+        add_market_with(&mut env, on("CCC", 1)),
+        UnwickedError::ParamOutOfBounds,
+    );
+    // another book on subaccount 0 is fine
+    add_market(&mut env, "DDD").unwrap();
+    // update_market can't move a market onto a taken pair...
+    expect_err(set_sub(&mut env, "BBB", 0), UnwickedError::ParamOutOfBounds);
+    // ...and frees the old pair when it moves
+    set_sub(&mut env, "BBB", 2).unwrap();
+    add_market_with(&mut env, on("CCC", 1)).unwrap();
+    let cfg = env.svm.get_account(&pda(&[b"config"])).unwrap();
+    let cfg = Config::try_deserialize(&mut cfg.data.as_slice()).unwrap();
+    assert_eq!(cfg.market_count, 4);
+    assert_eq!(cfg.hedge_books[..4], [book, book, cfg.hedge_books[2], book]);
+    assert_eq!(cfg.hedge_subs[..4], [0, 2, 0, 1]);
+    // keeping the sub is not a move
+    set_sub(&mut env, "AAA", 0).unwrap();
 }

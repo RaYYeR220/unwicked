@@ -25,6 +25,8 @@
 //! is the P&L of the market's recorded hedge (`Market.hedge_base_lots`) on
 //! an up move of `gap_bps`; the market contributes `max(loss_up, loss_down,
 //! 0)` and the vault's `stress_loss_usdc` is the sum over markets.
+//! `hedge_base_lots` is what `hedge` or `sync_hedge` last read from Phoenix,
+//! not a live read: the keeper must call `sync_hedge` regularly (`ix::hedge`).
 //!
 //! `refresh_nav` accounts after the named ones (`remaining_accounts`):
 //! 1. every registered market, in Config order;
@@ -436,7 +438,7 @@ pub fn handle_withdraw(ctx: Context<Withdraw>, shares: u64, min_usdc: u64) -> Re
 #[derive(Accounts)]
 pub struct RefreshNav<'info> {
     #[account(seeds = [CONFIG_SEED], bump = config.bump)]
-    pub config: Account<'info, Config>,
+    pub config: Box<Account<'info, Config>>,
     #[account(mut, seeds = [VAULT_SEED], bump = vault.bump)]
     pub vault: Account<'info, Vault>,
     #[account(address = vault.usdc)]

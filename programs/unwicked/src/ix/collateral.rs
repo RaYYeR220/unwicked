@@ -16,8 +16,9 @@
 //!   and `vault.pending_phoenix_withdraw_usdc` grows by `amount`.
 //!
 //! The pending amount never exceeds what Phoenix's withdraw queue holds for
-//! all traders (`total_queued_amount`): Phoenix drops a queued request when
-//! the same trader withdraws again, and a request it drops never arrives.
+//! all traders (`total_queued_amount`), and a withdrawal that arrives resets
+//! it to 0: Phoenix drops a trader's queued requests when the same trader
+//! withdraws again, and a request it drops never arrives.
 //!
 //! `sweep_collateral` (permissionless): unwraps whatever Phoenix collateral
 //! the hedger's collateral account holds (a queued withdrawal Phoenix paid
@@ -219,15 +220,19 @@ pub fn handle_move_collateral<'info>(
 
     let v = &mut ctx.accounts.vault;
     if !to_phoenix {
-        // collateral that sat in the account before this withdrawal was an
-        // earlier (queued) one, now home
-        let earlier = unwrapped.saturating_sub(arrived);
-        v.pending_phoenix_withdraw_usdc = v.pending_phoenix_withdraw_usdc.saturating_sub(earlier);
-        if arrived == 0 {
-            v.pending_phoenix_withdraw_usdc =
-                v.pending_phoenix_withdraw_usdc.saturating_add(amount);
+        v.pending_phoenix_withdraw_usdc = if arrived > 0 {
+            // Phoenix drops the trader's earlier queued requests when a
+            // later withdrawal goes through
+            0
+        } else {
+            // collateral that sat in the account before this withdrawal was
+            // an earlier (queued) one, now home
+            let earlier = unwrapped.saturating_sub(arrived);
+            v.pending_phoenix_withdraw_usdc
+                .saturating_sub(earlier)
+                .saturating_add(amount)
         }
-        v.pending_phoenix_withdraw_usdc = v.pending_phoenix_withdraw_usdc.min(queued);
+        .min(queued);
     }
     emit!(CollateralMoved {
         amount,

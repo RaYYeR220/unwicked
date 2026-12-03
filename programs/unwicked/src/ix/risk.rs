@@ -72,7 +72,7 @@ pub fn handle_set_risk_params(
 pub struct SetRiskParams<'info> {
     pub signer: Signer<'info>,
     #[account(seeds = [CONFIG_SEED], bump = config.bump)]
-    pub config: Account<'info, Config>,
+    pub config: Box<Account<'info, Config>>,
     #[account(mut, seeds = [MARKET_SEED, market.symbol.as_ref()], bump = market.bump)]
     pub market: Account<'info, Market>,
 }

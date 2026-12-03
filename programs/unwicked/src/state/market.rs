@@ -38,4 +38,8 @@ pub struct Market {
     /// `Pubkey::default()` means empty slot.
     pub live_series: [Pubkey; MAX_LIVE_SERIES],
     pub bump: u8,
+    /// Slot of the last order `hedge` placed (only `hedge` writes it): one
+    /// hedge order per market per slot. Kept last so the earlier field
+    /// offsets stay put.
+    pub last_order_slot: u64,
 }
