@@ -549,7 +549,7 @@ fn no_settlement_with_two_samples() {
         .live_series
         .contains(&series_pda("SOL", w.e)));
 
-    // the window keeps taking samples until someone finalizes
+    // after the window a late sample still counts while short of three
     let late = w.e + 10 * SETTLE_WINDOW_SECS + 1;
     sample_at(&mut w, 10 * SETTLE_WINDOW_SECS + 1, 153.0);
     ok(finalize(&mut w), "finalize");
@@ -755,6 +755,65 @@ fn settlement_averages_samples() {
     let want = payoff(Side::Long, strike(&w, -20), settle, qty);
     assert_eq!(event::<Settled>(&fin).total_payout, want);
     let usdc0 = token_amount(&w.env, &w.buyer.usdc);
+    ok(redeem(&mut w, -20, Side::Long, qty), "redeem");
+    assert_eq!(token_amount(&w.env, &w.buyer.usdc), usdc0 + want);
+}
+
+#[test]
+fn late_sample_refused_once_enough() {
+    let mut w = world();
+    init_mint(&mut w.env, w.e, -20, Side::Long);
+    let qty = 2 * UNIT;
+    buy_ok(&mut w, -20, Side::Long, qty);
+    let mut marks = [0u128; 3];
+    for (i, p) in [158.0, 159.0, 160.0].into_iter().enumerate() {
+        marks[i] = sample_at(&mut w, i as i64 * SETTLE_MIN_SAMPLE_GAP_SECS, p).0;
+    }
+    // the window has closed: a fourth sample at a juicy print is refused
+    set_now(&mut w.env, w.e + SETTLE_WINDOW_SECS);
+    w.env.ctx.move_market_price_usd("SOL", 175.0);
+    expect_code(sample(&mut w), UnwickedError::SampleTooSoon);
+    set_now(&mut w.env, w.e + 10 * SETTLE_WINDOW_SECS);
+    expect_code(sample(&mut w), UnwickedError::SampleTooSoon);
+    let s = series(&w.env, "SOL", w.e);
+    assert_eq!((s.sample_count, s.samples_sum), (3, marks.iter().sum()));
+    // finalize settles on the three
+    let fin = ok(finalize(&mut w), "finalize");
+    let settle = marks.iter().sum::<u128>() / 3;
+    let ev: Settled = event(&fin);
+    assert_eq!((ev.settle_price, ev.samples), (settle, 3));
+    let want = payoff(Side::Long, strike(&w, -20), settle, qty);
+    assert_eq!(ev.total_payout, want);
+}
+
+#[test]
+fn late_samples_allowed_until_three() {
+    let mut w = world();
+    init_mint(&mut w.env, w.e, -20, Side::Long);
+    let qty = UNIT;
+    buy_ok(&mut w, -20, Side::Long, qty);
+    // the keeper was down for the whole window
+    set_now(&mut w.env, w.e + SETTLE_WINDOW_SECS + 100);
+    expect_code(finalize(&mut w), UnwickedError::NotEnoughSamples);
+    let late = SETTLE_WINDOW_SECS + 100;
+    let gap = SETTLE_MIN_SAMPLE_GAP_SECS;
+    let m1 = sample_at(&mut w, late, 154.0).0;
+    // the gap still applies after the window
+    set_now(&mut w.env, w.e + late + gap - 1);
+    expect_code(sample(&mut w), UnwickedError::SampleTooSoon);
+    let m2 = sample_at(&mut w, late + gap, 155.0).0;
+    expect_code(finalize(&mut w), UnwickedError::NotEnoughSamples);
+    let m3 = sample_at(&mut w, late + 2 * gap, 156.0).0;
+    // three: no more
+    set_now(&mut w.env, w.e + late + 3 * gap);
+    expect_code(sample(&mut w), UnwickedError::SampleTooSoon);
+    let fin = ok(finalize(&mut w), "finalize");
+    let settle = (m1 + m2 + m3) / 3;
+    let ev: Settled = event(&fin);
+    assert_eq!((ev.settle_price, ev.samples), (settle, 3));
+    let usdc0 = token_amount(&w.env, &w.buyer.usdc);
+    let want = payoff(Side::Long, strike(&w, -20), settle, qty);
+    assert!(want > 0);
     ok(redeem(&mut w, -20, Side::Long, qty), "redeem");
     assert_eq!(token_amount(&w.env, &w.buyer.usdc), usdc0 + want);
 }

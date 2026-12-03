@@ -10,18 +10,24 @@
 //!  3. a fresh mark, else `MarkStale`;
 //!  4. the first sample, or at least `SETTLE_MIN_SAMPLE_GAP_SECS` after the
 //!     last one, else `SampleTooSoon`;
+//!  5. inside the window (`now < expiry_ts + SETTLE_WINDOW_SECS`), or fewer
+//!     than `SETTLE_MIN_SAMPLES` samples so far, else `SampleTooSoon`;
 //!
 //! then adds the mark to `samples_sum`, counts it, stamps `last_sample_ts`
-//! and sets the status to settling. Samples are taken any time after the
-//! expiry until the series is finalized: if the keeper was down, the window
-//! just extends. A series takes at most 255 samples (`MathOverflow` after,
-//! when finalize has long been open).
+//! and sets the status to settling. Inside the window any number of samples
+//! count (20 s apart: at most 16). Once it has closed, sampling only goes on
+//! while the series is short of `SETTLE_MIN_SAMPLES` (the keeper was down),
+//! still 20 s apart: nobody can wait past the window for a print they like
+//! and add it to samples that already settle the series. `SampleTooSoon` is
+//! the closest frozen code for that refusal ("too soon to take more, it is
+//! time to finalize"); the error list is a public contract and stays as is.
 //!
 //! `finalize_settlement` (permissionless):
 //! - not settled, else `AlreadySettled`;
 //! - `now >= expiry_ts + SETTLE_WINDOW_SECS` and at least
 //!   `SETTLE_MIN_SAMPLES` samples, else `NotEnoughSamples`; it settles on
-//!   the samples recorded so far, nothing else;
+//!   the samples recorded, nothing else (those in the window, plus the late
+//!   ones that brought a short series up to `SETTLE_MIN_SAMPLES`);
 //! - `settle_price = floor(samples_sum / sample_count)`;
 //! - total payout = sum over the used strike slots of
 //!   `payoff_usdc(Long, K, settle, long_qty) + payoff_usdc(Short, K, settle,
@@ -106,11 +112,16 @@ pub fn check_sample_window(series: &Series, now: i64) -> Result<()> {
     Ok(())
 }
 
-/// `record_sample` check 4 and the sample itself.
+/// `record_sample` checks 4-5 and the sample itself.
 pub fn apply_sample(series: &mut Series, mark_fp: u128, now: i64) -> Result<()> {
     require!(
         series.sample_count == 0
             || now.saturating_sub(series.last_sample_ts) >= SETTLE_MIN_SAMPLE_GAP_SECS,
+        UnwickedError::SampleTooSoon
+    );
+    require!(
+        now < series.expiry_ts.saturating_add(SETTLE_WINDOW_SECS)
+            || series.sample_count < SETTLE_MIN_SAMPLES,
         UnwickedError::SampleTooSoon
     );
     let sum = series
@@ -579,7 +590,7 @@ mod tests {
         assert_eq!((s.sample_count, s.samples_sum), (1, 150 * FP));
         apply_sample(&mut s, 151 * FP, EXPIRY + gap).unwrap();
         assert_eq!((s.sample_count, s.samples_sum), (2, 301 * FP));
-        // long after the window: still accepted until someone finalizes
+        // long after the window: accepted while short of three samples
         apply_sample(&mut s, 152 * FP, EXPIRY + 100 * SETTLE_WINDOW_SECS).unwrap();
         assert_eq!(s.sample_count, 3);
         s.status = STATUS_SETTLED;
@@ -591,17 +602,56 @@ mod tests {
 
     #[test]
     fn sample_count_saturates_with_an_error() {
+        // unreachable in practice (the window holds ~16 samples), still checked
         let mut s = series();
         s.sample_count = u8::MAX;
         s.last_sample_ts = EXPIRY;
+        let now = EXPIRY + SETTLE_MIN_SAMPLE_GAP_SECS;
         assert_eq!(
-            code(apply_sample(&mut s, FP, EXPIRY + 1_000)),
+            code(apply_sample(&mut s, FP, now)),
             ours(UnwickedError::MathOverflow)
         );
-        // the refused sample changed nothing, and finalize is open by then
+        // the refused sample changed nothing
         assert_eq!((s.sample_count, s.last_sample_ts), (u8::MAX, EXPIRY));
         let st = quote_settlement(&s, EXPIRY + SETTLE_WINDOW_SECS).unwrap();
         assert_eq!(st.settle_price, s.samples_sum / u8::MAX as u128);
+    }
+
+    /// Inside the window: any number of samples, 20 s apart. Once it has
+    /// closed: only until there are `SETTLE_MIN_SAMPLES`, still 20 s apart.
+    #[test]
+    fn late_sampling_closes_at_three() {
+        let close = EXPIRY + SETTLE_WINDOW_SECS;
+        // three in the window, a fourth just before it closes is fine
+        let mut s = sampled([150 * FP, 151 * FP, 152 * FP]);
+        let mut inside = s.clone();
+        apply_sample(&mut inside, 153 * FP, close - 1).unwrap();
+        assert_eq!(inside.sample_count, 4);
+        // at the close and after: refused, nothing changes
+        for now in [close, close + 1, close + 10 * SETTLE_WINDOW_SECS] {
+            assert_eq!(
+                code(apply_sample(&mut s, 200 * FP, now)),
+                ours(UnwickedError::SampleTooSoon),
+                "now {now}"
+            );
+        }
+        assert_eq!((s.sample_count, s.samples_sum), (3, 453 * FP));
+        // the keeper was down: late samples until three, gap still applies
+        let mut late = series();
+        apply_sample(&mut late, 150 * FP, close + 5).unwrap();
+        assert_eq!(
+            code(apply_sample(&mut late, 150 * FP, close + 24)),
+            ours(UnwickedError::SampleTooSoon)
+        );
+        apply_sample(&mut late, 151 * FP, close + 25).unwrap();
+        apply_sample(&mut late, 152 * FP, close + 45).unwrap();
+        assert_eq!(late.sample_count, 3);
+        assert_eq!(
+            code(apply_sample(&mut late, 153 * FP, close + 65)),
+            ours(UnwickedError::SampleTooSoon)
+        );
+        let st = quote_settlement(&late, close + 65).unwrap();
+        assert_eq!(st.settle_price, 151 * FP);
     }
 
     #[test]
