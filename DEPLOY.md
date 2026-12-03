@@ -1,0 +1,228 @@
+# Launching Unwicked on mainnet
+
+This is the operator runbook. It takes you from an empty deployer wallet to a live vault, ten markets and a running keeper. Every step is a command; the three scripts that touch the chain default to a dry run and send nothing until you add `--send --yes`.
+
+```
+fund  ->  register hedger  ->  build  ->  deploy  ->  init  ->  keeper  ->  web  ->  verify
+```
+
+## What goes where
+
+| Thing | Value |
+| - | - |
+| Program ID | `uWeaZE11ceKe4bGXEYf8iLDVEWLQsczn3U7mHA7LKyG` |
+| Program keypair | `~/.config/solana/unwicked/program-unwicked.json` |
+| Deployer / admin / upgrade authority | `4jT49J3RBwYCAQCCaLPDLZGW7xt21CiaY83giuvfuFgT`, `~/.config/solana/unwicked/deployer.json` |
+| Hedger PDA (Phoenix trader authority) | `FifMA3hxCWRdKY1geJkWgEEN1EV54RQXQ9EDQ2JTPe6A` |
+| Keeper wallet | `~/.config/solana/unwicked/keeper.json` (you create it) |
+| Risk authority | `~/.config/solana/unwicked/risk-authority.json` (you create it) |
+| Demo wallet | `~/.config/solana/unwicked/demo.json` (`init:mainnet` creates it) |
+
+Keys stay in `~/.config/solana/unwicked/`. The scripts take paths from flags or env and never print a secret key. Do not paste a keypair anywhere.
+
+Create the two missing keys once, and note their public addresses:
+
+```sh
+solana-keygen new --no-bip39-passphrase -o ~/.config/solana/unwicked/keeper.json
+solana-keygen new --no-bip39-passphrase -o ~/.config/solana/unwicked/risk-authority.json
+export KEEPER_PUBKEY=$(solana-keygen pubkey ~/.config/solana/unwicked/keeper.json)
+export RISK_AUTHORITY_PUBKEY=$(solana-keygen pubkey ~/.config/solana/unwicked/risk-authority.json)
+```
+
+Install once: `pnpm install`, then `pnpm --filter @unwicked/sdk build` (the scripts and keeper read the SDK's `dist`).
+
+## Funding
+
+Send both to the deployer, `4jT49J3R...vuFgT`. Numbers come from mainnet's `getMinimumBalanceForRentExemption` (5,080 lamports per byte plus the 128-byte header) and the size of `target/deploy/unwicked.so` (1,070,520 bytes today). Re-run the arithmetic after a rebuild: `solana rent` reads whatever cluster your CLI points at (devnet by default here), so use `--url https://api.mainnet-beta.solana.com` or ask `pnpm init:mainnet`, which prints its own estimate.
+
+**SOL**
+
+| Item | SOL |
+| - | - |
+| Program data account, `--max-len 1200000` (permanent) | 6.097 |
+| Upload buffer, same size as the binary (refunded when the deploy finishes) | 5.439 |
+| Program account | 0.001 |
+| **Peak during `solana program deploy`** | **11.54** |
+| Init: Config, Vault, 10 markets, 20 series, token accounts, Phoenix trader accounts, lookup table, demo SOL, fees | 0.21 (0.25 with buffer) |
+| **Have in the wallet before you start** | **about 12.0** |
+| Left locked after the deploy refund | about 6.35 |
+
+`--max-len 1200000` leaves about 12% room for a bigger upgrade. Without it the data account is exactly the binary's size (5.439 SOL, peak 10.88 SOL) and any larger build needs `solana program extend`. Your call; the table above assumes the headroom.
+
+The keeper wallet also needs SOL to run. With 20 live series it sends about 60 transactions a minute, roughly 0.4 SOL a day at the base fee (an estimate; priority fees are extra). Put 5 SOL on it for the first two weeks and watch `/health`.
+
+**USDC** (mainnet USDC, `EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v`, in the deployer's associated token account)
+
+| Item | USDC |
+| - | - |
+| Vault seed | 150 |
+| of which moved to Phoenix cross margin | 100 |
+| of which moved to each isolated subaccount (GOLD, WTIOIL) | 10 + 10 |
+| stays in the vault as idle reserve | 30 |
+| Demo wallet (the smoke trade is $2) | 5 |
+| **Total** | **155** |
+
+These are starting amounts for a small vault, not a rule. Pass your own with `--seed-usdc`, `--collateral-usdc`, `--isolated-usdc`, `--demo-usdc`. The script refuses a seed smaller than collateral plus isolated.
+
+## Launch parameters
+
+Ten markets. Phoenix's market address, asset id, tick size and lot size are fetched from Phoenix at run time and cross-checked against the snapshot in `scripts/data/phoenix-launch-markets.json`; any drift stops the run before `add_market`.
+
+| Symbol | Offered max leverage | Strike spacing | Stress gap | Phoenix subaccount | Sigma bounds (start) |
+| - | - | - | - | - | - |
+| BTC | 20x | 50 bps | 1500 bps | cross | 30-150% (55%) |
+| ETH | 20x | 50 | 1500 | cross | 35-180% (70%) |
+| SOL | 20x | 50 | 1500 | cross | 45-200% (85%) |
+| NVDA | 10x | 50 | 1200 | cross | 25-150% (50%) |
+| TSLA | 10x | 50 | 1200 | cross | 30-180% (65%) |
+| SPY | 10x | 25 | 800 | cross | 8-60% (18%) |
+| QQQ | 10x | 25 | 800 | cross | 10-70% (22%) |
+| GOLD | 10x | 25 | 800 | isolated 1 | 10-80% (25%) |
+| WTIOIL | 10x | 50 | 1200 | isolated 2 | 15-90% (35%) |
+| EURUSD | 20x | 10 | 400 | cross | 3-25% (7%) |
+
+Same on every market: spread 2000 bps of time value, minimum fee 5 bps, hedge slippage band 30 bps. Config: stress cap 3000 bps, freshness windows 50 / 150 / 150 slots, params stale after 10,800 s.
+
+Launch caps, chosen for a small vault:
+
+- **Max open notional: $5,000 per market.** A ceiling on what can be sold in one market while the vault is small. Raise it with `update_market` as the vault grows.
+- **Hedge band: $25.** The hedge trades only when the delta gap is worth at least $25 at the mark.
+- **Max hedge step: $1,000 of notional per order**, converted to Phoenix lots at the live mark when the market is added (BTC about 190 lots of 0.0001, SOL about 1,500 lots of 0.01). One order per market per slot, so a full $5,000 hedge takes five orders, a few seconds.
+
+Sigma bounds are launch assumptions, not measurements. The keeper clamps every push to them and moves sigma at most 25% per update; widen them with `update_market` if a market sits on a bound.
+
+## 1. Register the hedger on Phoenix
+
+The vault trades through a Phoenix trader account owned by the hedger PDA. Phoenix builds the registration instructions and co-signs as onboarder; you sign as fee payer. This needs only the deployer and does not depend on the program, so you can do it first.
+
+```sh
+pnpm register:hedger                 # dry run: asks Phoenix to build, creates nothing, prints the accounts and rent
+pnpm register:hedger --send --yes    # signs with the deployer, Phoenix submits, then confirms the account on chain
+```
+
+It creates one account, `HoQZrTxPQprVxwDoH3wcMuWXue5uUc2AjoVAUjMTq3hR` (the hedger's cross account, 128 positions), about 0.028 SOL. It confirms the account is owned by Phoenix, belongs to the hedger, and carries the place-market, deposit and withdraw capabilities. Pass `--rpc <url>` (or `RPC_URL`) for a paid endpoint.
+
+If Phoenix refuses (geo or policy), the script prints the response body verbatim and exits 2 without creating anything. Keep that text. The alternative is Phoenix's builder onboarding (Flight): it needs a registered builder key and consumes one of the builder's onboarding slots, so ask Phoenix on Discord before relying on it. Do not continue to init without a registered hedger.
+
+## 2. Build
+
+Before building, set the metadata host. The position-token metadata URL is compiled into the program (`METADATA_URI_BASE` in `programs/unwicked/src/constants.rs`, currently `https://unwicked.app/api/meta/`). **Set `METADATA_URI_BASE` to the production web origin before building.** It cannot be changed without an upgrade, and every position mint stores it.
+
+```sh
+pnpm build:program        # anchor build --tools-version v1.52 --arch v0
+ls -l target/deploy/unwicked.so
+sha256sum target/deploy/unwicked.so
+```
+
+Build from a clean checkout of the commit you are launching, without the `localnet-debug` feature (it is off by default; do not pass `--features`). Write down the commit and the hash.
+
+Verifiable build: `solana-verify build` builds in its own container with its own toolchain. This program needs platform-tools v1.52 with `--arch v0`; use `solana-verify` only if its image can be pinned to that, otherwise the hash will not match your local build and it proves nothing. The hash of record is the one you computed from the binary you deploy. `pnpm verify:onchain --program-hash <sha256>` compares it with the on-chain executable (trailing zero padding stripped, the same way `solana-verify get-program-hash` does).
+
+## 3. Deploy
+
+Use a paid RPC and a priority fee; the public endpoint drops write transactions.
+
+```sh
+solana program deploy target/deploy/unwicked.so \
+  --url "$RPC_URL" --use-rpc \
+  --keypair ~/.config/solana/unwicked/deployer.json \
+  --program-id ~/.config/solana/unwicked/program-unwicked.json \
+  --upgrade-authority ~/.config/solana/unwicked/deployer.json \
+  --max-len 1200000 \
+  --with-compute-unit-price 20000
+```
+
+If it fails part-way, the CLI prints the buffer address. Resume with the same command plus `--buffer <address>`; do not start a second upload. When it finishes:
+
+```sh
+solana program show uWeaZE11ceKe4bGXEYf8iLDVEWLQsczn3U7mHA7LKyG --url "$RPC_URL"
+```
+
+The upgrade authority must read `4jT49J3R...vuFgT`: `init_config` only accepts it.
+
+**Upgrade authority policy.** The deployer keeps it through launch and judging, so a bad finding can be fixed with an upgrade. After that, move it off the hot key to a multisig or hardware key:
+
+```sh
+solana program set-upgrade-authority uWeaZE11ceKe4bGXEYf8iLDVEWLQsczn3U7mHA7LKyG \
+  --new-upgrade-authority <MULTISIG_OR_COLD_PUBKEY> --keypair ~/.config/solana/unwicked/deployer.json --url "$RPC_URL"
+```
+
+Going immutable (`--final`) is irreversible and removes the ability to patch the program; do it only as a deliberate decision once the program has been reviewed. The deployer is also the Config admin, which is a separate role from the upgrade authority.
+
+## 4. Init
+
+Dry run first. It reads the chain, prints what is done, what is left and what is blocked, builds the instructions it can, simulates the next step and writes a record to `scripts/out/` (gitignored).
+
+```sh
+export RPC_URL=<paid endpoint>
+pnpm init:mainnet --seed-usdc 150 --collateral-usdc 100 --isolated-usdc 10 --demo-sol 0.05 --demo-usdc 5
+```
+
+Send, once the plan reads as you expect:
+
+```sh
+pnpm init:mainnet --send --yes --seed-usdc 150 --collateral-usdc 100 --isolated-usdc 10 --demo-sol 0.05 --demo-usdc 5
+```
+
+What it does, in order, each step skipped if the chain already shows it done:
+
+1. `init_config` with the deployer as admin, `KEEPER_PUBKEY` as keeper and `RISK_AUTHORITY_PUBKEY` as risk authority.
+2. `init_vault`: vault, vault USDC account and the Token-2022 share mint. This also stores the hedger bump, so `init_hedger` has nothing left to do and is reported as done.
+3. Seed deposit from the deployer.
+4. `move_collateral` of the cross amount to Phoenix.
+5. `add_market` for each of the ten markets.
+6. `move_collateral` to isolated subaccounts 1 (GOLD) and 2 (WTIOIL), which creates them.
+7. The first `set_risk_params` per market, computed with the keeper's own oracle code (30 days of hourly Phoenix candles, Deribit IV for BTC, ETH and SOL). If an input is missing the market keeps its starting params and the keeper takes over on its first cycle.
+8. The first daily and the first weekly series per market.
+9. The address lookup table, owned by the keeper wallet so the keeper can extend it, filled with every address `refresh_nav` needs.
+10. The demo wallet: creates `demo.json` if absent (mode 600), then funds its SOL and USDC.
+
+The seed deposit runs before the markets on purpose: the deposit transaction carries `refresh_nav`, which needs the isolated Phoenix subaccounts once any market uses one, and those do not exist until step 6.
+
+It refuses to send while any step is blocked (missing flag, hedger not registered, program not deployed, Phoenix identity mismatch) or the wallet is short. A failed step stops the run; fix the cause and re-run the same command. The state checks are exact except one: whether the cross collateral already moved is judged from the Phoenix trader header and the vault's USDC balance. Do not re-run `init:mainnet --send` after the keeper has started trading unless you pass `--only` for a single step.
+
+The record `scripts/out/deploy-<timestamp>.json` holds every address, every signature and an explorer link per transaction. `scripts/out/latest.json` remembers the lookup table address.
+
+## 5. Keeper
+
+On the always-on host:
+
+```sh
+pnpm install && pnpm --filter @unwicked/sdk build
+export KEEPER_RPC_URL=<paid endpoint>
+export KEEPER_KEYPAIR_PATH=~/.config/solana/unwicked/keeper.json
+export RISK_AUTHORITY_KEYPAIR_PATH=~/.config/solana/unwicked/risk-authority.json
+export DEMO_KEYPAIR_PATH=~/.config/solana/unwicked/demo.json
+export LOOKUP_TABLE_ADDRESS=<from the deploy record>
+export CORS_ORIGINS=<production web origin>
+export TRUSTED_IP_HEADER=<your edge's client-IP header>     # or TRUST_PROXY=1; see services/keeper/README.md
+DRY_RUN=1 pnpm --filter @unwicked/keeper start                # watch one full cycle: nothing is sent
+pnpm --filter @unwicked/keeper start
+```
+
+Check `GET /health` (every job green) and `GET /oracle` (a push or a clear skip reason per market). The full environment list is in `services/keeper/README.md`.
+
+## 6. Web
+
+Point the web app at the cluster and the keeper API: the program ID above, the RPC endpoint, the keeper's public API URL and the lookup table address from the deploy record. The web origin must be the same one compiled into `METADATA_URI_BASE`, because position tokens link to `<origin>/api/meta/<mint>`.
+
+## 7. Verify
+
+Read-only; works against any cluster. It prints PASS, FAIL or SKIP per line and exits non-zero on any FAIL.
+
+```sh
+pnpm verify:onchain --rpc "$RPC_URL" \
+  --program-hash <sha256 of the deployed binary> \
+  --keeper "$KEEPER_PUBKEY" --risk-authority "$RISK_AUTHORITY_PUBKEY" \
+  --deploy-file scripts/out/deploy-<timestamp>.json
+```
+
+It checks the program account, its upgrade authority and executable hash; Config (admin, keeper, risk authority, paused false, defaults, ten markets); each market's parameters against the launch table and against Phoenix's live identity; risk params fresh; the vault, share mint and seed; the hedger's Phoenix trader account and its capabilities; the isolated subaccounts; at least one live open series per market; and that every signature in the deploy record exists and succeeded. Run it again after the keeper has been up a few minutes: params and series keep rolling.
+
+Before deploy, `pnpm verify:onchain --expect-undeployed` passes if the program is absent (and says so), and fails if it is already there.
+
+## Not scripted
+
+- The mainnet smoke trade (one $2 buy on SOL from the demo wallet, `update_series`, `hedge`, check the Phoenix position, close). Do it from the web app or the SDK, and add the signatures to your launch notes.
+- Pausing (`set_paused`) and `update_market` are program instructions with no CLI wrapper here.
+- Rotating the keeper or risk authority, which the program does not expose after `init_config`.

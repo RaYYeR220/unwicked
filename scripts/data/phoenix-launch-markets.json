@@ -1,0 +1,145 @@
+{
+  "snapshotOf": "GET https://perp-api.phoenix.trade/v1/view/exchange/markets, saved 2026-12-01 during recon",
+  "markets": [
+    {
+      "symbol": "BTC",
+      "assetId": 1,
+      "marketPubkey": "AXFz1MuzMUBHi5UKJuK3FDCQ73o3rSzubGU2mPr4LLU7",
+      "tickSize": 100,
+      "baseLotsDecimals": 4,
+      "isolatedOnly": false,
+      "marketStatus": "active",
+      "leverageTiers": [
+        {
+          "maxLeverage": 40
+        }
+      ]
+    },
+    {
+      "symbol": "ETH",
+      "assetId": 2,
+      "marketPubkey": "9u7aqptdRFbsnnoHtjK13E5JkeM14EW5fAKTRPidVF88",
+      "tickSize": 100,
+      "baseLotsDecimals": 3,
+      "isolatedOnly": false,
+      "marketStatus": "active",
+      "leverageTiers": [
+        {
+          "maxLeverage": 25
+        }
+      ]
+    },
+    {
+      "symbol": "SOL",
+      "assetId": 0,
+      "marketPubkey": "71Si24E4uc3oCaPbPZTozC1ptSNNqygjjebxSmErSsC2",
+      "tickSize": 100,
+      "baseLotsDecimals": 2,
+      "isolatedOnly": false,
+      "marketStatus": "active",
+      "leverageTiers": [
+        {
+          "maxLeverage": 25
+        }
+      ]
+    },
+    {
+      "symbol": "NVDA",
+      "assetId": 39,
+      "marketPubkey": "AzySnZQCNjkQMtm5ZDd2FjKYTjBoNb5Bv5Dsm3WyRkbj",
+      "tickSize": 10,
+      "baseLotsDecimals": 3,
+      "isolatedOnly": false,
+      "marketStatus": "active",
+      "leverageTiers": [
+        {
+          "maxLeverage": 20
+        }
+      ]
+    },
+    {
+      "symbol": "TSLA",
+      "assetId": 42,
+      "marketPubkey": "9ZKCwuQDRYkxoMhwk8aiKfYmUYfymdtnYhprf995JmD2",
+      "tickSize": 10,
+      "baseLotsDecimals": 3,
+      "isolatedOnly": false,
+      "marketStatus": "active",
+      "leverageTiers": [
+        {
+          "maxLeverage": 20
+        }
+      ]
+    },
+    {
+      "symbol": "SPY",
+      "assetId": 78,
+      "marketPubkey": "FbkK74mnwf51gyccTJxDLWQNw9yN3Ff8jsUXUCEw4LPZ",
+      "tickSize": 10,
+      "baseLotsDecimals": 3,
+      "isolatedOnly": false,
+      "marketStatus": "active",
+      "leverageTiers": [
+        {
+          "maxLeverage": 20
+        }
+      ]
+    },
+    {
+      "symbol": "QQQ",
+      "assetId": 79,
+      "marketPubkey": "95i7EhCz9oW816FkDYjqoFwE1zbZqXuXPqzfWAESAzSm",
+      "tickSize": 10,
+      "baseLotsDecimals": 3,
+      "isolatedOnly": false,
+      "marketStatus": "active",
+      "leverageTiers": [
+        {
+          "maxLeverage": 20
+        }
+      ]
+    },
+    {
+      "symbol": "GOLD",
+      "assetId": 65556,
+      "marketPubkey": "7B7hDscDNBGFpNGypFygoiANCpdM3JR2PY3JbvPvQtmk",
+      "tickSize": 100,
+      "baseLotsDecimals": 3,
+      "isolatedOnly": true,
+      "marketStatus": "active",
+      "leverageTiers": [
+        {
+          "maxLeverage": 25
+        }
+      ]
+    },
+    {
+      "symbol": "WTIOIL",
+      "assetId": 21,
+      "marketPubkey": "aYRsjCr1JEcdPWYeztgRWz8zDTs2mzhQ1hTxNWCmXND",
+      "tickSize": 100,
+      "baseLotsDecimals": 2,
+      "isolatedOnly": true,
+      "marketStatus": "active",
+      "leverageTiers": [
+        {
+          "maxLeverage": 20
+        }
+      ]
+    },
+    {
+      "symbol": "EURUSD",
+      "assetId": 65641,
+      "marketPubkey": "4Wt8wEQ1Th77qQfSjzq81xMTZcqwDpefompfhg7rZHpg",
+      "tickSize": 1,
+      "baseLotsDecimals": 1,
+      "isolatedOnly": false,
+      "marketStatus": "active",
+      "leverageTiers": [
+        {
+          "maxLeverage": 100
+        }
+      ]
+    }
+  ]
+}
