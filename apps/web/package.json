@@ -1,5 +1,42 @@
 {
   "name": "@unwicked/web",
   "version": "0.1.0",
-  "private": true
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "sdk": "pnpm --filter @unwicked/sdk build",
+    "dev": "pnpm sdk && next dev",
+    "dev:fixture": "pnpm sdk && cross-env NEXT_PUBLIC_FIXTURE=1 next dev",
+    "build": "pnpm sdk && next build",
+    "start": "next start",
+    "typecheck": "tsc --noEmit",
+    "test:e2e": "playwright test"
+  },
+  "dependencies": {
+    "@solana-mobile/wallet-standard-mobile": "0.7.1",
+    "@solana/kit": "^8.6.0",
+    "@solana/react": "8.6.0",
+    "@solana/wallet-standard-features": "^1.5.0",
+    "@unwicked/sdk": "workspace:*",
+    "@wallet-standard/base": "^1.1.1",
+    "@wallet-standard/features": "^1.1.1",
+    "@wallet-standard/react": "^1.0.3",
+    "@wallet-standard/wallet": "^1.1.1",
+    "geist": "1.9.2",
+    "next": "16.5.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "swr": "2.5.1"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.65.2",
+    "@types/node": "^24.0.0",
+    "@types/react": "^19.2.0",
+    "@types/react-dom": "^19.2.0",
+    "cross-env": "^10.0.0",
+    "typescript": "^5.9.0"
+  },
+  "engines": {
+    "node": ">=22.18"
+  }
 }

@@ -1,0 +1,104 @@
+import type { KVault } from "../../lib/keeper";
+import { connectPreviewWallet, expect, test } from "./helpers";
+
+test("proof_lists_refusals", async ({ page, request }) => {
+  const vault = (await (await request.get("/fixture/vault")).json()) as KVault;
+  const total = vault.refusals.reduce((a, r) => a + r.count, 0);
+  expect(total).toBeGreaterThan(0);
+
+  await page.goto("/proof");
+  const groups = page.getByTestId("refusal-group");
+  await expect(groups).toHaveCount(vault.refusals.length);
+  await expect(page.getByText(`${total} failed transactions`)).toBeVisible();
+
+  const top = vault.refusals[0]!;
+  const first = groups.first();
+  await expect(first).toContainText(top.errorName);
+  await expect(first).toContainText(String(top.count));
+  await expect(first.getByRole("link").first()).toHaveAttribute("href", /\/tx\/[1-9A-HJ-NP-Za-km-z]{60,}/);
+  // the plain-words meaning sits next to each error name
+  await expect(page.getByTestId("refusal-scoreboard")).toContainText("That leverage is outside what this series offers.");
+
+  await expect(page.getByTestId("proof-hedges").getByRole("listitem").first()).toBeVisible();
+  await expect(page.getByTestId("proof-settlements")).toContainText("settled at");
+  await expect(page.getByTestId("oracle-table").getByRole("row")).toHaveCount(11);
+  await expect(page.getByRole("link", { name: "uWeaZE11ceKe4bGXEYf8iLDVEWLQsczn3U7mHA7LKyG" })).toBeVisible();
+});
+
+test("positions_shows_countdown_and_close", async ({ page }) => {
+  await page.goto("/positions");
+  await connectPreviewWallet(page);
+  const cards = page.getByTestId("position-card");
+  await expect(cards.first()).toBeVisible();
+
+  const open = cards.filter({ has: page.getByTestId("close-button") }).first();
+  const settles = open.getByTestId("position-settles");
+  await expect(settles).toContainText(/in \d+[dhm]/);
+  const before = (await settles.textContent()) ?? "";
+  // under a day the countdown ticks every second
+  if (!/\d+d /.test(before)) await expect.poll(async () => settles.textContent(), { timeout: 8_000 }).not.toBe(before);
+  await expect(open.getByTestId("position-value")).toContainText(/\$\d/);
+  await expect(open.getByTestId("position-pnl")).toContainText(/[+−]?\$\d/);
+
+  await open.getByTestId("close-button").click();
+  const panel = open.getByTestId("close-panel");
+  await expect(panel).toContainText("Sell the whole position back to the vault");
+  await panel.getByTestId("confirm-close").click();
+  await expect(page.getByTestId("toast").filter({ hasText: "Closed" })).toBeVisible();
+
+  // the settled one offers redeem, not close
+  const settled = cards.filter({ hasText: "Settled" }).first();
+  await expect(settled.getByTestId("redeem-button")).toContainText("Redeem $");
+  await expect(settled.getByTestId("close-button")).toHaveCount(0);
+});
+
+test("roll_builds_and_signs", async ({ page }) => {
+  await page.goto("/positions");
+  await connectPreviewWallet(page);
+  const open = page.getByTestId("position-card").filter({ has: page.getByTestId("roll-button") }).first();
+  await open.getByTestId("roll-button").click();
+  const panel = open.getByTestId("roll-panel");
+  await expect(panel).toContainText("one transaction");
+  await panel.getByRole("button", { name: /^Roll to / }).click();
+  await expect(page.getByTestId("toast").filter({ hasText: "Rolled" })).toBeVisible();
+});
+
+test("vault_warns_when_nav_zero", async ({ page }) => {
+  await page.route("**/fixture/vault", async (route) => {
+    const res = await route.fetch();
+    const body = (await res.json()) as KVault;
+    await route.fulfill({ response: res, json: { ...body, navUsdc: "0" } });
+  });
+  await page.goto("/vault");
+  await expect(page.getByTestId("nav-zero-warning")).toBeVisible();
+  await expect(page.getByTestId("nav-zero-warning")).toContainText("Net asset value is zero");
+  await connectPreviewWallet(page);
+  await expect(page.getByTestId("vault-submit")).toBeDisabled();
+  await expect(page.getByTestId("vault-submit")).toHaveText("Deposits off while NAV is zero");
+  await expect(page.getByTestId("vault-amount")).toBeDisabled();
+});
+
+test("vault_deposit_with_healthy_nav", async ({ page }) => {
+  await page.goto("/vault");
+  await expect(page.getByTestId("nav")).toContainText("$");
+  await expect(page.getByTestId("nav-zero-warning")).toHaveCount(0);
+  await expect(page.getByTestId("exposure-table").getByRole("row")).toHaveCount(11);
+  await expect(page.getByTestId("hedge-feed").getByRole("link").first()).toHaveAttribute("href", /\/tx\//);
+  await connectPreviewWallet(page);
+  await page.getByTestId("vault-amount").fill("250");
+  await expect(page.getByTestId("vault-preview")).toContainText("You receive about");
+  await page.getByTestId("vault-submit").click();
+  await expect(page.getByTestId("toast").filter({ hasText: "Deposited $250.00" })).toBeVisible();
+});
+
+test("every_surface_renders_without_console_errors", async ({ page }) => {
+  for (const path of ["/trade", "/positions", "/vault", "/proof", "/embed"]) {
+    await page.goto(path);
+    await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+    await expect(page.getByTestId("preview-banner")).toBeVisible();
+    await expect(page.getByTestId("status-pill")).toHaveText("Preview data");
+  }
+  expect(await page.locator("html").getAttribute("lang")).toBe("en");
+  await page.goto("/");
+  await expect(page).toHaveURL(/\/trade$/);
+});

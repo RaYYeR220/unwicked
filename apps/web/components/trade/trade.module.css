@@ -1,0 +1,317 @@
+.layout {
+  display: grid;
+  grid-template-columns: 248px minmax(0, 1fr);
+  min-height: calc(100vh - var(--header-h));
+}
+
+/* market rail */
+.rail {
+  padding: var(--s-5) var(--s-5) var(--s-6) 0;
+  border-right: 1px solid var(--hairline);
+}
+.railGroup + .railGroup {
+  margin-top: var(--s-5);
+}
+.railHead {
+  padding: 0 0 6px;
+  color: var(--ink-3);
+  font-size: var(--t-small);
+  font-weight: 400;
+}
+.railRow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto 34px;
+  align-items: baseline;
+  gap: var(--s-2);
+  width: 100%;
+  min-height: 40px;
+  padding: 8px 8px 8px 10px;
+  border: 0;
+  border-top: 1px solid var(--hairline);
+  border-radius: 0;
+  background: transparent;
+  text-align: left;
+}
+.railRow:hover {
+  background: var(--hover);
+}
+.railRow[aria-pressed="true"] {
+  background: var(--selected);
+  box-shadow: inset 2px 0 0 var(--ink);
+}
+.railSym {
+  display: flex;
+  flex-direction: column;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+}
+.railName {
+  color: var(--ink-3);
+  font-size: var(--t-micro);
+  font-weight: 400;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.railMark {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 13px;
+}
+.railLev {
+  color: var(--ink-3);
+  font-family: var(--font-mono);
+  font-size: var(--t-micro);
+  text-align: right;
+}
+
+/* ticket */
+.main {
+  min-width: 0;
+  padding: var(--s-5) 0 var(--s-6) var(--s-6);
+}
+.keeperDown {
+  margin-bottom: var(--s-5);
+}
+.ticket {
+  border-bottom: 1px solid var(--hairline);
+  padding-bottom: var(--s-6);
+}
+.ticketHead {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: var(--s-4);
+  margin-bottom: var(--s-4);
+}
+.ticketTitle h1 {
+  display: flex;
+  flex-direction: column;
+  font-family: var(--font-display);
+  font-size: var(--t-title);
+  font-weight: var(--display-weight);
+  letter-spacing: var(--display-tracking);
+  line-height: 1.05;
+}
+.ticketName {
+  margin-top: 6px;
+  color: var(--ink-3);
+  font-family: var(--font-body);
+  font-size: var(--t-small);
+  font-weight: 400;
+  letter-spacing: 0;
+}
+.ticketMark {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  font-size: var(--t-title);
+  letter-spacing: -0.03em;
+  line-height: 1.05;
+}
+.ticketChange {
+  margin-top: 6px;
+  color: var(--ink-3);
+  font-family: var(--font-mono);
+  font-size: var(--t-small);
+  letter-spacing: 0;
+}
+
+.ticketBody {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(300px, 380px);
+  gap: var(--s-7);
+  margin-top: var(--s-5);
+}
+
+.controls {
+  display: grid;
+  gap: var(--s-5);
+  align-content: start;
+}
+.group {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.hint {
+  margin-top: var(--s-2);
+  color: var(--ink-3);
+  font-size: var(--t-small);
+  max-width: 60ch;
+}
+
+.segmented {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  border: 1px solid var(--hairline-strong);
+  border-radius: var(--radius-s);
+}
+.segmented button {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 54px;
+  padding: 8px 14px;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  font-weight: 500;
+}
+.segmented button + button {
+  border-left: 1px solid var(--hairline-strong);
+}
+.segmented button:hover:not([aria-pressed="true"]) {
+  background: var(--hover);
+}
+.segmented button[aria-pressed="true"] {
+  background: var(--ink);
+  color: var(--ground);
+}
+.segGlyph {
+  font-family: var(--font-mono);
+  font-size: 20px;
+  line-height: 1;
+}
+.segSub {
+  display: block;
+  color: var(--ink-3);
+  font-size: var(--t-micro);
+  font-weight: 400;
+}
+.segmented button[aria-pressed="true"] .segSub {
+  color: color-mix(in srgb, var(--ground) 70%, var(--ink));
+}
+
+/* quote */
+.quote {
+  display: grid;
+  gap: var(--s-3);
+  align-content: start;
+}
+.feeLine {
+  padding: 2px 0 6px 10px;
+  border-left: 1px solid var(--accent);
+  color: var(--ink-2);
+  font-size: 13px;
+}
+.payoff {
+  color: var(--ink-2);
+  font-size: 13px;
+}
+.attest {
+  padding-top: var(--s-3);
+  border-top: 1px solid var(--hairline);
+  font-size: 13px;
+}
+.check {
+  display: grid;
+  grid-template-columns: 18px 1fr;
+  gap: 10px;
+  align-items: start;
+  cursor: pointer;
+  color: var(--ink-2);
+}
+.check input {
+  width: 16px;
+  height: 16px;
+  margin: 1px 0 0;
+  accent-color: var(--accent);
+}
+
+/* try it live */
+.demo {
+  padding: var(--s-5) 0 0;
+}
+.demoHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-5);
+}
+.demoTitle {
+  margin-bottom: 4px;
+  font-size: var(--t-emph);
+  font-weight: 500;
+}
+.demoActions {
+  display: flex;
+  align-items: center;
+  gap: var(--s-4);
+  flex-shrink: 0;
+}
+.demoResult {
+  display: grid;
+  gap: 6px;
+  margin-top: var(--s-4);
+  padding: var(--s-3) var(--s-4);
+  border-left: 1px solid var(--ink);
+  font-size: 13px;
+}
+.demoSig {
+  color: var(--ink-2);
+}
+.demoError {
+  margin-top: var(--s-4);
+  padding: var(--s-3) var(--s-4);
+  border-left: 1px solid var(--ink);
+  background: repeating-linear-gradient(135deg, var(--caution-hatch) 0 1px, transparent 1px 7px);
+  font-size: 13px;
+}
+
+@media (max-width: 1100px) {
+  .ticketBody {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--s-6);
+  }
+}
+
+@media (max-width: 760px) {
+  .layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .rail {
+    display: flex;
+    gap: var(--s-4);
+    overflow-x: auto;
+    padding: var(--s-3) 0;
+    border-right: 0;
+    border-bottom: 1px solid var(--hairline);
+    scrollbar-width: none;
+  }
+  .railGroup + .railGroup {
+    margin-top: 0;
+  }
+  .railGroup ul {
+    display: flex;
+    gap: 6px;
+  }
+  .railHead {
+    display: none;
+  }
+  .railRow {
+    grid-template-columns: auto auto;
+    min-height: 36px;
+    padding: 6px 10px;
+    border: 1px solid var(--hairline-strong);
+    border-radius: var(--radius-s);
+    white-space: nowrap;
+  }
+  .railRow[aria-pressed="true"] {
+    box-shadow: none;
+    background: var(--ink);
+    color: var(--ground);
+  }
+  .railName,
+  .railLev {
+    display: none;
+  }
+  .main {
+    padding: var(--s-4) 0 var(--s-6);
+  }
+  .demoHead {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+}
