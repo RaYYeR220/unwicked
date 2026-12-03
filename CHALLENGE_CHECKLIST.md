@@ -29,7 +29,7 @@ Solana Foundation, Perps and Prediction Markets. The judges' question: could thi
 | --- | --- |
 | The hedge is an instruction of the same program: read deltas, read the Phoenix position, CPI order signed by a PDA, read again, store. No operator wallet. | `programs/unwicked/src/ix/hedge.rs`, `programs/unwicked/src/phoenix/cpi.rs`; hedger PDA `FifMA3hxCWRdKY1geJkWgEEN1EV54RQXQ9EDQ2JTPe6A`; `{{HEDGE_TX}}` |
 | Positions are Token-2022 tokens with on-chain metadata, visible in wallets and transferable. | `programs/unwicked/src/ix/mint.rs`; test `position_mint_metadata` (series); `{{POSITION_MINT}}` |
-| Option pricing runs on-chain within compute limits: a buy ~92k CU, a hedge ~111k, a 16-strike cache update ~583k to 622k, NAV over 32 series ~122k. | Printed by the trade, hedge and vault suites with `-- --nocapture` |
+| Option pricing runs on-chain within compute limits: a buy ~92k CU, a hedge ~111k with 1 live series and ~112k with 4, a 16-strike cache update ~583k to 622k, NAV over 32 series ~122k. | Printed by the trade, hedge and vault suites with `-- --nocapture` |
 | Settlement samples a fast-moving mark fairly: one sample per 20 s bucket, only in its first 5 s, which needs blocks every few hundred milliseconds. | `programs/unwicked/src/ix/settle.rs`; settle suite |
 | A roll (close or redeem, then buy) is one atomic transaction. | `rollTx` in `packages/sdk/src/tx.ts` |
 
@@ -37,7 +37,7 @@ Solana Foundation, Perps and Prediction Markets. The judges' question: could thi
 
 | Point | Evidence |
 | --- | --- |
-| 405 automated tests: 89 program unit, 102 LiteSVM integration, 91 SDK, 113 keeper, 10 backtest. | Commands in [JUDGES.md](JUDGES.md) step 6 |
+| 405 automated tests: 89 program unit, 102 LiteSVM integration, 91 SDK, 113 keeper, 10 backtest. The 3 compute-unit probes in `tests/bench_math.rs` are separate and not counted. | Commands in [JUDGES.md](JUDGES.md) step 6 |
 | Integer math checked against an f64 reference: ln relative error 6.4e-12, cdf absolute error 7.2e-13, Black-Scholes price error 1.5e-12 of spot. | `cargo test -p unwicked --lib -- --nocapture` (`ln_matches_f64`, `cdf_matches_f64`, `accuracy_vs_f64`) |
 | The SDK matches the program bit for bit on 983 shared vectors; the backtest's float port matches its 303 Black-Scholes vectors to 1e-5. | `pnpm --filter @unwicked/sdk test`; `python -I -m pytest backtest`; `programs/unwicked/tests/vectors/` |
 | Every refusal has its own code and a test that asserts it. | `programs/unwicked/src/errors.rs`; refusal table in [JUDGES.md](JUDGES.md) |

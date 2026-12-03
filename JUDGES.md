@@ -12,7 +12,7 @@ Open {{LIVE_URL}} and press **Try it live**.
 - In the explorer: the `buy` instruction, the USDC paid to the vault, and the Token-2022 position tokens minted to the demo wallet with a readable name such as `SOL ↑ floor 135.00 · 05 Dec 21:00 UTC`.
 - Example: {{DEMO_TX}}
 
-The demo is capped at 3 trades per visitor and 40 per day overall.
+The demo is capped at 3 trades per IP per UTC day and 40 per UTC day overall; the "see a refusal" button counts against the same caps. If the $2 demo can't use an existing strike, it answers `NeedsExistingStrike`.
 
 ## 2. See a refusal (30 s)
 
@@ -76,6 +76,8 @@ The tests, with the counts from our last full run:
 | `pnpm --filter @unwicked/sdk test` | 91, including a byte-exact replay of the program's test vectors |
 | `pnpm --filter @unwicked/keeper test` | 113 |
 | `python -I -m pytest backtest` | 10, including the backtest's pricing against the program's vectors |
+
+Not counted above: the 3 compute-unit probes in `programs/unwicked/tests/bench_math.rs`, ignored by default (`--test bench_math -- --ignored --nocapture` on the test build).
 
 Rebuild the production program with `pnpm build:program` after the LiteSVM suites. The first suite run downloads Phoenix's deployed programs over public RPC.
 

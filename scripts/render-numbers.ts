@@ -77,7 +77,7 @@ const uwDef = ["book", "hedge", "pnl", "capital_at_risk", "annualised", "weeks"]
   .map((k) => `${k}: ${String(dig(underwriter, ["definition", k], "underwriter.json"))}`)
   .join(" ");
 row(
-  "Underwriter, 2025-26 out-of-sample (one $1,000 protected long and short per hour per market)",
+  "Underwriter, 2025-26, out-of-sample for the spread choice (one $1,000 protected long and short per hour per market)",
   `${usd(pnl)}; ${pct(ann, 0)} annualised on capital at risk; max drawdown ${usd(-dd)}; ${pct(pos, 0)} positive weeks`,
   uwDef,
 );

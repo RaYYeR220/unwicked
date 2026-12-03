@@ -29,7 +29,7 @@ Test commands below assume the setup in the [README](README.md#run-locally). The
 | --- | --- | --- | --- |
 | 10 | Prices are computed on-chain: Black-Scholes (zero rates) in integer fixed point at 1e12, no floats, on a smile `sigma = sigma_atm + skew * abs(ln(K/S))`, plus event variance when a scheduled event falls before expiry. | REPRODUCIBLE | `src/math/fixed.rs`, `src/math/bs.rs` (exact recipe in the module doc). `cargo test -p unwicked --lib`: ln, exp, sqrt and cdf against an f64 reference, put-call parity, monotonicity in K and variance, price bounds, delta sign. |
 | 11 | Fee = time value + spread on the time value (20% by default, at most 50%) + min fee on notional (5 bps by default, at most 1%) + expected funding at the current rate. Every rounding favours the vault. | REPRODUCIBLE | `ask_usdc`, `bid_usdc`, `funding_addon_usdc` in `src/math/quote.rs`; `DEFAULT_SPREAD_BPS`, `MAX_SPREAD_BPS`, `MIN_FEE_BPS`, `MAX_MIN_FEE_BPS` in `src/constants.rs`; tests `ask_ge_model_ge_bid` (lib), `dust_orders_refused_and_rounding_favours_vault` (trade). |
-| 12 | The SDK quote is the on-chain price to the micro-USDC. | REPRODUCIBLE | `pnpm --filter @unwicked/sdk test` replays `programs/unwicked/tests/vectors/math.json` (341 cases) and `bs.json` (642 cases) and requires an exact match. The program's unit tests generate these files and replay `bs.json` (`replay_vectors`). |
+| 12 | The SDK quote is the on-chain price to the micro-USDC for the same inputs (mark, time, parameters); the `max_cost_usdc` you sign bounds any difference if the mark moves before the transaction lands. | REPRODUCIBLE | `pnpm --filter @unwicked/sdk test` replays `programs/unwicked/tests/vectors/math.json` (341 cases) and `bs.json` (642 cases) and requires an exact match. The program's unit tests generate these files and replay `bs.json` (`replay_vectors`). |
 | 13 | The backtest prices with the same formula, as a float port. | REPRODUCIBLE | `python -I -m pytest backtest`: `test_vectors.py` checks `backtest/pricing.py` against the 303 Black-Scholes cases in `bs.json` to 1e-5 relative. |
 | 14 | A buy fits comfortably in a transaction: ~92k compute units (~104k when it creates the token account), close ~81k. | REPRODUCIBLE | Printed by `buy_pays_the_ask_and_mints_tokens` and `buy_then_close_round_trip` (trade) with `-- --nocapture`. |
 
@@ -51,7 +51,7 @@ Test commands below assume the setup in the [README](README.md#run-locally). The
 | 21 | The vault hedges its net delta on Phoenix perps by CPI from our program, signed by the hedger PDA `FifMA3hxCWRdKY1geJkWgEEN1EV54RQXQ9EDQ2JTPe6A`. No operator wallet holds the hedge. | REPRODUCIBLE / VERIFIED-LIVE | `src/ix/hedge.rs`, `src/phoenix/cpi.rs`; tests `buy_update_hedge_matches_target`, `isolated_sub_hedge` (hedge), `pda_hedger_sells_and_withdraws` (phoenix_cpi). Live: `{{HEDGE_TX}}`. |
 | 22 | One hedge order per market per slot, at most 1% past the mark (0.3% by default), sent only when the gap to the target is worth more than the market's band, and at most the market's step size per order. | REPRODUCIBLE | `MAX_SLIPPAGE_BPS`, `DEFAULT_SLIPPAGE_BPS` in `src/constants.rs`; tests `second_hedge_in_same_slot_refused`, `hedge_band_respected` (hedge), `slippage_cap_is_100_bps` (admin). |
 | 23 | Collateral only moves between the vault's USDC account and the hedger's own accounts; no key can send it anywhere else. | REPRODUCIBLE | `src/ix/collateral.rs` module doc; tests `move_collateral_cannot_leave_vault`, `only_keeper_moves_collateral` (hedge), `collateral_moves_only_through_hedger_token_accounts` (phoenix_cpi). |
-| 24 | A hedge with 4 live series costs ~112k compute units. | REPRODUCIBLE | Printed by `hedge_cu_four_live_series` (hedge) with `-- --nocapture`. |
+| 24 | A hedge costs ~111k compute units with 1 live series and ~112k with 4. | REPRODUCIBLE | Printed by `buy_update_hedge_matches_target` and `hedge_cu_four_live_series` (hedge) with `-- --nocapture`. |
 
 ## Settlement
 
@@ -91,13 +91,12 @@ All MODELED, from `backtest/` (BTC, ETH, SOL hourly, 2023 to Nov 2026). Rendered
 - **Instant liquidity for every exit.** A close or redeem can wait for collateral to come back from Phoenix (see below).
 - **A settlement no one can influence.** Bounded, not eliminated (see below).
 - **20x on weekly or longer horizons.** Not offered.
-- **A CPI series.** The CPI release date could not be confirmed, so there is no CPI series.
 
 ## Honest limits
 
-**Returns.** In the backtest (pooled crypto, % of margin, Unwicked vs perp) mean PnL is: 5x long +3.2 vs +2.4 (Unwicked ahead), 5x short -3.9 vs -3.2, 10x long +3.7 vs +4.3, 10x short -8.4 vs -3.5, 20x long +0.6 vs +6.2, 20x short -19.2 vs -2.1. So no mean-PnL edge over a plain perp at 10x and above or for shorts; only 5x long is slightly ahead. The case for the product is surviving the wick, not a lower average cost.
+**Returns.** In the backtest (pooled crypto, % of margin, Unwicked vs perp; `backtest/results/by_market.json`, `pooled_crypto.*.mean_pnl_pct_of_margin`) mean PnL is: 5x long +3.2 vs +2.4 (Unwicked ahead), 5x short -3.9 vs -3.2, 10x long +3.7 vs +4.3, 10x short -8.4 vs -3.5, 20x long +0.6 vs +6.2, 20x short -19.2 vs -2.1. So no mean-PnL edge over a plain perp at 10x and above or for shorts; only 5x long is slightly ahead. The case for the product is surviving the wick, not a lower average cost.
 
-**Tail loss.** The p95 loss can exceed a perp's because the full outlay can be lost: 109% vs 80% of margin at 10x long, 163% vs 76% at 20x long.
+**Tail loss.** The p95 loss can exceed a perp's because the full outlay can be lost: 109% vs 80% of margin at 10x long, 163% vs 76% at 20x long (`backtest/results/headline.json`, `crypto_pooled.*.p95_loss_pct_of_margin`).
 
 **Trust in Phoenix.** Entry prices, the hedge and settlement all use Phoenix's mark. If Phoenix's oracle or mark is wrong, our prices and settlement are wrong with it. A stale mark stops sales and early closes (redeems don't need a mark). The hedge also lives on Phoenix: its margin, positions and liquidation rules are Phoenix's, and a hedge loss is the vault's loss.
 
