@@ -97,8 +97,14 @@ pub const SHARE_SYMBOL: &str = "UWV";
 
 // Position tokens
 pub const POSITION_DECIMALS: u8 = 8;
-/// Host of the off-chain metadata JSON; the mint address is appended.
-pub const METADATA_URI_BASE: &str = "https://unwicked.app/api/meta/";
+/// Host of the off-chain metadata JSON; the mint address is appended. Set
+/// `UNWICKED_METADATA_URI_BASE` (trailing slash included) when building to
+/// point it elsewhere; without it the planned Vercel origin is used. It is
+/// stored in every position mint, so it is fixed per deployed binary.
+pub const METADATA_URI_BASE: &str = match option_env!("UNWICKED_METADATA_URI_BASE") {
+    Some(v) => v,
+    None => "https://unwicked.vercel.app/api/meta/",
+};
 
 // Series creation window
 pub const MIN_EXPIRY_SECS: i64 = 3_600;

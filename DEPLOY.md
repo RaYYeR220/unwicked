@@ -106,7 +106,7 @@ If Phoenix refuses (geo or policy), the script prints the response body verbatim
 
 ## 2. Build
 
-Before building, set the metadata host. The position-token metadata URL is compiled into the program (`METADATA_URI_BASE` in `programs/unwicked/src/constants.rs`, currently `https://unwicked.app/api/meta/`). **Set `METADATA_URI_BASE` to the production web origin before building.** It cannot be changed without an upgrade, and every position mint stores it.
+Before building, check the metadata host. The position-token metadata URL is compiled into the program: `METADATA_URI_BASE` in `programs/unwicked/src/constants.rs` defaults to `https://unwicked.vercel.app/api/meta/` (our planned Vercel origin). The build-time environment variable `UNWICKED_METADATA_URI_BASE` overrides it (include the scheme and the trailing slash), for example `UNWICKED_METADATA_URI_BASE=https://app.example.com/api/meta/ pnpm build:program`. **If the production web origin is not `unwicked.vercel.app`, set the variable for the production build.** It cannot be changed without an upgrade, and every position mint stores it.
 
 ```sh
 pnpm build:program        # anchor build --tools-version v1.52 --arch v0
@@ -204,7 +204,7 @@ Check `GET /health` (every job green) and `GET /oracle` (a push or a clear skip 
 
 ## 6. Web
 
-Point the web app at the cluster and the keeper API: the program ID above, the RPC endpoint, the keeper's public API URL and the lookup table address from the deploy record. The web origin must be the same one compiled into `METADATA_URI_BASE`, because position tokens link to `<origin>/api/meta/<mint>`.
+Point the web app at the cluster and the keeper API: the program ID above, the RPC endpoint, the keeper's public API URL and the lookup table address from the deploy record. The web origin must be the same one compiled into `METADATA_URI_BASE` (default or `UNWICKED_METADATA_URI_BASE`), because position tokens link to `<origin>/api/meta/<mint>`.
 
 ## 7. Verify
 

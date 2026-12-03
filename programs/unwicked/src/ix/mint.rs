@@ -238,4 +238,15 @@ mod tests {
         );
         assert_eq!(position_symbol(&sym), "UW-SOL");
     }
+
+    #[test]
+    fn metadata_uri_prefix() {
+        if option_env!("UNWICKED_METADATA_URI_BASE").is_none() {
+            assert_eq!(METADATA_URI_BASE, "https://unwicked.vercel.app/api/meta/");
+        }
+        assert!(METADATA_URI_BASE.starts_with("https://"));
+        assert!(METADATA_URI_BASE.ends_with('/'));
+        // base + 44-char mint stays well inside the 200-byte metadata URI convention
+        assert!(METADATA_URI_BASE.len() + 44 <= 200);
+    }
 }
