@@ -54,6 +54,19 @@ describe("api", () => {
     expect(r.headers.get("access-control-allow-origin")).toBe("*");
   });
 
+  it("serves /config with the deployment facts and the live-series cap", async () => {
+    let table: string | undefined;
+    const { app: a } = app({
+      info: { programId: "Prog", cluster: "devnet", lookupTable: () => table, keeper: "K", riskAuthority: "R" },
+    });
+    expect((await get(a, "/config")).body).toEqual({
+      programId: "Prog", cluster: "devnet", lookupTable: null, keeper: "K", riskAuthority: "R", demo: null, maxLiveSeries: 24,
+    });
+    table = "ALT1"; // the keeper creates the table after start
+    expect((await get(a, "/config")).body).toMatchObject({ lookupTable: "ALT1" });
+    expect((await get(app().app, "/config")).status).toBe(404);
+  });
+
   it("answers 503 while the chain state is loading", async () => {
     const { app: a } = app({ getSnapshot: () => undefined });
     expect((await get(a, "/vault")).status).toBe(503);

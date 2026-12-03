@@ -100,6 +100,7 @@ signer. Stored in SQLite.
 JSON, CORS enabled. 64/128-bit integers are strings.
 
 - `GET /health` jobs, snapshot age
+- `GET /config` program id, cluster, lookup table address (null until the keeper has created or been given one), keeper / risk-authority / demo pubkeys, live-series cap (24)
 - `GET /oracle` per market: last result (pushed/skipped/error), sigma source, skip reason, last successful push
 - `GET /markets`, `GET /series`, `GET /vault` (with the refusal scoreboard)
 - `GET /positions/:owner` net Bought minus Closed and Redeemed from indexed events; the Token-2022 balance on chain is the source of truth

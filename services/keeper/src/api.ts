@@ -15,6 +15,7 @@ import type { KeeperConfig } from "./config.js";
 import type { JobStatus } from "./cranks.js";
 import { DemoError, type DemoService } from "./demo.js";
 import { ASSET_CLASS } from "./oracle.js";
+import { MAX_LIVE_TOTAL } from "./scheduler.js";
 import type { OracleStatus, Snapshot } from "./state.js";
 import { ACTIVITY_TYPES, type ActivityType, type Store } from "./store.js";
 
@@ -26,6 +27,15 @@ export interface ApiDeps {
   oracle: Map<string, OracleStatus>;
   jobs(): JobStatus[];
   demo?: Pick<DemoService, "try" | "tryRefused">;
+  /** Deployment facts the web app needs; the lookup table is read per request (the keeper may create it after start). */
+  info?: {
+    programId: string;
+    cluster: string;
+    lookupTable(): string | undefined;
+    keeper: string;
+    riskAuthority?: string;
+    demo?: string;
+  };
 }
 
 const KIND = ["daily", "weekly", "event"] as const;
@@ -127,6 +137,20 @@ export function createApp(deps: ApiDeps): Hono {
   app.get("/health", (c) => {
     const s = deps.getSnapshot();
     return respond(c, { ok: true, snapshotAgeMs: s ? Date.now() - s.at : null, jobs: deps.jobs() });
+  });
+
+  app.get("/config", (c) => {
+    if (!deps.info) return respond(c, { error: "not_configured" }, 404);
+    const i = deps.info;
+    return respond(c, {
+      programId: i.programId,
+      cluster: i.cluster,
+      lookupTable: i.lookupTable() ?? null,
+      keeper: i.keeper,
+      riskAuthority: i.riskAuthority ?? null,
+      demo: i.demo ?? null,
+      maxLiveSeries: MAX_LIVE_TOTAL,
+    });
   });
 
   app.get("/markets", (c) => {

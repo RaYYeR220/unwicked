@@ -8,6 +8,7 @@ import { loadConfig, loadSigner } from "./config.js";
 import { PhoenixRest } from "./collateral.js";
 import { type Job, JobRunner, buildJobs } from "./cranks.js";
 import { DemoLimiter, DemoService } from "./demo.js";
+import { UNWICKED_PROGRAM_ID } from "@unwicked/sdk";
 import { loadEvents } from "./events.js";
 import { Indexer } from "./indexer.js";
 import { HedgeGate } from "./ops-jobs.js";
@@ -52,7 +53,9 @@ async function main() {
   const demoSource = new OracleSource(cfg.phoenixApiBase, cfg.deribitApiBase, new PacedHttp(0));
   const demo = demoSigner ? new DemoService(cfg, chain, state, store, demoSource, demoSigner, limiter) : undefined;
 
-  const app = createApp({ cfg, store, getSnapshot: () => state.snapshot, oracle: state.oracle, jobs: () => runner.status(), demo });
+  const app = createApp({ cfg, store, getSnapshot: () => state.snapshot, oracle: state.oracle, jobs: () => runner.status(), demo,
+    info: { programId: UNWICKED_PROGRAM_ID, cluster: cfg.explorerCluster || "mainnet-beta", lookupTable: () => lut.address, keeper: keeper.address, riskAuthority: riskAuthority?.address, demo: demoSigner?.address },
+  });
   const server = serve({ fetch: app.fetch, port: cfg.port }, (i) => log(`api listening on :${i.port}`));
 
   await state.refresh(0).catch((e) => log(`initial chain load failed: ${(e as Error).message}`));
