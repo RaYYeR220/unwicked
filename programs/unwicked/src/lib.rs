@@ -1,6 +1,7 @@
 use anchor_lang::prelude::*;
 #[cfg(feature = "localnet-debug")]
 use anchor_lang::solana_program::program::set_return_data;
+use math::bs::VolParams;
 
 pub mod constants;
 pub mod errors;
@@ -9,6 +10,9 @@ pub mod ix;
 pub mod math;
 pub mod phoenix;
 pub mod state;
+
+pub use ix::admin::*;
+pub use ix::risk::*;
 
 declare_id!("uWeaZE11ceKe4bGXEYf8iLDVEWLQsczn3U7mHA7LKyG");
 
@@ -75,9 +79,34 @@ pub mod unwicked {
         Ok(())
     }
 
-    pub fn ping(_ctx: Context<Ping>) -> Result<()> {
-        msg!("phoenix {}", crate::phoenix::cpi::phoenix_program_id());
-        Ok(())
+    pub fn init_config(ctx: Context<InitConfig>, params: InitConfigParams) -> Result<()> {
+        ix::admin::handle_init_config(ctx, params)
+    }
+
+    pub fn init_vault(ctx: Context<InitVault>) -> Result<()> {
+        ix::admin::handle_init_vault(ctx)
+    }
+
+    pub fn add_market(ctx: Context<AddMarket>, args: AddMarketArgs) -> Result<()> {
+        ix::admin::handle_add_market(ctx, args)
+    }
+
+    pub fn update_market(ctx: Context<UpdateMarket>, args: UpdateMarketArgs) -> Result<()> {
+        ix::admin::handle_update_market(ctx, args)
+    }
+
+    pub fn set_paused(ctx: Context<SetPaused>, paused: bool) -> Result<()> {
+        ix::admin::handle_set_paused(ctx, paused)
+    }
+
+    pub fn set_risk_params(
+        ctx: Context<SetRiskParams>,
+        vol: VolParams,
+        spread_bps: u16,
+        min_fee_bps: u16,
+        funding_ppm_per_hour: u64,
+    ) -> Result<()> {
+        ix::risk::handle_set_risk_params(ctx, vol, spread_bps, min_fee_bps, funding_ppm_per_hour)
     }
 }
 

@@ -1,0 +1,311 @@
+//! LiteSVM tests for config / vault / market / risk-param instructions.
+//! Needs the prebuilt SBF binary: anchor build --tools-version v1.52 --arch v0
+use anchor_lang::solana_program::instruction::Instruction;
+use anchor_lang::solana_program::pubkey::Pubkey;
+use anchor_lang::{system_program, InstructionData, ToAccountMetas};
+use litesvm::LiteSVM;
+use solana_account::Account;
+use solana_keypair::Keypair;
+use solana_message::Message;
+use solana_signer::Signer;
+use solana_transaction::Transaction;
+use unwicked::constants::*;
+use unwicked::errors::UnwickedError;
+use unwicked::ix::admin::{AddMarketArgs, InitConfigParams};
+use unwicked::math::bs::VolParams;
+use unwicked::state::config::Config;
+use unwicked::state::market::Market;
+
+use anchor_lang::AccountDeserialize;
+
+struct Env {
+    svm: LiteSVM,
+    admin: Keypair,
+    risk: Keypair,
+    usdc: Pubkey,
+}
+
+fn pda(seeds: &[&[u8]]) -> Pubkey {
+    Pubkey::find_program_address(seeds, &unwicked::ID).0
+}
+
+fn sym(name: &str) -> [u8; 16] {
+    let mut s = [0u8; 16];
+    s[..name.len()].copy_from_slice(name.as_bytes());
+    s
+}
+
+fn send(env: &mut Env, ixs: &[Instruction], signers: &[&Keypair]) -> Result<(), String> {
+    env.svm.expire_blockhash();
+    let payer = signers[0];
+    let tx = Transaction::new(
+        signers,
+        Message::new(ixs, Some(&payer.pubkey())),
+        env.svm.latest_blockhash(),
+    );
+    env.svm
+        .send_transaction(tx)
+        .map(|_| ())
+        .map_err(|e| format!("{:?}", e.err))
+}
+
+fn expect_err(r: Result<(), String>, code: UnwickedError) {
+    let want = format!("Custom({})", 6000 + code as u32);
+    match r {
+        Ok(()) => panic!("expected {want}, got Ok"),
+        Err(e) => assert!(e.contains(&want), "expected {want}, got {e}"),
+    }
+}
+
+fn new_env() -> Env {
+    let so = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../target/deploy/unwicked.so"
+    );
+    let mut svm = LiteSVM::new();
+    svm.add_program_from_file(unwicked::ID, so)
+        .expect("build the .so first");
+    let admin = Keypair::new();
+    let risk = Keypair::new();
+    svm.airdrop(&admin.pubkey(), 100_000_000_000).unwrap();
+    svm.airdrop(&risk.pubkey(), 1_000_000_000).unwrap();
+    // fake classic-SPL USDC mint (6 dp)
+    let usdc = Pubkey::new_unique();
+    let mut data = vec![0u8; 82];
+    data[44] = 6; // decimals
+    data[45] = 1; // initialized
+    svm.set_account(
+        usdc,
+        Account {
+            lamports: 1_461_600,
+            data,
+            owner: anchor_spl::token::ID,
+            executable: false,
+            rent_epoch: 0,
+        },
+    )
+    .unwrap();
+    Env {
+        svm,
+        admin,
+        risk,
+        usdc,
+    }
+}
+
+fn vol(atm: u64) -> VolParams {
+    VolParams {
+        sigma_atm_ppm: atm,
+        skew_put_ppm: 100_000,
+        skew_call_ppm: 50_000,
+    }
+}
+
+fn init_config(env: &mut Env) -> Result<(), String> {
+    let ix = Instruction {
+        program_id: unwicked::ID,
+        accounts: unwicked::accounts::InitConfig {
+            admin: env.admin.pubkey(),
+            config: pda(&[b"config"]),
+            usdc_mint: env.usdc,
+            system_program: system_program::ID,
+        }
+        .to_account_metas(None),
+        data: unwicked::instruction::InitConfig {
+            params: InitConfigParams {
+                risk_authority: env.risk.pubkey(),
+                keeper: Pubkey::new_unique(),
+                mark_fresh_slots: MARK_FRESH_SLOTS,
+                cache_fresh_slots: CACHE_FRESH_SLOTS,
+                nav_fresh_slots: NAV_FRESH_SLOTS,
+                params_stale_secs: PARAMS_STALE_SECS,
+                stress_cap_bps: STRESS_CAP_BPS,
+            },
+        }
+        .data(),
+    };
+    let admin = env.admin.insecure_clone();
+    send(env, &[ix], &[&admin])
+}
+
+fn market_args(name: &str) -> AddMarketArgs {
+    AddMarketArgs {
+        symbol: sym(name),
+        phoenix_market: Pubkey::new_unique(),
+        asset_index: 0,
+        tick_size: 1,
+        base_lots_decimals: 3,
+        isolated_sub: 0,
+        hedge_band_usdc: 1_000_000_000,
+        max_hedge_step_lots: 1_000,
+        slippage_bps: 50,
+        max_lev: 10,
+        spacing_bps: 100,
+        gap_bps: 1_500,
+        max_open_notional_usdc: 100_000_000_000,
+        vol: vol(500_000),
+        sigma_min_ppm: 100_000,
+        sigma_max_ppm: 2_000_000,
+        spread_bps: SPREAD_BPS,
+        min_fee_bps: MIN_FEE_BPS,
+        funding_ppm_per_hour: 10_000,
+    }
+}
+
+fn add_market_as(env: &mut Env, signer: &Keypair, name: &str) -> Result<(), String> {
+    let args = market_args(name);
+    let ix = Instruction {
+        program_id: unwicked::ID,
+        accounts: unwicked::accounts::AddMarket {
+            admin: signer.pubkey(),
+            config: pda(&[b"config"]),
+            market: pda(&[b"market", &args.symbol]),
+            system_program: system_program::ID,
+        }
+        .to_account_metas(None),
+        data: unwicked::instruction::AddMarket { args }.data(),
+    };
+    send(env, &[ix], &[signer])
+}
+
+fn add_market(env: &mut Env, name: &str) -> Result<(), String> {
+    let admin = env.admin.insecure_clone();
+    add_market_as(env, &admin, name)
+}
+
+fn set_risk(env: &mut Env, signer: &Keypair, name: &str, atm: u64) -> Result<(), String> {
+    let ix = Instruction {
+        program_id: unwicked::ID,
+        accounts: unwicked::accounts::SetRiskParams {
+            signer: signer.pubkey(),
+            config: pda(&[b"config"]),
+            market: pda(&[b"market", &sym(name)]),
+        }
+        .to_account_metas(None),
+        data: unwicked::instruction::SetRiskParams {
+            vol: vol(atm),
+            spread_bps: 200,
+            min_fee_bps: 5,
+            funding_ppm_per_hour: 10_000,
+        }
+        .data(),
+    };
+    send(env, &[ix], &[signer])
+}
+
+fn load_market(env: &Env, name: &str) -> Market {
+    let a = env.svm.get_account(&pda(&[b"market", &sym(name)])).unwrap();
+    Market::try_deserialize(&mut a.data.as_slice()).unwrap()
+}
+
+#[test]
+fn pda_addresses_are_pinned() {
+    assert_eq!(
+        pda(&[b"vault"]).to_string(),
+        "3xaFSkzrCakzaZG3mB6vGLi8HtbNXFvPzqRMYXb2hwz8"
+    );
+    assert_eq!(
+        pda(&[b"hedger"]).to_string(),
+        "FifMA3hxCWRdKY1geJkWgEEN1EV54RQXQ9EDQ2JTPe6A"
+    );
+}
+
+#[test]
+fn init_and_add_ten_markets() {
+    let mut env = new_env();
+    init_config(&mut env).unwrap();
+    for i in 0..12 {
+        add_market(&mut env, &format!("M{i}")).unwrap_or_else(|e| panic!("market {i}: {e}"));
+    }
+    let cfg = env.svm.get_account(&pda(&[b"config"])).unwrap();
+    let cfg = Config::try_deserialize(&mut cfg.data.as_slice()).unwrap();
+    assert_eq!(cfg.market_count, 12);
+    assert_eq!(cfg.markets[11], pda(&[b"market", &sym("M11")]));
+    assert_eq!(cfg.usdc_mint, env.usdc);
+    assert!(add_market(&mut env, "M12").is_err(), "13th must fail");
+}
+
+#[test]
+fn only_admin_adds_market() {
+    let mut env = new_env();
+    init_config(&mut env).unwrap();
+    let risk = env.risk.insecure_clone();
+    expect_err(
+        add_market_as(&mut env, &risk, "BTC"),
+        UnwickedError::Unauthorized,
+    );
+}
+
+#[test]
+fn risk_params_bounds() {
+    let mut env = new_env();
+    init_config(&mut env).unwrap();
+    add_market(&mut env, "BTC").unwrap();
+    let risk = env.risk.insecure_clone();
+    expect_err(
+        set_risk(&mut env, &risk, "BTC", 2_000_001),
+        UnwickedError::ParamOutOfBounds,
+    );
+    expect_err(
+        set_risk(&mut env, &risk, "BTC", 99_999),
+        UnwickedError::ParamOutOfBounds,
+    );
+}
+
+#[test]
+fn risk_params_step() {
+    let mut env = new_env();
+    init_config(&mut env).unwrap();
+    add_market(&mut env, "BTC").unwrap();
+    let risk = env.risk.insecure_clone();
+    let admin = env.admin.insecure_clone();
+    // stored sigma is 500_000
+    expect_err(
+        set_risk(&mut env, &risk, "BTC", 650_000),
+        UnwickedError::ParamStepTooLarge,
+    );
+    set_risk(&mut env, &risk, "BTC", 600_000).unwrap();
+    assert_eq!(load_market(&env, "BTC").vol.sigma_atm_ppm, 600_000);
+    assert!(load_market(&env, "BTC").params_ts >= 0);
+    // admin bypasses the step: 600k -> 780k is +30%
+    set_risk(&mut env, &admin, "BTC", 780_000).unwrap();
+    assert_eq!(load_market(&env, "BTC").vol.sigma_atm_ppm, 780_000);
+    // a stranger is rejected
+    let rando = Keypair::new();
+    env.svm.airdrop(&rando.pubkey(), 1_000_000_000).unwrap();
+    expect_err(
+        set_risk(&mut env, &rando, "BTC", 780_000),
+        UnwickedError::Unauthorized,
+    );
+}
+
+#[test]
+fn init_vault_creates_accounts() {
+    let mut env = new_env();
+    init_config(&mut env).unwrap();
+    let ix = Instruction {
+        program_id: unwicked::ID,
+        accounts: unwicked::accounts::InitVault {
+            admin: env.admin.pubkey(),
+            config: pda(&[b"config"]),
+            vault: pda(&[b"vault"]),
+            usdc_mint: env.usdc,
+            vault_usdc: pda(&[b"vault-usdc"]),
+            share_mint: pda(&[b"share-mint"]),
+            token_program: anchor_spl::token::ID,
+            token_2022_program: anchor_spl::token_2022::ID,
+            system_program: system_program::ID,
+        }
+        .to_account_metas(None),
+        data: unwicked::instruction::InitVault {}.data(),
+    };
+    let admin = env.admin.insecure_clone();
+    send(&mut env, &[ix], &[&admin]).unwrap();
+    let mint = env.svm.get_account(&pda(&[b"share-mint"])).unwrap();
+    assert_eq!(mint.owner, anchor_spl::token_2022::ID);
+    let hay = String::from_utf8_lossy(&mint.data).to_string();
+    assert!(hay.contains("Unwicked Vault Share") && hay.contains("UWV"));
+    let vusdc = env.svm.get_account(&pda(&[b"vault-usdc"])).unwrap();
+    assert_eq!(vusdc.owner, anchor_spl::token::ID);
+    assert_eq!(&vusdc.data[32..64], pda(&[b"vault"]).as_ref());
+}

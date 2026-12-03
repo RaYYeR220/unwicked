@@ -1,1 +1,62 @@
+//! Protocol constants. Tunable ones are copied into `Config` / `Market` at init.
 
+// PDA seeds
+pub const CONFIG_SEED: &[u8] = b"config";
+pub const VAULT_SEED: &[u8] = b"vault";
+pub const VAULT_USDC_SEED: &[u8] = b"vault-usdc";
+pub const SHARE_MINT_SEED: &[u8] = b"share-mint";
+pub const HEDGER_SEED: &[u8] = b"hedger";
+pub const MARKET_SEED: &[u8] = b"market";
+pub const SERIES_SEED: &[u8] = b"series";
+pub const POS_SEED: &[u8] = b"pos";
+
+// Freshness (slots)
+pub const MARK_FRESH_SLOTS: u64 = 50;
+pub const CACHE_FRESH_SLOTS: u64 = 150;
+pub const NAV_FRESH_SLOTS: u64 = 150;
+/// Risk params older than this (seconds) block sales.
+pub const PARAMS_STALE_SECS: i64 = 10_800;
+
+// Risk
+pub const STRESS_CAP_BPS: u16 = 3_000;
+/// Max relative change of sigma_atm per update (bps), admin bypasses.
+pub const SIGMA_MAX_STEP_BPS: u64 = 2_500;
+
+// Capacity
+pub const MAX_LIVE_SERIES: usize = 4;
+pub const MAX_MARKETS: usize = 12;
+pub const MAX_STRIKE_SLOTS: usize = 16;
+pub const STRIKE_IDX_MAX: i16 = 200;
+
+// Pricing / fees
+pub const SPREAD_BPS: u16 = 200;
+pub const MIN_FEE_BPS: u16 = 5;
+pub const MAX_SPREAD_BPS: u16 = 2_000;
+pub const MAX_MIN_FEE_BPS: u16 = 100;
+pub const MAX_SLIPPAGE_BPS: u16 = 1_000;
+pub const BPS: u64 = 10_000;
+/// $1 in micro-USDC.
+pub const MIN_NOTIONAL_USDC: u64 = 1_000_000;
+pub const MAX_LEVERAGE: u8 = 50;
+
+// Settlement
+pub const SETTLE_WINDOW_SECS: i64 = 300;
+pub const SETTLE_MIN_SAMPLES: u8 = 3;
+pub const SETTLE_MIN_SAMPLE_GAP_SECS: i64 = 20;
+
+// Sale cutoff before expiry (seconds)
+pub const SALE_CUTOFF_DAILY_SECS: i64 = 600;
+pub const SALE_CUTOFF_LONG_SECS: i64 = 1_800;
+
+// Series kinds / status
+pub const KIND_DAILY: u8 = 0;
+pub const KIND_WEEKLY: u8 = 1;
+pub const KIND_EVENT: u8 = 2;
+pub const STATUS_OPEN: u8 = 0;
+pub const STATUS_SETTLING: u8 = 1;
+pub const STATUS_SETTLED: u8 = 2;
+
+// Share token
+pub const SHARE_DECIMALS: u8 = 6;
+pub const SHARE_NAME: &str = "Unwicked Vault Share";
+pub const SHARE_SYMBOL: &str = "UWV";

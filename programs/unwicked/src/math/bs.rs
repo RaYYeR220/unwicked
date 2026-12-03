@@ -30,7 +30,9 @@ fn overflow() -> Error {
     error!(UnwickedError::MathOverflow)
 }
 
-#[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[derive(
+    AnchorSerialize, AnchorDeserialize, Clone, Copy, Debug, PartialEq, Eq, Default, InitSpace,
+)]
 pub struct VolParams {
     pub sigma_atm_ppm: u64,
     pub skew_put_ppm: u64,

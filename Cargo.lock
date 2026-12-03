@@ -4982,6 +4982,7 @@ dependencies = [
  "litesvm",
  "phoenix-rise",
  "phoenix-rise-ix",
+ "solana-account",
  "solana-keypair",
  "solana-message 4.6.0",
  "solana-signer",
