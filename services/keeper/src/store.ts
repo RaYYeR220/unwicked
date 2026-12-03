@@ -8,11 +8,15 @@ export const ACTIVITY_TYPES: readonly ActivityType[] = ["hedge", "refusal", "set
 
 /** Which activity bucket a program event belongs to (undefined = stored but not listed). */
 export function categoryOfEvent(name: string): ActivityType | undefined {
-  if (name === "Bought" || name === "Closed") return "trade";
-  if (/^(Hedged|HedgeSynced|Hedge)/.test(name)) return "hedge";
-  if (/^(Settled|SeriesSettled|SettlementFinalized|SampleRecorded)/.test(name)) return "settle";
+  // trade = what holders do with their positions; hedge = the vault's Phoenix hedge; settle = the keeper's sampling and the series settling
+  if (name === "Bought" || name === "Closed" || name === "Redeemed") return "trade";
+  if (name === "Hedged" || name === "HedgeSynced") return "hedge";
+  if (name === "Settled" || name === "SampleRecorded") return "settle";
   return undefined;
 }
+
+/** Events that change a holder's token balance: Bought adds, Closed and Redeemed burn. */
+const POSITION_EVENTS = ["Bought", "Closed", "Redeemed"];
 
 export interface NewEvent {
   signature: string;
@@ -55,7 +59,7 @@ export interface PositionRow {
   series: string;
   strikeIdx: number;
   side: number;
-  /** Bought minus Closed, 1e-8 units. */
+  /** Bought minus Closed and Redeemed, 1e-8 units. */
   qty: string;
 }
 
@@ -113,10 +117,10 @@ export class MemoryStore implements Store {
   positions(owner: string): PositionRow[] {
     const m = new Map<string, PositionRow>();
     for (const e of this.events) {
-      if (e.owner !== owner || (e.name !== "Bought" && e.name !== "Closed")) continue;
+      if (e.owner !== owner || !POSITION_EVENTS.includes(e.name)) continue;
       const k = `${e.data.series}:${e.data.idx}:${e.data.side}`;
       const cur = m.get(k) ?? { series: String(e.data.series), strikeIdx: Number(e.data.idx), side: Number(e.data.side), qty: "0" };
-      const d = BigInt(String(e.data.qty)) * (e.name === "Bought" ? 1n : -1n);
+      const d = BigInt(String(e.data.qty)) * (e.name === "Bought" ? 1n : -1n); // Closed and Redeemed burn the tokens
       cur.qty = (BigInt(cur.qty) + d).toString();
       m.set(k, cur);
     }
@@ -226,7 +230,7 @@ export class SqliteStore implements Store {
 
   positions(owner: string): PositionRow[] {
     const rows = this.db
-      .prepare("SELECT name, data FROM events WHERE owner = ? AND name IN ('Bought','Closed')")
+      .prepare(`SELECT name, data FROM events WHERE owner = ? AND name IN (${POSITION_EVENTS.map((n) => `'${n}'`).join(",")})`)
       .all(owner) as Row[];
     const m = new Map<string, PositionRow>();
     for (const r of rows) {

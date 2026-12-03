@@ -38,6 +38,12 @@ export interface KeeperConfig {
     updateSeriesMs: number;
     refreshNavMs: number;
     indexerPollMs: number;
+    hedgeMs: number;
+    syncHedgeMs: number;
+    collateralMs: number;
+    sweepMs: number;
+    /** Settlement tick: bucket timing needs sub-second resolution. */
+    settleMs: number;
   };
   demo: {
     enabled: boolean;
@@ -88,6 +94,11 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
       // NAV_FRESH_SLOTS is 150 (~60 s): refreshing at exactly 60 s leaves sales stale part of the time.
       refreshNavMs: num(env.REFRESH_NAV_INTERVAL_MS, 45_000),
       indexerPollMs: num(env.INDEXER_POLL_MS, 30_000),
+      hedgeMs: num(env.HEDGE_INTERVAL_MS, 20_000),
+      syncHedgeMs: num(env.SYNC_HEDGE_INTERVAL_MS, 60_000),
+      collateralMs: num(env.COLLATERAL_INTERVAL_MS, 60_000),
+      sweepMs: num(env.SWEEP_INTERVAL_MS, 300_000),
+      settleMs: num(env.SETTLE_INTERVAL_MS, 1_000),
     },
     demo: {
       enabled: env.DEMO_ENABLED !== "0",

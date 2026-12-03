@@ -5,11 +5,14 @@ import { createApp } from "./api.js";
 import { LookupTableManager } from "./alt.js";
 import { Chain } from "./chain.js";
 import { loadConfig, loadSigner } from "./config.js";
+import { PhoenixRest } from "./collateral.js";
 import { type Job, JobRunner, buildJobs } from "./cranks.js";
 import { DemoLimiter, DemoService } from "./demo.js";
 import { loadEvents } from "./events.js";
 import { Indexer } from "./indexer.js";
+import { HedgeGate } from "./ops-jobs.js";
 import { OracleSource, PacedHttp } from "./oracle.js";
+import { ClockSkew, SettleTracker } from "./settlement.js";
 import { KeeperState } from "./state.js";
 import { SqliteStore } from "./store.js";
 
@@ -35,7 +38,11 @@ async function main() {
   const jobs: Job[] = buildJobs(cfg).map((j) =>
     j.name === "oracle" && !riskAuthority ? { ...j, enabled: false, disabledReason: "no risk-authority keypair" } : j,
   );
-  const runner = new JobRunner(jobs, { cfg, chain, state, store, keeper, riskAuthority: riskAuthority ?? keeper, lut, oracle, events, log });
+  const rest = new PhoenixRest(cfg.phoenixApiBase, new PacedHttp(250));
+  const runner = new JobRunner(jobs, {
+    cfg, chain, state, store, keeper, riskAuthority: riskAuthority ?? keeper, lut, oracle, events, rest,
+    hedgeGate: new HedgeGate(), clock: new ClockSkew(), settle: new SettleTracker(), log,
+  });
 
   const indexer = new Indexer(chain.rpc as never, chain.rpcSubscriptions as never, store, log);
 

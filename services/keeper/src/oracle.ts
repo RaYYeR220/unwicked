@@ -52,6 +52,10 @@ export function realisedVolAnnualised(closes: number[]): number {
 }
 
 /** 50/50 with the implied vol when there is one, else realised alone. */
+/** Which inputs a sigma is built from: Deribit IV only counts when it is a usable number (NaN, 0 or negative is no IV). */
+export const volSource = (iv?: number): "realised+deribit" | "realised" =>
+  iv !== undefined && Number.isFinite(iv) && iv > 0 ? "realised+deribit" : "realised";
+
 export const blendVol = (realised: number, iv?: number): number =>
   iv !== undefined && Number.isFinite(iv) && iv > 0 ? 0.5 * realised + 0.5 * iv : realised;
 

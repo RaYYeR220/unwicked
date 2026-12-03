@@ -20,7 +20,10 @@ export interface OracleStatus {
   /** Last successful push, kept across skipped/failed cycles. */
   push?: RiskPush;
   pushAt?: number;
+  /** Signature of the push made in this cycle (only on a `pushed` row). */
   signature?: string;
+  /** Signature of the last successful push, kept across skipped/failed cycles. */
+  pushSignature?: string;
 }
 
 export class KeeperState {

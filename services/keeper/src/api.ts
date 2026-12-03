@@ -103,7 +103,10 @@ export function normaliseIp(raw: string): string | undefined {
   const [head, tail] = ip.split("::");
   const h = head ? head.split(":") : [];
   const t = tail ? tail.split(":") : [];
-  const groups = ip.includes("::") ? [...h, ...Array(8 - h.length - t.length).fill("0"), ...t] : h;
+  // "::" stands for at least one zero group: more than 7 explicit groups next to it is malformed (and would be a negative fill)
+  const fill = 8 - h.length - t.length;
+  if (ip.includes("::") && fill < 1) return undefined;
+  const groups = ip.includes("::") ? [...h, ...Array<string>(fill).fill("0"), ...t] : h;
   if (groups.length !== 8 || groups.some((g) => g.length < 1 || g.length > 4)) return undefined;
   return groups.slice(0, 4).map((g) => g.replace(/^0+(?=.)/, "")).join(":") + "::/64";
 }
@@ -145,7 +148,7 @@ export function createApp(deps: ApiDeps): Hono {
     respond(c, [...deps.oracle].map(([symbol, o]) => ({
       symbol, at: o.at, result: o.result, source: o.source ?? null, reason: o.result === "pushed" ? null : o.detail,
       detail: o.detail, signature: o.signature ?? null,
-      lastPush: o.push ? { at: o.pushAt ?? null, sigmaAtmPpm: o.push.sigmaAtmPpm, skewPutPpm: o.push.skewPutPpm, skewCallPpm: o.push.skewCallPpm, fundingPpmPerHour: o.push.fundingPpmPerHour } : null,
+      lastPush: o.push ? { at: o.pushAt ?? null, signature: o.pushSignature ?? null, sigmaAtmPpm: o.push.sigmaAtmPpm, skewPutPpm: o.push.skewPutPpm, skewCallPpm: o.push.skewCallPpm, fundingPpmPerHour: o.push.fundingPpmPerHour } : null,
     }))));
 
   app.get("/series", (c) => {

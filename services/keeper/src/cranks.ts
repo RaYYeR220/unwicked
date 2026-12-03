@@ -1,9 +1,7 @@
 /**
  * Job framework and the jobs themselves. Each job is an independent loop that
  * never overlaps itself and never takes the process down: errors are counted and
- * logged. Jobs that need instructions the SDK does not have yet (hedge, collateral
- * moves, settlement) are declared here, disabled, and switch on when a builder is
- * registered with `registerPartBJob`.
+ * logged. The hedge, collateral and settlement jobs live in `ops-jobs.ts`.
  */
 import type { Instruction, TransactionSigner } from "@solana/kit";
 import {
@@ -18,10 +16,13 @@ import type { LookupTableManager } from "./alt.js";
 import type { Chain } from "./chain.js";
 import type { KeeperConfig } from "./config.js";
 import { type EventsFile, earningsFromMetadata, type Earnings } from "./events.js";
+import type { PhoenixRest } from "./collateral.js";
 import { createSeriesIx, setRiskParamsIx } from "./ix.js";
-import { type OracleSource, decideRiskParams, realisedVolAnnualised } from "./oracle.js";
+import { type OracleSource, decideRiskParams, realisedVolAnnualised, volSource } from "./oracle.js";
+import { type HedgeGate, collateralJob, hedgeJob, settleJob, sweepJob, syncHedgeJob } from "./ops-jobs.js";
+import type { ClockSkew, SettleTracker } from "./settlement.js";
 import { planSeries, type MarketState } from "./scheduler.js";
-import type { KeeperState } from "./state.js";
+import type { KeeperState, OracleStatus } from "./state.js";
 import type { Store } from "./store.js";
 
 export interface JobContext {
@@ -34,6 +35,12 @@ export interface JobContext {
   lut: LookupTableManager;
   oracle: OracleSource;
   events: EventsFile;
+  /** Phoenix REST reads (hedger margin, marks) for the collateral policy. */
+  rest: PhoenixRest;
+  hedgeGate: HedgeGate;
+  /** Cluster-clock offset for the settlement bucket timing. */
+  clock: ClockSkew;
+  settle: SettleTracker;
   log: (msg: string) => void;
 }
 
@@ -119,24 +126,27 @@ export const oracleJob = (intervalMs: number): Job => ({
   async run(ctx) {
     const snap = await ctx.state.refresh(0);
     const now = Date.now();
-    let pushed = 0;
+    let nPushed = 0;
     let skipped = 0;
     let failed = 0;
     for (const { address, market } of snap.protocol.markets) {
       const symbol = marketSymbol(market);
-      const status = (result: string, detail: string, extra: object = {}) =>
-        {
-        const prev = ctx.state.oracle.get(symbol);
-        const pushed = result === "pushed";
+      const prev = ctx.state.oracle.get(symbol);
+      // `signature` belongs to the row's own push: skipped and failed rows carry none. The last successful
+      // push (with its signature) is kept in `push`/`pushAt`/`pushSignature` across cycles.
+      const status = (result: string, detail: string, extra: Partial<OracleStatus> = {}) => {
+        const isPush = result === "pushed";
         ctx.state.oracle.set(symbol, {
-          at: now, result, detail, push: prev?.push, signature: prev?.signature, pushAt: prev?.pushAt, ...extra,
-          ...(pushed ? { pushAt: now } : {}),
+          at: now, result, detail, push: prev?.push, pushAt: prev?.pushAt, pushSignature: prev?.pushSignature, ...extra,
+          ...(isPush ? { pushAt: now, pushSignature: extra.signature } : {}),
         });
-      }
+      };
       try {
         const closes = await ctx.oracle.hourlyCloses(symbol, now).catch(() => []);
         const realised = closes.length >= 2 ? realisedVolAnnualised(closes) : undefined;
         const iv = await ctx.oracle.atmIv(symbol, now).catch(() => undefined);
+        // a NaN or non-positive IV is no IV: label the source by what the decision can actually use
+        const source = volSource(iv);
         const fundingPpm = await ctx.oracle.fundingPpm(symbol, now).catch(() => undefined);
         const d = decideRiskParams({
           symbol, market, nowSecs: Math.floor(now / 1000), realised, candles: closes.length, iv, fundingPpm,
@@ -144,7 +154,7 @@ export const oracleJob = (intervalMs: number): Job => ({
         });
         if ("skip" in d) {
           skipped++;
-          status("skipped", d.skip, { source: iv !== undefined ? "realised+deribit" : "realised" });
+          status("skipped", d.skip, { source });
           continue;
         }
         const ix = await setRiskParamsIx(ctx.riskAuthority, address, {
@@ -152,8 +162,8 @@ export const oracleJob = (intervalMs: number): Job => ({
           spreadBps: d.push.spreadBps, minFeeBps: d.push.minFeeBps, fundingPpmPerHour: d.push.fundingPpmPerHour,
         });
         const res = await ctx.chain.send([ix], ctx.keeper);
-        pushed++;
-        status("pushed", `sigma ${d.push.sigmaAtmPpm} (raw ${d.push.rawSigmaPpm}), iv ${iv ?? "n/a"}`, { push: d.push, signature: res.signature, source: iv !== undefined ? "realised+deribit" : "realised" });
+        nPushed++;
+        status("pushed", `sigma ${d.push.sigmaAtmPpm} (raw ${d.push.rawSigmaPpm}), iv ${source === "realised+deribit" ? iv : "n/a"}`, { push: d.push, signature: res.signature, source });
       } catch (e) {
         failed++;
         status("error", (e as Error).message);
@@ -161,7 +171,7 @@ export const oracleJob = (intervalMs: number): Job => ({
       }
     }
     await ctx.state.refresh(0);
-    return `pushed ${pushed}, skipped ${skipped}, failed ${failed}`;
+    return `pushed ${nPushed}, skipped ${skipped}, failed ${failed}`;
   },
 });
 
@@ -280,45 +290,16 @@ export const refreshNavJob = (intervalMs: number): Job => ({
   },
 });
 
-// ------------------------------------------------------- part B (pluggable)
-
-export const PART_B_JOBS = {
-  hedge: { intervalMs: 20_000, note: "hedge every 20 s per market, ignoring HedgeBandNotExceeded" },
-  sync_hedge: { intervalMs: 20_000, note: "sync_hedge after a hedge order fills" },
-  move_collateral: { intervalMs: 60_000, note: "keep Phoenix margin usage in [30%, 60%] and idle >= next-24h payouts + $20" },
-  sweep_collateral: { intervalMs: 300_000, note: "sweep isolated-subaccount collateral" },
-  record_sample: { intervalMs: 30_000, note: "settlement samples every 30 s inside the window" },
-  finalize_settlement: { intervalMs: 30_000, note: "finalize_settlement once enough samples exist" },
-} as const;
-export type PartBJobName = keyof typeof PART_B_JOBS;
-
-export type PartBRunner = (ctx: JobContext) => Promise<string | void>;
-const partB = new Map<PartBJobName, PartBRunner>();
-
-/** Plug in a job once the SDK has its instruction builder. Call before `buildJobs`. */
-export function registerPartBJob(name: PartBJobName, run: PartBRunner): void {
-  partB.set(name, run);
-}
-
-export function partBJobs(): Job[] {
-  return (Object.keys(PART_B_JOBS) as PartBJobName[]).map((name) => {
-    const run = partB.get(name);
-    return {
-      name,
-      intervalMs: PART_B_JOBS[name].intervalMs,
-      enabled: !!run,
-      disabledReason: run ? undefined : `disabled: needs the SDK builder (${PART_B_JOBS[name].note})`,
-      run: run ?? (async () => "disabled"),
-    };
-  });
-}
-
 export function buildJobs(cfg: KeeperConfig): Job[] {
   return [
     oracleJob(cfg.intervals.oracleMs),
     schedulerJob(cfg.intervals.schedulerMs),
     updateSeriesJob(cfg.intervals.updateSeriesMs),
     refreshNavJob(cfg.intervals.refreshNavMs),
-    ...partBJobs(),
+    hedgeJob(cfg.intervals.hedgeMs),
+    syncHedgeJob(cfg.intervals.syncHedgeMs),
+    collateralJob(cfg.intervals.collateralMs),
+    sweepJob(cfg.intervals.sweepMs),
+    settleJob(cfg.intervals.settleMs),
   ];
 }

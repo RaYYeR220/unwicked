@@ -1,0 +1,233 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { type Address, getAddressDecoder } from "@solana/kit";
+import { UNWICKED_PROGRAM_ID, type Protocol, type Series } from "@unwicked/sdk";
+import idl from "@unwicked/sdk/idl" with { type: "json" };
+import type { JobContext } from "../src/cranks.js";
+import { HedgeGate, hedgeJob, hedgeMarket, isBandRefusal, settleJob, sweepJob } from "../src/ops-jobs.js";
+import { ClockSkew, SettleTracker } from "../src/settlement.js";
+
+const dec = getAddressDecoder();
+const addr = (n: number): Address => {
+  const b = new Uint8Array(32);
+  b[0] = n;
+  b[31] = 9;
+  return dec.decode(b);
+};
+const ZERO = "11111111111111111111111111111111" as Address;
+const disc = (name: string) => Buffer.from(idl.instructions.find((i) => i.name === name)!.discriminator).toString("hex");
+const nameOf = (ix: { data?: Uint8Array | readonly number[] }) =>
+  idl.instructions.find((i) => Buffer.from(ix.data!.slice(0, 8)).toString("hex") === Buffer.from(i.discriminator).toString("hex"))?.name;
+
+const E = 1_800_000_000;
+const MARKET = addr(2);
+const SERIES = addr(60);
+const config = { paused: false, markFreshSlots: 50n, usdcMint: addr(13), totalLiveSeries: 1, paramsStaleSecs: 10_800n } as unknown as Protocol["config"];
+const market = (live: Address[], hedgeBaseLots = 0n) =>
+  ({ symbol: new Uint8Array(16), phoenixMarket: addr(1), assetIndex: 0, isolatedSub: 0, hedgeBaseLots, liveSeries: [...live, ...Array(4 - live.length).fill(ZERO)] }) as unknown as Protocol["markets"][number]["market"];
+const phoenix = {
+  program: addr(30), hawkeyeProgram: addr(31), globalConfig: addr(32), logAuthority: addr(33), perpAssetMap: addr(34), collateralMint: addr(35),
+  globalVault: addr(36), withdrawQueue: addr(37), traderTail: [addr(38), addr(39)],
+};
+const protocol = (live: Address[], hedgeBaseLots = 0n, pendingWithdraw = 0n): Protocol => ({
+  config: { ...config }, vault: { usdc: addr(20), pendingPayouts: 0n, pendingPhoenixWithdrawUsdc: pendingWithdraw } as unknown as Protocol["vault"],
+  markets: [{ address: MARKET, market: market(live, hedgeBaseLots) }], phoenix,
+});
+const bandError = () => Object.assign(new Error("simulation failed"), { context: { code: 6023 } });
+
+const seriesAt = (over: Partial<Series> = {}): Series =>
+  ({
+    market: MARKET, expiryTs: BigInt(E), status: 0, sampleCount: 0, lastSampleBucket: 0n, lastSampleMarkSlot: 0n, cacheSlot: 2_000n, ...over,
+  }) as unknown as Series;
+
+interface Fake {
+  ctx: JobContext;
+  sent: { name: string | undefined; opts: unknown }[];
+  send: ReturnType<typeof vi.fn>;
+  state: { protocol: Protocol; series: { address: Address; series: Series }[] };
+}
+
+function fake(init: { protocol: Protocol; series?: Series[]; markSlot?: bigint; slot?: bigint; sendImpl?: (name: string | undefined) => void }): Fake {
+  const state = { protocol: init.protocol, series: (init.series ?? []).map((s) => ({ address: SERIES, series: s })) };
+  const sent: Fake["sent"] = [];
+  const send = vi.fn(async (ixs: { programAddress: string; data?: Uint8Array }[], _payer: unknown, opts: unknown) => {
+    const ix = ixs.find((i) => i.programAddress === UNWICKED_PROGRAM_ID)!;
+    const name = nameOf(ix);
+    sent.push({ name, opts });
+    init.sendImpl?.(name);
+    return { signature: `sig-${sent.length}`, ok: true };
+  });
+  const markSlot = init.markSlot ?? 2_000n;
+  const chain = {
+    send,
+    loadSeries: async () => state.series,
+    rpc: {
+      getSlot: () => ({ send: async () => init.slot ?? 2_010n }),
+      getBlockTime: () => ({ send: async () => null }),
+      getAccountInfo: () => ({ send: async () => ({ value: { data: [Buffer.from(new BigUint64Array([markSlot]).buffer).toString("base64"), "base64"] } }) }),
+      getTokenAccountBalance: () => ({ send: async () => ({ value: { amount: "0" } }) }),
+    },
+  };
+  const ctx = {
+    chain,
+    state: { refresh: async () => ({ at: Date.now(), protocol: state.protocol, series: state.series }), oracle: new Map() },
+    lut: { ensure: async () => ({ table: addr(70), addresses: [], ready: false }) },
+    keeper: { address: addr(12) },
+    hedgeGate: new HedgeGate(1_500),
+    clock: new ClockSkew(),
+    settle: new SettleTracker(),
+    log: () => {},
+  } as unknown as JobContext;
+  return { ctx, sent, send, state };
+}
+
+describe("HedgeGate", () => {
+  it("never allows two sends for a market within a slot, or concurrently", () => {
+    let t = 10_000;
+    const g = new HedgeGate(1_500, () => t);
+    expect(g.tryAcquire("m")).toBe(true);
+    expect(g.tryAcquire("m")).toBe(false); // in flight
+    g.release("m");
+    t += 400; // one slot later
+    expect(g.tryAcquire("m")).toBe(false);
+    t += 1_200;
+    expect(g.tryAcquire("m")).toBe(true);
+    expect(g.tryAcquire("other")).toBe(true); // other markets are independent
+  });
+});
+
+describe("hedge job", () => {
+  it("band refusal is recognised only for HedgeBandNotExceeded", () => {
+    expect(isBandRefusal(bandError())).toBe(true);
+    expect(isBandRefusal(Object.assign(new Error("x"), { context: { code: 6013 } }))).toBe(false);
+    expect(isBandRefusal(new Error("boom"))).toBe(false);
+  });
+
+  it("sends one hedge per market and treats HedgeBandNotExceeded as quiet", async () => {
+    const f = fake({ protocol: protocol([SERIES]) });
+    f.send.mockRejectedValueOnce(bandError());
+    const logs: string[] = [];
+    (f.ctx as { log: (m: string) => void }).log = (m) => logs.push(m);
+    const msg = await hedgeJob(20_000).run(f.ctx);
+    expect(msg).toMatch(/in band 1/);
+    expect(msg).toMatch(/failed 0/);
+    expect(logs).toEqual([]);
+    expect(f.send).toHaveBeenCalledTimes(1);
+  });
+
+  it("other errors are logged and counted, and a second pass inside the same slot is gated", async () => {
+    const f = fake({ protocol: protocol([SERIES]) });
+    f.send.mockRejectedValueOnce(new Error("rpc down"));
+    const logs: string[] = [];
+    (f.ctx as { log: (m: string) => void }).log = (m) => logs.push(m);
+    expect(await hedgeJob(20_000).run(f.ctx)).toMatch(/failed 1/);
+    expect(logs[0]).toMatch(/rpc down/);
+    expect(await hedgeMarket(f.ctx, MARKET)).toBe("gated"); // released just now: still inside the gap
+    expect(f.send).toHaveBeenCalledTimes(1);
+  });
+
+  it("a market with no live series and no hedge is left alone", async () => {
+    const f = fake({ protocol: protocol([], 0n) });
+    expect(await hedgeMarket(f.ctx, MARKET)).toBe("idle");
+    expect(f.send).not.toHaveBeenCalled();
+    const g = fake({ protocol: protocol([], 5n) }); // a position left over: still hedged (unwound)
+    expect(await hedgeMarket(g.ctx, MARKET)).toBe("sent");
+  });
+});
+
+describe("sweep job", () => {
+  it("sweeps only when the hedger holds something", async () => {
+    const f = fake({ protocol: protocol([]) });
+    expect(await sweepJob(300_000).run(f.ctx)).toBe("nothing to sweep");
+    (f.ctx.chain as any).rpc.getTokenAccountBalance = () => ({ send: async () => ({ value: { amount: "1500000" } }) });
+    expect(await sweepJob(300_000).run(f.ctx)).toMatch(/swept collateral 1500000/);
+    expect(f.sent.map((s) => s.name)).toEqual(["sweep_collateral"]);
+  });
+});
+
+describe("settle job", () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+  const setNow = (secsAfterExpiry: number) => vi.setSystemTime((E + secsAfterExpiry) * 1000);
+
+  it("is idle before any series is close to expiry", async () => {
+    setNow(-600);
+    const f = fake({ protocol: protocol([SERIES]), series: [seriesAt()] });
+    expect(await settleJob(1_000).run(f.ctx)).toBe("idle");
+    expect(f.send).not.toHaveBeenCalled();
+  });
+
+  it("records a sample at the start of a bucket, once per bucket, and never twice for the same one", async () => {
+    setNow(20.6); // bucket 1, 0.6 s in
+    const f = fake({ protocol: protocol([SERIES]), series: [seriesAt({ status: 1, sampleCount: 1, lastSampleBucket: 0n, lastSampleMarkSlot: 1_500n })] });
+    await settleJob(1_000).run(f.ctx);
+    expect(f.sent.map((s) => s.name)).toEqual(["record_sample"]);
+    // the chain now shows bucket 1 as sampled: the next tick in the same bucket sends nothing
+    f.state.series = [{ address: SERIES, series: seriesAt({ status: 1, sampleCount: 2, lastSampleBucket: 1n, lastSampleMarkSlot: 2_000n }) }];
+    setNow(21.6);
+    await settleJob(1_000).run(f.ctx);
+    expect(f.sent).toHaveLength(1);
+  });
+
+  it("does not send while the mark slot has not advanced, and retries when it has", async () => {
+    setNow(20.6);
+    const s = seriesAt({ status: 1, sampleCount: 1, lastSampleBucket: 0n, lastSampleMarkSlot: 2_000n });
+    const f = fake({ protocol: protocol([SERIES]), series: [s], markSlot: 2_000n });
+    expect(await settleJob(1_000).run(f.ctx)).toMatch(/mark not-advanced/);
+    expect(f.send).not.toHaveBeenCalled();
+    (f.ctx.chain as any).rpc.getAccountInfo = () => ({ send: async () => ({ value: { data: [Buffer.from(new BigUint64Array([2_005n]).buffer).toString("base64"), "base64"] } }) });
+    setNow(22.6);
+    await settleJob(1_000).run(f.ctx);
+    expect(f.sent.map((x) => x.name)).toEqual(["record_sample"]);
+  });
+
+  it("finalizes after +300 s with enough samples, then rebuilds the live sets and hedges the market", async () => {
+    setNow(302);
+    const f = fake({ protocol: protocol([SERIES]), series: [seriesAt({ status: 1, sampleCount: 15, lastSampleBucket: 14n, lastSampleMarkSlot: 1_900n })] });
+    f.send.mockImplementation(async (ixs: any[]) => {
+      const name = nameOf(ixs.find((i) => i.programAddress === UNWICKED_PROGRAM_ID));
+      f.sent.push({ name, opts: undefined });
+      if (name === "finalize_settlement") {
+        // the finalize empties the market's live set; the refreshed snapshot shows it
+        f.state.protocol = protocol([], 7n);
+        f.state.series = [];
+      }
+      return { signature: `sig-${f.sent.length}`, ok: true };
+    });
+    await settleJob(1_000).run(f.ctx);
+    expect(f.sent.map((s) => s.name)).toEqual(["finalize_settlement", "hedge"]);
+    // housekeeping ran once: the next tick (series gone from the live set) sends nothing more
+    setNow(303);
+    await settleJob(1_000).run(f.ctx);
+    expect(f.sent).toHaveLength(2);
+  });
+
+  it("an already-settled error from the finalize still triggers the rebuild + hedge", async () => {
+    setNow(302);
+    const f = fake({ protocol: protocol([SERIES]), series: [seriesAt({ status: 1, sampleCount: 15, lastSampleBucket: 14n })] });
+    f.send.mockImplementation(async (ixs: any[]) => {
+      const name = nameOf(ixs.find((i) => i.programAddress === UNWICKED_PROGRAM_ID));
+      f.sent.push({ name, opts: undefined });
+      if (name === "finalize_settlement") throw Object.assign(new Error("simulation failed"), { context: { code: 6019 } });
+      return { signature: "s", ok: true };
+    });
+    await settleJob(1_000).run(f.ctx);
+    expect(f.sent.map((s) => s.name)).toEqual(["finalize_settlement", "hedge"]);
+  });
+
+  it("does nothing while the protocol is paused", async () => {
+    setNow(20.6);
+    const p = protocol([SERIES]);
+    (p.config as { paused: boolean }).paused = true;
+    const f = fake({ protocol: p, series: [seriesAt({ status: 1, sampleCount: 1 })] });
+    expect(await settleJob(1_000).run(f.ctx)).toMatch(/paused/);
+    expect(f.send).not.toHaveBeenCalled();
+  });
+
+  it("keeps an expired series' cache warm with update_series, after the sample", async () => {
+    setNow(20.6);
+    const f = fake({ protocol: protocol([SERIES]), slot: 2_030n, series: [seriesAt({ status: 1, sampleCount: 1, lastSampleBucket: 0n, lastSampleMarkSlot: 1_500n, cacheSlot: 1_000n })] });
+    const msg = await settleJob(1_000).run(f.ctx);
+    expect(f.sent.map((s) => s.name), String(msg)).toEqual(["record_sample", "update_series"]);
+    void disc;
+  });
+});

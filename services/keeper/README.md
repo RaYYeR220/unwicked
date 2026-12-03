@@ -40,9 +40,10 @@ but sends nothing (signatures are fake), which is the way to watch a new deploym
 | `CORS_ORIGINS` | `*` | Comma-separated origins allowed to call the API. |
 | `EXPLORER_CLUSTER` | empty | `devnet` etc. for explorer links; empty = mainnet. |
 | `TRUSTED_IP_HEADER` | none | A header your edge sets itself (`Fly-Client-IP`, `CF-Connecting-IP`, `X-Real-IP`): used verbatim as the visitor's address. Preferred. |
-| `TRUST_PROXY` / `TRUSTED_PROXY_HOPS` | off / 1 | Without a trusted header: read `X-Forwarded-For` and take the entry `TRUSTED_PROXY_HOPS` from the **right** (proxies append, so the left side is client-controlled). |
+| `TRUST_PROXY` / `TRUSTED_PROXY_HOPS` | off / 1 | Without a trusted header: read `X-Forwarded-For` and take the entry `TRUSTED_PROXY_HOPS` from the **right** (proxies append, so the left side is client-controlled). **Behind a proxy with `TRUST_PROXY` off, every visitor shares the proxy's socket address and so one demo bucket (3 trades a day for everyone).** Set `TRUSTED_IP_HEADER` or `TRUST_PROXY=1` there. |
 | `LOOKUP_TABLE_ADDRESS` | none | Existing ALT; otherwise the keeper creates one and stores its address. |
 | `ORACLE_INTERVAL_MS` / `SCHEDULER_INTERVAL_MS` / `UPDATE_SERIES_INTERVAL_MS` / `REFRESH_NAV_INTERVAL_MS` / `INDEXER_POLL_MS` | 900000 / 60000 / 20000 / 45000 / 30000 | Job cadence. NAV defaults to 45 s because `nav_fresh_slots` is 150 (~60 s). |
+| `HEDGE_INTERVAL_MS` / `SYNC_HEDGE_INTERVAL_MS` / `COLLATERAL_INTERVAL_MS` / `SWEEP_INTERVAL_MS` / `SETTLE_INTERVAL_MS` | 20000 / 60000 / 60000 / 300000 / 1000 | Cadence of the hedge, collateral and settlement jobs. |
 | `DEMO_ENABLED` | on | `0` turns the demo off. |
 | `DEMO_MARGIN_USDC` | `2000000` | Micro-USDC margin per demo trade ($2). |
 | `DEMO_PER_IP_PER_DAY` / `DEMO_GLOBAL_PER_DAY` | 3 / 40 | UTC-day caps, persisted. |
@@ -60,7 +61,11 @@ counted (see `GET /health`), never fatal.
 | `scheduler` | 60 s | Creates missing series (calendar below) within 4 live per market and 32 total; new series PDAs go into the lookup table straight away. Retires nothing. |
 | `update_series` | 20 s | One `update_series` tx per live series (400k CU, four in flight). |
 | `refresh_nav` | 45 s | Makes sure the lookup table holds every live series (extends it if not, then waits a slot), then v0 `refresh_nav`. |
-| `hedge`, `sync_hedge`, `move_collateral`, `sweep_collateral`, `record_sample`, `finalize_settlement` | n/a | **Disabled.** Their instructions are not in the IDL yet. Call `registerPartBJob(name, run)` from `src/cranks.ts` once the SDK has the builder and the job switches on with its default cadence. `GET /health` shows them with the reason. |
+| `hedge` | 20 s | `hedge` per market with a live series or an open hedge. A gap inside the band is `HedgeBandNotExceeded`: skipped quietly. A gate allows at most one send per market per 1.5 s (the program takes one order per market per slot). |
+| `sync_hedge` | 60 s | `sync_hedge` per market, so `refresh_nav` (which trusts `Market.hedge_base_lots`) sees the real Phoenix position after a liquidation. |
+| `move_collateral` | 60 s | Reads the hedger's per-subaccount portfolio value and initial margin from Phoenix REST (`GET /v1/trader/state/{hedger}`) and the vault USDC balance, then `decideCollateral` (pure, tested): usage above 60% tops the subaccount up to 45%, below 30% frees the excess down to 45%; idle vault USDC is kept at or above `pending_payouts` + the intrinsic value of series expiring within 24 h + $20. When both cannot hold, margin wins over the 24 h reserve but never over `pending_payouts` + $20. No withdrawal is requested while `pending_phoenix_withdraw_usdc > 0` (the queued amount is still in Phoenix equity, so usage looks low). Moves under $5 are skipped. |
+| `sweep_collateral` | 5 min | `sweep_collateral` when the hedger's Phoenix-collateral or USDC token account holds a balance (a queued withdrawal Phoenix paid out later). |
+| `settle` | 1 s | For every series at or past expiry and not settled: records a sample a fraction of a second into each 20 s bucket (the program accepts only the first 5 s of a bucket, one per bucket, with a strictly newer Phoenix mark slot, so it skips the send while the mark has not advanced and retries inside the window), finalizes at `expiry + 300 s` + 1.5 s with 3+ samples, then reloads the live sets and the lookup table and runs `hedge` for the market. If the window closed with fewer than 3 samples (keeper was down) it samples once per bucket as the keeper until it has 3, then finalizes. Keeps an expired series' cache warm with `update_series` (never ahead of a sample). Does nothing while the protocol is paused (`record_sample` is refused then; `redeem` is not). Bucket timing uses the cluster clock, estimated from a recent block time. |
 
 Skews (ppm): crypto put 250k / call 150k, equities 200k / 120k, commodities 150k / 100k, fx 80k / 80k.
 
@@ -83,8 +88,9 @@ Skews (ppm): crypto put 250k / call 150k, equities 200k / 120k, commodities 150k
 
 A `logsSubscribe` on the program plus a signature poll as fallback feed one
 `processTransaction`. Successful transactions yield the program's Anchor events
-(decoded from the IDL, so new events are picked up when the IDL gains them;
-`Bought`/`Closed` are `trade`, `Hedge*` are `hedge`, `Settled*` are `settle`).
+(decoded from the IDL, so new events are picked up when the IDL gains them).
+Activity buckets: `Bought`, `Closed` and `Redeemed` are `trade` (what holders do; a redeem takes its qty off
+`/positions`), `Hedged` and `HedgeSynced` are `hedge`, `SampleRecorded` and `Settled` are `settle`.
 Failed transactions become **refusals**: custom code, error name from the SDK
 map (only when the failing program is Unwicked, not a CPI), instruction name,
 signer. Stored in SQLite.
@@ -96,7 +102,7 @@ JSON, CORS enabled. 64/128-bit integers are strings.
 - `GET /health` jobs, snapshot age
 - `GET /oracle` per market: last result (pushed/skipped/error), sigma source, skip reason, last successful push
 - `GET /markets`, `GET /series`, `GET /vault` (with the refusal scoreboard)
-- `GET /positions/:owner` net Bought minus Closed from indexed events; the Token-2022 balance on chain is the source of truth
+- `GET /positions/:owner` net Bought minus Closed and Redeemed from indexed events; the Token-2022 balance on chain is the source of truth
 - `GET /activity?type=hedge|refusal|settle|trade&limit=` newest first
 - `GET /api/meta/:mint` Token-2022 metadata JSON (name, symbol, description, image, attributes) for a position mint of a live series; image is a placeholder under `META_IMAGE_BASE`
 - `POST /demo/try {market, side: "long"|"short", leverage}` buys $2 of margin from the demo wallet

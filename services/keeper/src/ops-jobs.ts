@@ -1,0 +1,302 @@
+/**
+ * Part B jobs: hedge, sync_hedge, collateral policy, sweep and settlement. The decisions live in
+ * pure modules (`settlement.ts`, `collateral.ts`); this file reads the chain, calls them and sends.
+ */
+import type { Address, Instruction } from "@solana/kit";
+import {
+  type Protocol,
+  errorNameFromCode,
+  extractCustomErrorCode,
+  finalizeSettlementTx,
+  hedgeTx,
+  hedgerTokenAccounts,
+  liveSeriesOf,
+  marketSymbol,
+  moveCollateralTx,
+  recordSampleTx,
+  setComputeUnitLimitIx,
+  sweepCollateralTx,
+  syncHedgeTx,
+  updateSeriesIx,
+} from "@unwicked/sdk";
+import type { Chain, SendOptions } from "./chain.js";
+import { decideCollateral, expectedPayouts24h } from "./collateral.js";
+import type { Job, JobContext } from "./cranks.js";
+import { markGate, markSlotSlice, parseMarkSlot, planSettlement } from "./settlement.js";
+
+// ------------------------------------------------------------------ helpers
+
+/** Never two hedge sends for one market closer than a slot, and never two at once. */
+export class HedgeGate {
+  private inflight = new Set<string>();
+  private lastEnd = new Map<string, number>();
+  constructor(private readonly minGapMs = 1_500, private readonly nowFn: () => number = Date.now) {}
+  tryAcquire(market: string): boolean {
+    if (this.inflight.has(market)) return false;
+    if (this.nowFn() - (this.lastEnd.get(market) ?? 0) < this.minGapMs) return false;
+    this.inflight.add(market);
+    return true;
+  }
+  release(market: string): void {
+    this.inflight.delete(market);
+    this.lastEnd.set(market, this.nowFn());
+  }
+}
+
+export const isBandRefusal = (e: unknown): boolean => {
+  const code = extractCustomErrorCode(e);
+  return code !== undefined && errorNameFromCode(code) === "HedgeBandNotExceeded";
+};
+
+let tablesMemo: { at: number; value: SendOptions } | undefined;
+
+/** Lookup tables for the big transactions, memoised for a few seconds (ensure() costs RPC calls). */
+async function sendOptions(ctx: JobContext, protocol: Protocol, force = false): Promise<SendOptions> {
+  if (!force && tablesMemo && Date.now() - tablesMemo.at < 15_000) return tablesMemo.value;
+  const t = await ctx.lut.ensure(protocol);
+  const value: SendOptions = t.ready ? { lookupTables: { [t.table]: t.addresses } } : {};
+  tablesMemo = { at: Date.now(), value };
+  return value;
+}
+
+async function tokenBalance(chain: Chain, account: Address): Promise<bigint> {
+  try {
+    const r = await chain.rpc.getTokenAccountBalance(account, { commitment: "confirmed" }).send();
+    return BigInt(r.value.amount);
+  } catch {
+    return 0n; // no such account: nothing to move
+  }
+}
+
+const needsHedge = (m: Protocol["markets"][number]) => liveSeriesOf(m.market).length > 0 || m.market.hedgeBaseLots !== 0n;
+
+// -------------------------------------------------------------------- hedge
+
+export type HedgeOutcome = "sent" | "band" | "gated" | "idle";
+
+/** One `hedge` for a market; a gap inside the band is a quiet "band", not an error. */
+export async function hedgeMarket(ctx: JobContext, marketAddr: Address, opts?: SendOptions): Promise<HedgeOutcome> {
+  const snap = await ctx.state.refresh(2_000);
+  const entry = snap.protocol.markets.find((m) => m.address === marketAddr);
+  if (!entry || !needsHedge(entry)) return "idle";
+  if (!ctx.hedgeGate.tryAcquire(marketAddr)) return "gated";
+  try {
+    const ixs = await hedgeTx(snap.protocol, marketAddr);
+    await ctx.chain.send(ixs as Instruction[], ctx.keeper, opts ?? (await sendOptions(ctx, snap.protocol)));
+    return "sent";
+  } catch (e) {
+    if (isBandRefusal(e)) return "band";
+    throw e;
+  } finally {
+    ctx.hedgeGate.release(marketAddr);
+  }
+}
+
+export const hedgeJob = (intervalMs: number): Job => ({
+  name: "hedge",
+  intervalMs,
+  enabled: true,
+  async run(ctx) {
+    const snap = await ctx.state.refresh(2_000);
+    const opts = await sendOptions(ctx, snap.protocol);
+    const n = { sent: 0, band: 0, gated: 0, idle: 0, failed: 0 };
+    for (const m of snap.protocol.markets) {
+      try {
+        n[await hedgeMarket(ctx, m.address, opts)]++;
+      } catch (e) {
+        n.failed++;
+        ctx.log(`[hedge] ${marketSymbol(m.market)}: ${(e as Error).message}`);
+      }
+    }
+    return `sent ${n.sent}, in band ${n.band}, idle ${n.idle}, gated ${n.gated}, failed ${n.failed}`;
+  },
+});
+
+export const syncHedgeJob = (intervalMs: number): Job => ({
+  name: "sync_hedge",
+  intervalMs,
+  enabled: true,
+  async run(ctx) {
+    const snap = await ctx.state.refresh(2_000);
+    const opts = await sendOptions(ctx, snap.protocol);
+    let ok = 0;
+    let failed = 0;
+    for (const m of snap.protocol.markets) {
+      try {
+        await ctx.chain.send((await syncHedgeTx(snap.protocol, m.address)) as Instruction[], ctx.keeper, opts);
+        ok++;
+      } catch (e) {
+        failed++;
+        ctx.log(`[sync_hedge] ${marketSymbol(m.market)}: ${(e as Error).message}`);
+      }
+    }
+    return `synced ${ok}/${snap.protocol.markets.length}${failed ? `, ${failed} failed` : ""}`;
+  },
+});
+
+// --------------------------------------------------------------- collateral
+
+export const collateralJob = (intervalMs: number): Job => ({
+  name: "move_collateral",
+  intervalMs,
+  enabled: true,
+  async run(ctx) {
+    const snap = await ctx.state.refresh(2_000);
+    const p = snap.protocol;
+    const acc = await hedgerTokenAccounts(p);
+    const wanted = new Set<number>([0, ...p.markets.map((m) => m.market.isolatedSub).filter((s) => s !== 0)]);
+    const { states, errors } = await ctx.rest.traderStates(acc.hedger);
+    const subs = states.filter((s) => wanted.has(s.sub));
+    if (!subs.some((s) => s.sub === 0)) return `no margin data for the cross account (margin errors on ${errors.join(",") || "none"}), skipped`;
+
+    const nowSecs = Math.floor(Date.now() / 1000);
+    const horizon = snap.series.filter((s) => s.series.status !== 2 && Number(s.series.expiryTs) <= nowSecs + 86_400);
+    const marks = new Map<string, bigint>();
+    for (const m of p.markets) {
+      if (!horizon.some((s) => s.series.market === m.address)) continue;
+      try {
+        marks.set(m.address, await ctx.rest.markFp(marketSymbol(m.market)));
+      } catch (e) {
+        ctx.log(`[move_collateral] mark ${marketSymbol(m.market)}: ${(e as Error).message}; using cached liability`);
+      }
+    }
+    const decision = decideCollateral({
+      vaultUsdc: await tokenBalance(ctx.chain, p.vault.usdc),
+      pendingPayouts: p.vault.pendingPayouts,
+      intrinsicUsdc: expectedPayouts24h(snap.series, marks, nowSecs),
+      pendingPhoenixWithdraw: p.vault.pendingPhoenixWithdrawUsdc,
+      subs,
+    });
+    for (const n of decision.notes) ctx.log(`[move_collateral] ${n}`);
+    const opts = decision.moves.length ? await sendOptions(ctx, p) : {};
+    let done = 0;
+    for (const m of decision.moves) {
+      try {
+        const ixs = await moveCollateralTx({ signer: ctx.keeper, protocol: p, amount: m.amount, toPhoenix: m.toPhoenix, sub: m.sub });
+        const res = await ctx.chain.send(ixs as Instruction[], ctx.keeper, opts);
+        done++;
+        ctx.log(`[move_collateral] ${m.toPhoenix ? "to" : "from"} Phoenix sub ${m.sub} ${m.amount} (${m.reason}) ${res.signature}`);
+      } catch (e) {
+        ctx.log(`[move_collateral] ${m.reason} sub ${m.sub} ${m.amount}: ${(e as Error).message}`);
+      }
+    }
+    if (done > 0) await ctx.state.refresh(0);
+    return `idle ${decision.idleUsdc}/${decision.needIdleUsdc}, moves ${done}/${decision.moves.length}`;
+  },
+});
+
+export const sweepJob = (intervalMs: number): Job => ({
+  name: "sweep_collateral",
+  intervalMs,
+  enabled: true,
+  async run(ctx) {
+    const snap = await ctx.state.refresh(2_000);
+    const acc = await hedgerTokenAccounts(snap.protocol);
+    const [collateral, usdc] = await Promise.all([tokenBalance(ctx.chain, acc.collateral), tokenBalance(ctx.chain, acc.usdc)]);
+    if (collateral === 0n && usdc === 0n) return "nothing to sweep";
+    const res = await ctx.chain.send((await sweepCollateralTx(snap.protocol)) as Instruction[], ctx.keeper, await sendOptions(ctx, snap.protocol));
+    return `swept collateral ${collateral}, usdc ${usdc} ${res.signature}`;
+  },
+});
+
+// --------------------------------------------------------------- settlement
+
+/** Refresh the cluster-clock offset from a recent block time (coarse: one-second resolution). */
+async function refreshClock(ctx: JobContext): Promise<void> {
+  const local = Date.now();
+  if (!ctx.clock.stale(local)) return;
+  try {
+    const slot = (await ctx.chain.rpc.getSlot({ commitment: "confirmed" }).send()) as bigint;
+    const t = await ctx.chain.rpc.getBlockTime(slot - 4n).send();
+    if (t !== null) ctx.clock.update(Number(t) * 1000 + 4 * 400 + 500, local);
+  } catch (e) {
+    ctx.log(`[settle] clock: ${(e as Error).message}`);
+  }
+}
+
+/** After a finalize (ours or someone else's): rebuild the live sets and ALT, then hedge the market. */
+async function afterFinalize(ctx: JobContext, marketAddr: Address): Promise<void> {
+  const snap = await ctx.state.refresh(0);
+  const opts = await sendOptions(ctx, snap.protocol, true);
+  try {
+    await hedgeMarket(ctx, marketAddr, opts);
+  } catch (e) {
+    ctx.log(`[settle] post-finalize hedge: ${(e as Error).message}`);
+  }
+}
+
+export const settleJob = (intervalMs: number): Job => ({
+  name: "settle",
+  intervalMs,
+  enabled: true,
+  async run(ctx) {
+    const local = Date.now();
+    const snap = await ctx.state.refresh(10_000);
+    const soon = Math.floor(local / 1000) + 5;
+    const candidates = snap.series.filter((s) => s.series.status !== 2 && Number(s.series.expiryTs) <= soon);
+    if (candidates.length === 0) return "idle";
+    // record_sample is refused while paused (redeem still works); finalize needs the samples, so there is nothing to send
+    if (snap.protocol.config.paused) return `paused: ${candidates.length} expired series wait for unpause (sampling is refused)`;
+    await refreshClock(ctx);
+    const now = ctx.clock.now(local);
+    const fresh = await ctx.chain.loadSeries(candidates.map((c) => c.address));
+    const slot = (await ctx.chain.rpc.getSlot({ commitment: "confirmed" }).send()) as bigint;
+    const out: string[] = [];
+    for (const { address, series } of fresh) {
+      const entry = snap.protocol.markets.find((m) => m.address === series.market);
+      if (!entry) continue;
+      const tag = `${marketSymbol(entry.market)}@${series.expiryTs}`;
+      const plan = planSettlement(
+        {
+          expiryTs: Number(series.expiryTs), status: series.status, sampleCount: series.sampleCount,
+          lastSampleBucket: Number(series.lastSampleBucket), lastSampleMarkSlot: series.lastSampleMarkSlot,
+        },
+        now,
+      );
+      try {
+        if (plan.kind === "sample") {
+          const r = await ctx.chain.rpc
+            .getAccountInfo(snap.protocol.phoenix.perpAssetMap, { encoding: "base64", commitment: "confirmed", dataSlice: markSlotSlice(entry.market.assetIndex) })
+            .send();
+          const markSlot = r.value ? parseMarkSlot(Uint8Array.from(Buffer.from(r.value.data[0], "base64"))) : 0n;
+          const gate = markGate({
+            markSlot, currentSlot: slot, markFreshSlots: snap.protocol.config.markFreshSlots,
+            sampleCount: series.sampleCount, lastSampleMarkSlot: series.lastSampleMarkSlot,
+          });
+          if (!gate.ok) {
+            out.push(`${tag} mark ${gate.reason}`);
+          } else if (!ctx.settle.tryAttempt(address, plan.bucket)) {
+            out.push(`${tag} bucket ${plan.bucket} retries used`);
+          } else {
+            const ixs = await recordSampleTx({ sampler: ctx.keeper, market: series.market, series: address, phoenix: snap.protocol.phoenix });
+            const res = await ctx.chain.send(ixs as Instruction[], ctx.keeper);
+            out.push(`${tag} sampled bucket ${plan.bucket}${plan.late ? " (late)" : ""} ${res.signature}`);
+          }
+        } else if (plan.kind === "finalize") {
+          let finalized = false;
+          try {
+            const res = await ctx.chain.send((await finalizeSettlementTx({ market: series.market, series: address })) as Instruction[], ctx.keeper);
+            finalized = true;
+            out.push(`${tag} finalized ${res.signature}`);
+          } catch (e) {
+            const code = extractCustomErrorCode(e);
+            if (code !== undefined && errorNameFromCode(code) === "AlreadySettled") finalized = true;
+            else throw e;
+          }
+          if (finalized && ctx.settle.takeHousekeeping(address)) await afterFinalize(ctx, series.market);
+        } else if (plan.kind === "done") {
+          if (ctx.settle.takeHousekeeping(address)) await afterFinalize(ctx, series.market);
+        }
+        // keep the expired series' cache warm so refresh_nav and hedge do not stall on it (never ahead of a sample)
+        if ((plan.kind === "sample" || plan.kind === "wait") && Number(slot - series.cacheSlot) > 75 && ctx.settle.dueForUpdate(address, local)) {
+          const ix = await updateSeriesIx(series.market, address, snap.protocol.phoenix);
+          await ctx.chain.send([setComputeUnitLimitIx(400_000), ix], ctx.keeper);
+        }
+      } catch (e) {
+        out.push(`${tag} ${plan.kind} failed: ${(e as Error).message}`);
+        ctx.log(`[settle] ${tag} ${plan.kind}: ${(e as Error).message}`);
+      }
+    }
+    return out.length ? out.join("; ") : `${fresh.length} expired, waiting`;
+  },
+});
