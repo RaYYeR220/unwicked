@@ -126,7 +126,11 @@ pub fn ln_fp(x: u128) -> Result<i128> {
         return Err(overflow());
     }
     let b = 128 - x.leading_zeros() as i32;
-    let xn = if b <= 64 { x << (64 - b) } else { x >> (b - 64) };
+    let xn = if b <= 64 {
+        x << (64 - b)
+    } else {
+        x >> (b - 64)
+    };
     let q = wmu(xn, R103);
     let s = 128 - q.leading_zeros() as i32 - 61;
     let mut m = (q >> s) as i128;
@@ -278,7 +282,11 @@ pub fn norm_cdf_fp(x: i128) -> u128 {
         let (t, k) = exp_parts(-h);
         debug_assert!((-36..=0).contains(&k));
         let sh = (-k) as u32;
-        let e = if sh == 0 { t as u128 } else { ((t as u128) + (1u128 << (sh - 1))) >> sh };
+        let e = if sh == 0 {
+            t as u128
+        } else {
+            ((t as u128) + (1u128 << (sh - 1))) >> sh
+        };
         let a40 = a_q >> 20;
         let mut num = CDF_NUM[0];
         for c in &CDF_NUM[1..] {
@@ -319,14 +327,39 @@ mod tests {
             let err = (got - want).abs();
             let rel = err / want.abs().max(1.0);
             max_rel = max_rel.max(rel);
-            assert!(rel <= 1e-10 || err <= 2.0, "ln raw={raw} got={got} want={want}");
+            assert!(
+                rel <= 1e-10 || err <= 2.0,
+                "ln raw={raw} got={got} want={want}"
+            );
         }
         println!("ln max rel err {max_rel:e}");
         assert_eq!(ln_fp(FP).unwrap(), 0);
         assert!(ln_fp(0).is_err());
     }
 
-#[test]    fn ln_extremes_no_overflow() {        for raw in [1u128, 2, 3, FP - 1, FP + 1, 1u128 << 64, (1u128 << 64) + 1, 1u128 << 100, (1u128 << 100) + 1, u128::MAX / 3, u128::MAX] {            let want = libm::log(raw as f64 / F) * F;            let got = ln_fp(raw).unwrap() as f64;            assert!((got - want).abs() <= 1e-10 * want.abs().max(1.0) + 2.0, "ln raw={raw} got={got} want={want}");        }    }
+    #[test]
+    fn ln_extremes_no_overflow() {
+        for raw in [
+            1u128,
+            2,
+            3,
+            FP - 1,
+            FP + 1,
+            1u128 << 64,
+            (1u128 << 64) + 1,
+            1u128 << 100,
+            (1u128 << 100) + 1,
+            u128::MAX / 3,
+            u128::MAX,
+        ] {
+            let want = libm::log(raw as f64 / F) * F;
+            let got = ln_fp(raw).unwrap() as f64;
+            assert!(
+                (got - want).abs() <= 1e-10 * want.abs().max(1.0) + 2.0,
+                "ln raw={raw} got={got} want={want}"
+            );
+        }
+    }
     #[test]
     fn exp_matches_f64() {
         let mut max_rel = 0f64;
@@ -341,7 +374,10 @@ mod tests {
             if want >= 1e12 {
                 max_rel = max_rel.max(rel);
             }
-            assert!(rel <= 1e-10 || err <= 1.0, "exp raw={raw} got={got} want={want}");
+            assert!(
+                rel <= 1e-10 || err <= 1.0,
+                "exp raw={raw} got={got} want={want}"
+            );
         }
         println!("exp max rel err (outputs >= 1.0) {max_rel:e}; max abs err {max_abs:.3} raw");
         assert_eq!(exp_fp(0).unwrap(), FP);
@@ -350,7 +386,44 @@ mod tests {
         assert!(exp_fp(40 * FP as i128).is_ok());
     }
 
-#[test]    fn isqrt_exact_floor() {        let mut s: u64 = 12345;        let mut rnd = move || {            s ^= s >> 12;            s ^= s << 25;            s ^= s >> 27;            s.wrapping_mul(0x2545_F491_4F6C_DD1D)        };        let mut cases: Vec<u128> = vec![0, 1, 2, 3, 4, 15, 16, u64::MAX as u128, (u64::MAX as u128) + 1, u128::MAX, u128::MAX - 1, 1u128 << 127, (1u128 << 126) - 1];        for _ in 0..20000 {            let bits = 1 + rnd() % 128;            let v = (((rnd() as u128) << 64) | rnd() as u128) >> (128 - bits);            cases.push(v);        }        for n in cases {            let r = isqrt(n);            assert!(r.checked_mul(r).map_or(false, |sq| sq <= n), "too big {n}");            assert!((r + 1).checked_mul(r + 1).map_or(true, |sq| sq > n), "too small {n}");        }    }
+    #[test]
+    fn isqrt_exact_floor() {
+        let mut s: u64 = 12345;
+        let mut rnd = move || {
+            s ^= s >> 12;
+            s ^= s << 25;
+            s ^= s >> 27;
+            s.wrapping_mul(0x2545_F491_4F6C_DD1D)
+        };
+        let mut cases: Vec<u128> = vec![
+            0,
+            1,
+            2,
+            3,
+            4,
+            15,
+            16,
+            u64::MAX as u128,
+            (u64::MAX as u128) + 1,
+            u128::MAX,
+            u128::MAX - 1,
+            1u128 << 127,
+            (1u128 << 126) - 1,
+        ];
+        for _ in 0..20000 {
+            let bits = 1 + rnd() % 128;
+            let v = (((rnd() as u128) << 64) | rnd() as u128) >> (128 - bits);
+            cases.push(v);
+        }
+        for n in cases {
+            let r = isqrt(n);
+            assert!(r.checked_mul(r).map_or(false, |sq| sq <= n), "too big {n}");
+            assert!(
+                (r + 1).checked_mul(r + 1).map_or(true, |sq| sq > n),
+                "too small {n}"
+            );
+        }
+    }
     #[test]
     fn sqrt_exact_squares() {
         assert_eq!(sqrt_fp(4 * FP).unwrap(), 2 * FP);
@@ -433,72 +506,199 @@ mod tests {
             s.wrapping_mul(0x2545_F491_4F6C_DD1D)
         };
         let fp = FP as i128;
-        let mut ln_in: Vec<u128> = vec![0, 1, 2, 999, 1_000_000, FP / 2, FP - 1, FP, FP + 1, 2 * FP,
-            1_414_213_562_373, 1_414_213_562_374, 3 * FP, 10 * FP, 1_000_000 * FP, 123_456_789 * FP];
+        let mut ln_in: Vec<u128> = vec![
+            0,
+            1,
+            2,
+            999,
+            1_000_000,
+            FP / 2,
+            FP - 1,
+            FP,
+            FP + 1,
+            2 * FP,
+            1_414_213_562_373,
+            1_414_213_562_374,
+            3 * FP,
+            10 * FP,
+            1_000_000 * FP,
+            123_456_789 * FP,
+        ];
         for i in 0..45 {
             let e = -6.0 + 12.0 * (i as f64) / 44.0;
             ln_in.push((libm::pow(10.0, e) * F).round() as u128);
         }
-        let mut exp_in: Vec<i128> = vec![-40 * fp, -41 * fp, 41 * fp, 40 * fp + 1, -30 * fp, -fp, -1, 0, 1, fp, 2 * fp, 10 * fp, 40 * fp,
-            693_147_180_559, 693_147_180_560, -693_147_180_560];
+        let mut exp_in: Vec<i128> = vec![
+            -40 * fp,
+            -41 * fp,
+            41 * fp,
+            40 * fp + 1,
+            -30 * fp,
+            -fp,
+            -1,
+            0,
+            1,
+            fp,
+            2 * fp,
+            10 * fp,
+            40 * fp,
+            693_147_180_559,
+            693_147_180_560,
+            -693_147_180_560,
+        ];
         for _ in 0..46 {
             exp_in.push((rnd() % 70_000_000_000_000) as i128 - 30 * fp);
         }
-        let mut sqrt_in: Vec<u128> = vec![0, 1, 2, 3, 999_999, FP / 4, FP, 2 * FP, 4 * FP, 9 * FP,
-            1_000_000 * FP, 1_000_000_000_000 * FP, u128::MAX / FP, u128::MAX / FP + 1];
+        let mut sqrt_in: Vec<u128> = vec![
+            0,
+            1,
+            2,
+            3,
+            999_999,
+            FP / 4,
+            FP,
+            2 * FP,
+            4 * FP,
+            9 * FP,
+            1_000_000 * FP,
+            1_000_000_000_000 * FP,
+            u128::MAX / FP,
+            u128::MAX / FP + 1,
+        ];
         for k in [3u128, 7, 1000] {
             sqrt_in.push(k * k * FP);
         }
         for _ in 0..33 {
             sqrt_in.push((rnd() as u128) % (1_000_000_000 * FP));
         }
-        let mut cdf_in: Vec<i128> = vec![-40 * fp, -8 * fp, -7_071_067_811_866, -7_071_067_811_865, -7_071_067_811_864,
-            -fp, -1, 0, 1, fp, 7_071_067_811_864, 7_071_067_811_865, 8 * fp, 40 * fp];
+        let mut cdf_in: Vec<i128> = vec![
+            -40 * fp,
+            -8 * fp,
+            -7_071_067_811_866,
+            -7_071_067_811_865,
+            -7_071_067_811_864,
+            -fp,
+            -1,
+            0,
+            1,
+            fp,
+            7_071_067_811_864,
+            7_071_067_811_865,
+            8 * fp,
+            40 * fp,
+        ];
         for i in -23..=23 {
             cdf_in.push(i * fp / 3);
         }
         for _ in 0..23 {
             cdf_in.push((rnd() % 16_000_000_000_000) as i128 - 8 * fp);
         }
-        let mut bin_in: Vec<(u128, u128)> = vec![(0, 0), (1, 1), (FP, FP), (2 * FP, 3 * FP), (1, FP), (FP, 3 * FP),
-            (7 * FP, 3 * FP), (123_456_789_012, 987_654_321_098),
-            (FP, 0), (0, 0), (u128::MAX, 2), (u128::MAX / FP + 1, FP)];
+        let mut bin_in: Vec<(u128, u128)> = vec![
+            (0, 0),
+            (1, 1),
+            (FP, FP),
+            (2 * FP, 3 * FP),
+            (1, FP),
+            (FP, 3 * FP),
+            (7 * FP, 3 * FP),
+            (123_456_789_012, 987_654_321_098),
+            (FP, 0),
+            (0, 0),
+            (u128::MAX, 2),
+            (u128::MAX / FP + 1, FP),
+        ];
         for _ in 0..30 {
-            bin_in.push(((rnd() as u128) % (1_000_000 * FP), 1 + (rnd() as u128) % (1_000_000 * FP)));
+            bin_in.push((
+                (rnd() as u128) % (1_000_000 * FP),
+                1 + (rnd() as u128) % (1_000_000 * FP),
+            ));
         }
 
         let err = "ERR".to_string();
         let one = |name: &str, rows: Vec<(String, String)>| -> String {
-            let body: Vec<String> = rows.iter().map(|(x, o)| {
-                if o == "ERR" {
-                    format!("    {{ \"x\": \"{x}\", \"err\": \"MathOverflow\" }}")
-                } else {
-                    format!("    {{ \"x\": \"{x}\", \"out\": \"{o}\" }}")
-                }
-            }).collect();
+            let body: Vec<String> = rows
+                .iter()
+                .map(|(x, o)| {
+                    if o == "ERR" {
+                        format!("    {{ \"x\": \"{x}\", \"err\": \"MathOverflow\" }}")
+                    } else {
+                        format!("    {{ \"x\": \"{x}\", \"out\": \"{o}\" }}")
+                    }
+                })
+                .collect();
             format!("  \"{name}\": [\n{}\n  ]", body.join(",\n"))
         };
-        let two = |name: &str, rows: Vec<(String, String, String)>| -> String {
-            let body: Vec<String> = rows.iter().map(|(x, y, o)| {
+        let two =
+            |name: &str, rows: Vec<(String, String, String)>| -> String {
+                let body: Vec<String> = rows.iter().map(|(x, y, o)| {
                 if o == "ERR" {
                     format!("    {{ \"x\": \"{x}\", \"y\": \"{y}\", \"err\": \"MathOverflow\" }}")
                 } else {
                     format!("    {{ \"x\": \"{x}\", \"y\": \"{y}\", \"out\": \"{o}\" }}")
                 }
             }).collect();
-            format!("  \"{name}\": [\n{}\n  ]", body.join(",\n"))
-        };
-        let ln_rows = ln_in.iter().map(|&x| (x.to_string(), ln_fp(x).map_or(err.clone(), |o| o.to_string()))).collect();
-        let exp_rows = exp_in.iter().map(|&x| (x.to_string(), exp_fp(x).map_or(err.clone(), |o| o.to_string()))).collect();
-        let sqrt_rows = sqrt_in.iter().map(|&x| (x.to_string(), sqrt_fp(x).map_or(err.clone(), |o| o.to_string()))).collect();
-        let cdf_rows = cdf_in.iter().map(|&x| (x.to_string(), norm_cdf_fp(x).to_string())).collect();
-        let mul_rows = bin_in.iter()
-            .map(|&(a, b)| (a.to_string(), b.to_string(), fp_mul(a, b).map_or(err.clone(), |o| o.to_string()))).collect();
-        let div_rows = bin_in.iter()
-            .map(|&(a, b)| (a.to_string(), b.to_string(), fp_div(a, b).map_or(err.clone(), |o| o.to_string()))).collect();
-        let json = format!("{{\n{},\n{},\n{},\n{},\n{},\n{}\n}}\n",
-            one("ln", ln_rows), one("exp", exp_rows), one("sqrt", sqrt_rows),
-            one("norm_cdf", cdf_rows), two("fp_mul", mul_rows), two("fp_div", div_rows));
+                format!("  \"{name}\": [\n{}\n  ]", body.join(",\n"))
+            };
+        let ln_rows = ln_in
+            .iter()
+            .map(|&x| {
+                (
+                    x.to_string(),
+                    ln_fp(x).map_or(err.clone(), |o| o.to_string()),
+                )
+            })
+            .collect();
+        let exp_rows = exp_in
+            .iter()
+            .map(|&x| {
+                (
+                    x.to_string(),
+                    exp_fp(x).map_or(err.clone(), |o| o.to_string()),
+                )
+            })
+            .collect();
+        let sqrt_rows = sqrt_in
+            .iter()
+            .map(|&x| {
+                (
+                    x.to_string(),
+                    sqrt_fp(x).map_or(err.clone(), |o| o.to_string()),
+                )
+            })
+            .collect();
+        let cdf_rows = cdf_in
+            .iter()
+            .map(|&x| (x.to_string(), norm_cdf_fp(x).to_string()))
+            .collect();
+        let mul_rows = bin_in
+            .iter()
+            .map(|&(a, b)| {
+                (
+                    a.to_string(),
+                    b.to_string(),
+                    fp_mul(a, b).map_or(err.clone(), |o| o.to_string()),
+                )
+            })
+            .collect();
+        let div_rows = bin_in
+            .iter()
+            .map(|&(a, b)| {
+                (
+                    a.to_string(),
+                    b.to_string(),
+                    fp_div(a, b).map_or(err.clone(), |o| o.to_string()),
+                )
+            })
+            .collect();
+        let json = format!(
+            "{{\n{},\n{},\n{},\n{},\n{},\n{}\n}}\n",
+            one("ln", ln_rows),
+            one("exp", exp_rows),
+            one("sqrt", sqrt_rows),
+            one("norm_cdf", cdf_rows),
+            two("fp_mul", mul_rows),
+            two("fp_div", div_rows)
+        );
         let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/vectors/math.json");
         std::fs::create_dir_all(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/vectors")).unwrap();
         std::fs::write(path, json).unwrap();

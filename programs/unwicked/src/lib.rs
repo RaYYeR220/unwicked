@@ -44,6 +44,37 @@ pub mod unwicked {
         Ok(())
     }
 
+    /// "Price + delta" probe for one strike: sigma_at + total_variance +
+    /// call price + call delta. `combined` uses the shared-d1 path.
+    #[cfg(feature = "localnet-debug")]
+    pub fn bench_price_delta(
+        _ctx: Context<Ping>,
+        s: u128,
+        k: u128,
+        secs: i64,
+        sigma_atm_ppm: u64,
+        skew_put_ppm: u64,
+        skew_call_ppm: u64,
+        combined: bool,
+    ) -> Result<()> {
+        use crate::math::bs::*;
+        let p = VolParams {
+            sigma_atm_ppm,
+            skew_put_ppm,
+            skew_call_ppm,
+        };
+        let (c, d) = if combined {
+            let e = call_eval(&p, s, k, secs, 0, false)?;
+            (e.price, e.delta)
+        } else {
+            let sigma = sigma_at(&p, s, k)?;
+            let w = total_variance(sigma, secs, 0, false)?;
+            (call_price(s, k, w)?, call_delta(s, k, w)?)
+        };
+        set_return_data(&(c ^ d).to_le_bytes());
+        Ok(())
+    }
+
     pub fn ping(_ctx: Context<Ping>) -> Result<()> {
         msg!("phoenix {}", crate::phoenix::cpi::phoenix_program_id());
         Ok(())
