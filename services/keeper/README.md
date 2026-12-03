@@ -39,7 +39,8 @@ but sends nothing (signatures are fake), which is the way to watch a new deploym
 | `EVENTS_PATH` | `services/keeper/events.json` | Event calendar. |
 | `CORS_ORIGINS` | `*` | Comma-separated origins allowed to call the API. |
 | `EXPLORER_CLUSTER` | empty | `devnet` etc. for explorer links; empty = mainnet. |
-| `TRUST_PROXY` | off | Set `1` only behind a proxy you run: then the demo's per-IP cap uses `X-Forwarded-For`. |
+| `TRUSTED_IP_HEADER` | none | A header your edge sets itself (`Fly-Client-IP`, `CF-Connecting-IP`, `X-Real-IP`): used verbatim as the visitor's address. Preferred. |
+| `TRUST_PROXY` / `TRUSTED_PROXY_HOPS` | off / 1 | Without a trusted header: read `X-Forwarded-For` and take the entry `TRUSTED_PROXY_HOPS` from the **right** (proxies append, so the left side is client-controlled). |
 | `LOOKUP_TABLE_ADDRESS` | none | Existing ALT; otherwise the keeper creates one and stores its address. |
 | `ORACLE_INTERVAL_MS` / `SCHEDULER_INTERVAL_MS` / `UPDATE_SERIES_INTERVAL_MS` / `REFRESH_NAV_INTERVAL_MS` / `INDEXER_POLL_MS` | 900000 / 60000 / 20000 / 45000 / 30000 | Job cadence. NAV defaults to 45 s because `nav_fresh_slots` is 150 (~60 s). |
 | `DEMO_ENABLED` | on | `0` turns the demo off. |
@@ -55,7 +56,7 @@ counted (see `GET /health`), never fatal.
 
 | Job | Every | What it does |
 | - | - | - |
-| `oracle` | 15 min | Per market: 30 days of hourly Phoenix candles, realised vol = stdev of log returns x sqrt(24*365), blended 50/50 with the Deribit ATM IV for BTC/ETH (`currency=BTC/ETH`) and SOL (`currency=USDC`, `SOL_USDC` instruments; expiry nearest 30 days, at least 7 out; strike nearest spot, call/put average). Skews from the class table, funding from the mean of the last 24 hourly Phoenix funding rows (floored at 0, capped at 500 ppm/h). Clamps sigma to the market bounds and every value to the program's +-25% step, then `set_risk_params`. Skips a market whose params are under an hour old and unchanged within 1%. Keeps the stored `spread_bps` / `min_fee_bps`. |
+| `oracle` | 15 min | Per market: 30 days of hourly Phoenix candles, realised vol = stdev of log returns x sqrt(24*365), blended 50/50 with the Deribit ATM IV for BTC/ETH (`currency=BTC/ETH`) and SOL (`currency=USDC`, `SOL_USDC` instruments; expiry nearest 30 days, at least 7 out; strike nearest spot, call/put average). Skews from the class table, funding from the mean of the last 24 hourly Phoenix funding rows (floored at 0, capped at 500 ppm/h). Clamps sigma to the market bounds and every value to the program's +-25% step, then `set_risk_params`. Skips a market whose params are under an hour old and unchanged within 1%. Also skips (keeping the on-chain params, valid up to 3 h) when BTC/ETH/SOL has no Deribit IV this cycle, or when fewer than 500 hourly candles (~21 days) came back; it never degrades to realised-only for those three. Reasons are visible at `GET /oracle`. Keeps the stored `spread_bps` / `min_fee_bps`. |
 | `scheduler` | 60 s | Creates missing series (calendar below) within 4 live per market and 32 total; new series PDAs go into the lookup table straight away. Retires nothing. |
 | `update_series` | 20 s | One `update_series` tx per live series (400k CU, four in flight). |
 | `refresh_nav` | 45 s | Makes sure the lookup table holds every live series (extends it if not, then waits a slot), then v0 `refresh_nav`. |
@@ -93,6 +94,7 @@ signer. Stored in SQLite.
 JSON, CORS enabled. 64/128-bit integers are strings.
 
 - `GET /health` jobs, snapshot age
+- `GET /oracle` per market: last result (pushed/skipped/error), sigma source, skip reason, last successful push
 - `GET /markets`, `GET /series`, `GET /vault` (with the refusal scoreboard)
 - `GET /positions/:owner` net Bought minus Closed from indexed events; the Token-2022 balance on chain is the source of truth
 - `GET /activity?type=hedge|refusal|settle|trade&limit=` newest first
@@ -109,3 +111,15 @@ new the demo uses the used slot nearest the requested leverage, or answers
 per UTC day, stored in SQLite (restart-safe); a request that fails before sending gives its
 slot back. The refused variant is sent with `skipPreflight` so the failure lands on chain
 with a signature, and it counts against the same caps.
+
+### Client address and the per-IP cap
+
+The cap is only as good as the address it keys on. Order of trust: `TRUSTED_IP_HEADER` verbatim
+(use this when your host sets one, e.g. Fly's `Fly-Client-IP`); else, with `TRUST_PROXY=1`, the
+`X-Forwarded-For` entry `TRUSTED_PROXY_HOPS` (default 1) from the right; else the socket peer. IPv6 is
+bucketed by its /64 and IPv4-mapped addresses are unwrapped. If no address can be determined the demo
+is refused (400 `ClientIpUnknown`); there is no shared "unknown" bucket. Tradeoffs: a header must be one
+your edge overwrites, otherwise it is spoofable; a wrong hop count either buckets everyone behind the
+proxy together (too few hops) or reads a client-supplied entry (too many); a /64 bucket can group
+unrelated users on one prefix but stops address rotation. `POST /demo/try-refused` shares the same
+visitor quota as `/demo/try`.

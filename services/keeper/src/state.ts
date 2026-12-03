@@ -15,7 +15,11 @@ export interface OracleStatus {
   /** "pushed" | "skipped" | "error" */
   result: string;
   detail: string;
+  /** What sigma was built from: "realised+deribit" or "realised". */
+  source?: string;
+  /** Last successful push, kept across skipped/failed cycles. */
   push?: RiskPush;
+  pushAt?: number;
   signature?: string;
 }
 

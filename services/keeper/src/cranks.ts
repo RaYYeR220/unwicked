@@ -125,19 +125,26 @@ export const oracleJob = (intervalMs: number): Job => ({
     for (const { address, market } of snap.protocol.markets) {
       const symbol = marketSymbol(market);
       const status = (result: string, detail: string, extra: object = {}) =>
-        ctx.state.oracle.set(symbol, { at: now, result, detail, ...extra });
+        {
+        const prev = ctx.state.oracle.get(symbol);
+        const pushed = result === "pushed";
+        ctx.state.oracle.set(symbol, {
+          at: now, result, detail, push: prev?.push, signature: prev?.signature, pushAt: prev?.pushAt, ...extra,
+          ...(pushed ? { pushAt: now } : {}),
+        });
+      }
       try {
         const closes = await ctx.oracle.hourlyCloses(symbol, now).catch(() => []);
-        const realised = closes.length > 24 ? realisedVolAnnualised(closes) : undefined;
+        const realised = closes.length >= 2 ? realisedVolAnnualised(closes) : undefined;
         const iv = await ctx.oracle.atmIv(symbol, now).catch(() => undefined);
         const fundingPpm = await ctx.oracle.fundingPpm(symbol, now).catch(() => undefined);
         const d = decideRiskParams({
-          symbol, market, nowSecs: Math.floor(now / 1000), realised, iv, fundingPpm,
+          symbol, market, nowSecs: Math.floor(now / 1000), realised, candles: closes.length, iv, fundingPpm,
           freshSecs: Math.min(3_600, Number(snap.protocol.config.paramsStaleSecs) / 3),
         });
         if ("skip" in d) {
           skipped++;
-          status("skipped", d.skip);
+          status("skipped", d.skip, { source: iv !== undefined ? "realised+deribit" : "realised" });
           continue;
         }
         const ix = await setRiskParamsIx(ctx.riskAuthority, address, {
@@ -146,7 +153,7 @@ export const oracleJob = (intervalMs: number): Job => ({
         });
         const res = await ctx.chain.send([ix], ctx.keeper);
         pushed++;
-        status("pushed", `sigma ${d.push.sigmaAtmPpm} (raw ${d.push.rawSigmaPpm}), iv ${iv ?? "n/a"}`, { push: d.push, signature: res.signature });
+        status("pushed", `sigma ${d.push.sigmaAtmPpm} (raw ${d.push.rawSigmaPpm}), iv ${iv ?? "n/a"}`, { push: d.push, signature: res.signature, source: iv !== undefined ? "realised+deribit" : "realised" });
       } catch (e) {
         failed++;
         status("error", (e as Error).message);

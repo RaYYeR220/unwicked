@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { Address } from "@solana/kit";
-import { createApp, type ApiDeps } from "../src/api.js";
+import { createApp, normaliseIp, type ApiDeps } from "../src/api.js";
 import { DemoError } from "../src/demo.js";
 import type { Snapshot } from "../src/state.js";
 import { MemoryStore } from "../src/store.js";
@@ -104,20 +104,65 @@ describe("api", () => {
     };
     const { app: a } = app({ demo: demo as never });
     expect((await post(a, "/demo/try", { market: "btc", side: "long", leverage: 10 }, { "x-forwarded-for": "1.2.3.4, 10.0.0.1" })).body).toMatchObject({ signatures: ["sig"], market: "BTC" });
-    expect(demo.try).toHaveBeenCalledWith({ market: "BTC", side: "long", leverage: 10, ip: "1.2.3.4" });
+    // proxies append: the entry one hop from the right is the client, the client-supplied left part is ignored
+    expect(demo.try).toHaveBeenCalledWith({ market: "BTC", side: "long", leverage: 10, ip: "10.0.0.1" });
     expect((await post(a, "/demo/try", { market: "BTC", side: "up", leverage: 10 })).status).toBe(400);
     expect((await post(a, "/demo/try", "not json")).status).toBe(400);
     const limited = await post(a, "/demo/try", { market: "BTC", side: "long", leverage: 10 }, { "x-forwarded-for": "6.6.6.6" });
     expect(limited.status).toBe(429);
     expect(limited.body.error).toBe("RateLimited");
-    expect((await post(a, "/demo/try-refused", { market: "BTC" })).body).toMatchObject({ signature: "bad" });
+    expect((await post(a, "/demo/try-refused", { market: "BTC" }, { "x-forwarded-for": "1.2.3.4" })).body).toMatchObject({ signature: "bad" });
   });
 
-  it("does not trust X-Forwarded-For unless configured", async () => {
+  it("a spoofed leftmost X-Forwarded-For does not change the bucket", async () => {
     const demo = { try: vi.fn(async () => ({})), tryRefused: vi.fn() };
-    const { app: a } = app({ demo: demo as never, cfg: { corsOrigins: ["*"], trustProxy: false, metaImageBase: "x" } });
-    await post(a, "/demo/try", { market: "BTC", side: "long", leverage: 10 }, { "x-forwarded-for": "1.2.3.4" });
-    expect(demo.try).toHaveBeenCalledWith(expect.objectContaining({ ip: "unknown" }));
+    const { app: a } = app({ demo: demo as never });
+    const body = { market: "BTC", side: "long", leverage: 10 };
+    for (const fake of ["7.7.7.1", "7.7.7.2", "7.7.7.3"]) {
+      await post(a, "/demo/try", body, { "x-forwarded-for": `${fake}, 203.0.113.9` });
+    }
+    expect(demo.try.mock.calls.map((c: unknown[]) => (c[0] as { ip: string }).ip)).toEqual(["203.0.113.9", "203.0.113.9", "203.0.113.9"]);
+    // two hops: skip one more proxy from the right
+    const two = app({ demo: demo as never, cfg: { corsOrigins: ["*"], trustProxy: true, trustedProxyHops: 2, metaImageBase: "x" } });
+    await post(two.app, "/demo/try", body, { "x-forwarded-for": "8.8.8.8, 203.0.113.50, 10.1.1.1" });
+    expect(demo.try).toHaveBeenLastCalledWith(expect.objectContaining({ ip: "203.0.113.50" }));
+  });
+
+  it("uses TRUSTED_IP_HEADER verbatim and refuses when no client IP is known", async () => {
+    const demo = { try: vi.fn(async () => ({})), tryRefused: vi.fn() };
+    const h = app({ demo: demo as never, cfg: { corsOrigins: ["*"], trustProxy: false, trustedIpHeader: "Fly-Client-IP", metaImageBase: "x" } });
+    const body = { market: "BTC", side: "long", leverage: 10 };
+    await post(h.app, "/demo/try", body, { "fly-client-ip": "198.51.100.4", "x-forwarded-for": "1.1.1.1" });
+    expect(demo.try).toHaveBeenLastCalledWith(expect.objectContaining({ ip: "198.51.100.4" }));
+    expect((await post(h.app, "/demo/try", body)).status).toBe(400); // header missing: no shared bucket
+    // no proxy config and no socket (in-process request): refused, not lumped into "unknown"
+    const bare = app({ demo: demo as never, cfg: { corsOrigins: ["*"], trustProxy: false, metaImageBase: "x" } });
+    const r = await post(bare.app, "/demo/try", body, { "x-forwarded-for": "1.2.3.4" });
+    expect(r.status).toBe(400);
+    expect(r.body.error).toBe("ClientIpUnknown");
+  });
+
+  it("normalises IPv6 to its /64 and unwraps IPv4-mapped addresses", () => {
+    expect(normaliseIp("2001:db8:1:2:aaaa:bbbb:cccc:dddd")).toBe("2001:db8:1:2::/64");
+    expect(normaliseIp("2001:DB8:1:2:1::1")).toBe("2001:db8:1:2::/64");
+    expect(normaliseIp("2001:db8:1:2::")).toBe("2001:db8:1:2::/64");
+    expect(normaliseIp("2001:db8::5")).toBe("2001:db8:0:0::/64");
+    expect(normaliseIp("::1")).toBe("0:0:0:0::/64");
+    expect(normaliseIp("::ffff:203.0.113.7")).toBe("203.0.113.7");
+    expect(normaliseIp("203.0.113.7")).toBe("203.0.113.7");
+    expect(normaliseIp("nonsense")).toBeUndefined();
+    expect(normaliseIp("999.1.1.1")).toBeUndefined();
+  });
+
+  it("GET /oracle reports the last push and the skip reason per market", async () => {
+    const oracle = new Map([
+      ["BTC", { at: 2, result: "skipped", detail: "Deribit IV unavailable; keeping on-chain params this cycle", source: "realised", pushAt: 1, push: { sigmaAtmPpm: 600_000n, skewPutPpm: 1n, skewCallPpm: 2n, fundingPpmPerHour: 3n } }],
+      ["ETH", { at: 2, result: "pushed", detail: "ok", source: "realised+deribit", signature: "sig", pushAt: 2 }],
+    ]);
+    const { app: a } = app({ oracle: oracle as never });
+    const r = await get(a, "/oracle");
+    expect(r.body[0]).toMatchObject({ symbol: "BTC", result: "skipped", reason: expect.stringContaining("Deribit"), lastPush: { at: 1, sigmaAtmPpm: "600000" } });
+    expect(r.body[1]).toMatchObject({ symbol: "ETH", reason: null, source: "realised+deribit", signature: "sig" });
   });
 
   it("503s the demo endpoints when no signer is configured", async () => {

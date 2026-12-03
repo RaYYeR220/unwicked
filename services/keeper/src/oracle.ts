@@ -30,6 +30,10 @@ export const DEFAULT_SPREAD_BPS = 2_000;
 export const DEFAULT_MIN_FEE_BPS = 5;
 export const MAX_SPREAD_BPS = 5_000;
 export const MAX_MIN_FEE_BPS = 100;
+/** Markets whose sigma must include Deribit IV; without it the push is skipped, not degraded. */
+export const IV_SYMBOLS = new Set(["BTC", "ETH", "SOL"]);
+/** Minimum hourly candles (~21 days) for a realised-vol estimate. */
+export const MIN_CANDLES = 500;
 
 const HOURS_PER_YEAR = 24 * 365;
 
@@ -126,6 +130,8 @@ export interface RiskInputs {
   nowSecs: number;
   /** Realised annualised vol (fraction); NaN/undefined when candles were unavailable. */
   realised?: number;
+  /** Hourly candles behind `realised`; fewer than MIN_CANDLES skips the market. */
+  candles?: number;
   /** Deribit ATM IV (fraction), if the asset has options there. */
   iv?: number;
   /** Funding ppm/hour from Phoenix, if fetched. */
@@ -154,6 +160,12 @@ const within1pct = (a: bigint, b: bigint) =>
 export function decideRiskParams(i: RiskInputs): RiskDecision {
   const cls = ASSET_CLASS[i.symbol];
   if (!cls) return { skip: `no asset class for ${i.symbol}` };
+  if (i.candles !== undefined && i.candles < MIN_CANDLES) {
+    return { skip: `only ${i.candles} hourly candles (need ${MIN_CANDLES})` };
+  }
+  if (IV_SYMBOLS.has(i.symbol) && (i.iv === undefined || !Number.isFinite(i.iv) || i.iv <= 0)) {
+    return { skip: "Deribit IV unavailable; keeping on-chain params this cycle" };
+  }
   if (i.realised === undefined || !Number.isFinite(i.realised) || i.realised <= 0) {
     return { skip: "no realised vol (candles unavailable)" };
   }

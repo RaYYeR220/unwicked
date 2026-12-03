@@ -87,20 +87,34 @@ describe("oracle", () => {
   });
 
   it("clamps sigma into the market's bounds", () => {
-    const d = decideRiskParams({ symbol: "SOL", market: market({ sigmaMaxPpm: 650_000n }), nowSecs: 1, realised: 3 });
+    const d = decideRiskParams({ symbol: "SOL", market: market({ sigmaMaxPpm: 650_000n }), nowSecs: 1, realised: 3, iv: 3 });
     expect("push" in d && d.push.sigmaAtmPpm).toBe(650_000n);
   });
 
   it("skips markets whose params are fresh and unchanged within 1%", () => {
     const now = 1_000_000;
     const fresh = market({ paramsTs: BigInt(now - 600) });
-    expect(decideRiskParams({ symbol: "BTC", market: fresh, nowSecs: now, realised: 0.603, fundingPpm: 10n })).toHaveProperty("skip");
+    expect(decideRiskParams({ symbol: "BTC", market: fresh, nowSecs: now, realised: 0.603, iv: 0.603, fundingPpm: 10n })).toHaveProperty("skip");
     // changed by more than 1%: push
-    expect(decideRiskParams({ symbol: "BTC", market: fresh, nowSecs: now, realised: 0.65, fundingPpm: 10n })).toHaveProperty("push");
+    expect(decideRiskParams({ symbol: "BTC", market: fresh, nowSecs: now, realised: 0.65, iv: 0.65, fundingPpm: 10n })).toHaveProperty("push");
     // unchanged but stale: push to refresh the timestamp
     const old = market({ paramsTs: BigInt(now - 7_200) });
-    expect(decideRiskParams({ symbol: "BTC", market: old, nowSecs: now, realised: 0.6, fundingPpm: 10n })).toHaveProperty("push");
+    expect(decideRiskParams({ symbol: "BTC", market: old, nowSecs: now, realised: 0.6, iv: 0.6, fundingPpm: 10n })).toHaveProperty("push");
     // no candles: nothing to push
     expect(decideRiskParams({ symbol: "BTC", market: old, nowSecs: now })).toHaveProperty("skip");
+  });
+
+  it("skips BTC/ETH/SOL when Deribit IV is missing instead of degrading to realised-only", () => {
+    for (const symbol of ["BTC", "ETH", "SOL"]) {
+      const d = decideRiskParams({ symbol, market: market(), nowSecs: 1, realised: 0.9 });
+      expect(d).toEqual({ skip: expect.stringContaining("Deribit IV unavailable") });
+    }
+    // equities have no IV source: realised alone is the design
+    expect(decideRiskParams({ symbol: "NVDA", market: market(), nowSecs: 1, realised: 0.9 })).toHaveProperty("push");
+  });
+
+  it("needs at least 500 hourly candles", () => {
+    expect(decideRiskParams({ symbol: "NVDA", market: market(), nowSecs: 1, realised: 0.9, candles: 499 })).toEqual({ skip: expect.stringContaining("499 hourly candles") });
+    expect(decideRiskParams({ symbol: "NVDA", market: market(), nowSecs: 1, realised: 0.9, candles: 500 })).toHaveProperty("push");
   });
 });

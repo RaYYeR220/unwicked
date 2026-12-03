@@ -19,7 +19,8 @@ import type { OracleStatus, Snapshot } from "./state.js";
 import { ACTIVITY_TYPES, type ActivityType, type Store } from "./store.js";
 
 export interface ApiDeps {
-  cfg: Pick<KeeperConfig, "corsOrigins" | "trustProxy" | "metaImageBase">;
+  cfg: Pick<KeeperConfig, "corsOrigins" | "trustProxy" | "metaImageBase"> &
+    Partial<Pick<KeeperConfig, "trustedProxyHops" | "trustedIpHeader">>;
   store: Store;
   getSnapshot(): Snapshot | undefined;
   oracle: Map<string, OracleStatus>;
@@ -89,6 +90,24 @@ async function mintIndex(snap: Snapshot): Promise<Map<string, MintInfo>> {
   return p;
 }
 
+/**
+ * Bucket key for the demo cap: IPv4 as is (IPv4-mapped IPv6 unwrapped), IPv6 reduced to
+ * its /64 so a visitor rotating addresses inside one prefix shares one bucket.
+ */
+export function normaliseIp(raw: string): string | undefined {
+  let ip = raw.trim().replace(/^\[|\]$/g, "").split("%")[0]!.toLowerCase();
+  const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/.exec(ip);
+  if (mapped) ip = mapped[1]!;
+  if (/^\d{1,3}(\.\d{1,3}){3}$/.test(ip)) return ip.split(".").every((o) => Number(o) <= 255) ? ip : undefined;
+  if (!ip.includes(":") || !/^[0-9a-f:]+$/.test(ip) || ip.split("::").length > 2) return undefined;
+  const [head, tail] = ip.split("::");
+  const h = head ? head.split(":") : [];
+  const t = tail ? tail.split(":") : [];
+  const groups = ip.includes("::") ? [...h, ...Array(8 - h.length - t.length).fill("0"), ...t] : h;
+  if (groups.length !== 8 || groups.some((g) => g.length < 1 || g.length > 4)) return undefined;
+  return groups.slice(0, 4).map((g) => g.replace(/^0+(?=.)/, "")).join(":") + "::/64";
+}
+
 const BASE58 = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
 
 export function createApp(deps: ApiDeps): Hono {
@@ -121,6 +140,13 @@ export function createApp(deps: ApiDeps): Hono {
       };
     }));
   });
+
+  app.get("/oracle", (c) =>
+    respond(c, [...deps.oracle].map(([symbol, o]) => ({
+      symbol, at: o.at, result: o.result, source: o.source ?? null, reason: o.result === "pushed" ? null : o.detail,
+      detail: o.detail, signature: o.signature ?? null,
+      lastPush: o.push ? { at: o.pushAt ?? null, sigmaAtmPpm: o.push.sigmaAtmPpm, skewPutPpm: o.push.skewPutPpm, skewCallPpm: o.push.skewCallPpm, fundingPpmPerHour: o.push.fundingPpmPerHour } : null,
+    }))));
 
   app.get("/series", (c) => {
     const { s, err } = snapshot(c);
@@ -199,14 +225,28 @@ export function createApp(deps: ApiDeps): Hono {
     });
   });
 
-  const clientIp = (c: Context): string => {
+  /**
+   * The visitor's bucket, or undefined when it cannot be determined (the demo then refuses).
+   * Order: TRUSTED_IP_HEADER verbatim; else with TRUST_PROXY the X-Forwarded-For entry
+   * TRUSTED_PROXY_HOPS from the right (proxies append, so the left is client-controlled);
+   * else the socket peer.
+   */
+  const clientIp = (c: Context): string | undefined => {
+    const hdr = deps.cfg.trustedIpHeader;
+    if (hdr) {
+      const v = c.req.header(hdr);
+      return v ? normaliseIp(v) : undefined;
+    }
     if (deps.cfg.trustProxy) {
-      const xff = c.req.header("x-forwarded-for")?.split(",")[0]?.trim();
-      if (xff) return xff;
+      const parts = (c.req.header("x-forwarded-for") ?? "").split(",").map((x) => x.trim()).filter(Boolean);
+      const v = parts[parts.length - (deps.cfg.trustedProxyHops ?? 1)];
+      return v ? normaliseIp(v) : undefined;
     }
     const env = c.env as { incoming?: { socket?: { remoteAddress?: string } } } | undefined;
-    return env?.incoming?.socket?.remoteAddress ?? "unknown";
+    const peer = env?.incoming?.socket?.remoteAddress;
+    return peer ? normaliseIp(peer) : undefined;
   };
+  const noIp = (c: Context) => respond(c, { error: "ClientIpUnknown", message: "cannot determine the client address; demo refused" }, 400);
 
   const demoFail = (c: Context, e: unknown) => {
     if (e instanceof DemoError) return respond(c, { error: e.code, message: e.message }, e.status);
@@ -219,8 +259,10 @@ export function createApp(deps: ApiDeps): Hono {
     if (!body || typeof body.market !== "string" || (body.side !== "long" && body.side !== "short") || typeof body.leverage !== "number") {
       return respond(c, { error: "BadRequest", message: "expected {market: string, side: 'long'|'short', leverage: number}" }, 400);
     }
+    const ip = clientIp(c);
+    if (!ip) return noIp(c);
     try {
-      return respond(c, await deps.demo.try({ market: body.market.toUpperCase(), side: body.side, leverage: body.leverage, ip: clientIp(c) }));
+      return respond(c, await deps.demo.try({ market: body.market.toUpperCase(), side: body.side, leverage: body.leverage, ip }));
     } catch (e) {
       return demoFail(c, e);
     }
@@ -230,8 +272,10 @@ export function createApp(deps: ApiDeps): Hono {
     if (!deps.demo) return respond(c, { error: "DemoDisabled", message: "demo is not enabled" }, 503);
     const body = (await c.req.json().catch(() => null)) as { market?: unknown } | null;
     if (!body || typeof body.market !== "string") return respond(c, { error: "BadRequest", message: "expected {market: string}" }, 400);
+    const ip = clientIp(c);
+    if (!ip) return noIp(c);
     try {
-      return respond(c, await deps.demo.tryRefused({ market: body.market.toUpperCase(), ip: clientIp(c) }));
+      return respond(c, await deps.demo.tryRefused({ market: body.market.toUpperCase(), ip }));
     } catch (e) {
       return demoFail(c, e);
     }

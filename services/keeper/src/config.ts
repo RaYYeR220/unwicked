@@ -25,6 +25,10 @@ export interface KeeperConfig {
   explorerCluster: string;
   /** Trust X-Forwarded-For for the demo's per-IP cap (set only behind a proxy you control). */
   trustProxy: boolean;
+  /** How many proxies append to X-Forwarded-For; the client is the entry that many from the right. */
+  trustedProxyHops: number;
+  /** A header your edge sets itself (Fly-Client-IP, CF-Connecting-IP, X-Real-IP): used verbatim when set. */
+  trustedIpHeader?: string;
   /** Existing address lookup table, else the keeper creates one and remembers it in SQLite. */
   lookupTable?: string;
   dryRun: boolean;
@@ -73,6 +77,8 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     corsOrigins: (env.CORS_ORIGINS ?? "*").split(",").map((s) => s.trim()).filter(Boolean),
     explorerCluster: env.EXPLORER_CLUSTER ?? "",
     trustProxy: env.TRUST_PROXY === "1",
+    trustedProxyHops: Math.max(1, num(env.TRUSTED_PROXY_HOPS, 1)),
+    trustedIpHeader: env.TRUSTED_IP_HEADER || undefined,
     lookupTable: env.LOOKUP_TABLE_ADDRESS || undefined,
     dryRun: env.DRY_RUN === "1",
     intervals: {
