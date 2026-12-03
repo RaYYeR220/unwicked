@@ -1,8 +1,14 @@
 //! Strike grid, leverage bounds, quote and payoff math (USDC = 6 decimals,
 //! qty = 1e-8 underlying, prices FP = 1e12; `qty * p_fp / 1e14` is USDC).
 //!
-//! Rounding is always in the protocol's favour: model value floors, ask
-//! ceils, bid floors, funding ceils, payoff floors. The u64-returning
+//! Quote recipe: `intrinsic = model_value_usdc(side, s, k, 0, qty)`,
+//! `time_value = model.saturating_sub(intrinsic)`;
+//! `ask = model + ceil(tv*spread/1e4) + ceil(notional*min_fee/1e4) + funding`;
+//! `bid = model - ceil(tv*spread/1e4) - ceil(notional*min_fee/1e4)` (min 0).
+//!
+//! Rounding is always in the protocol's favour: model value floors, ask fees
+//! ceil (so ask rounds up), bid fees ceil (so bid rounds down), funding
+//! ceils, payoff floors. The u64-returning
 //! functions without `Result` saturate at `u64::MAX` on (unreachable in
 //! practice) overflow: the true value then exceeds `u64::MAX`, so a saturated
 //! payoff is never more than the true payoff, and a saturated ask only makes
@@ -130,24 +136,42 @@ pub fn model_value_usdc(side: Side, s: u128, k: u128, w: u128, qty: u64) -> Resu
     )?)
 }
 
-/// ask = model + ceil(model * spread / 1e4) + ceil(notional * min_fee / 1e4)
+/// time_value = model.saturating_sub(intrinsic), where `intrinsic` is
+/// `model_value_usdc(side, s, k, 0, qty)` (floor-rounded). The spread applies
+/// to the time value only, the min fee to the notional.
+/// ask = model + ceil(time_value * spread / 1e4) + ceil(notional * min_fee / 1e4)
 /// + funding add-on. Saturates at u64::MAX.
 pub fn ask_usdc(
     model: u64,
+    intrinsic: u64,
     notional_usdc: u64,
     spread_bps: u16,
     min_fee_bps: u16,
     funding_addon_usdc: u64,
 ) -> u64 {
-    let c = |x: u64, bps: u16| (x as u128 * bps as u128).div_ceil(BPS as u128);
-    let fee = c(model, spread_bps) + c(notional_usdc, min_fee_bps);
+    let fee = spread_fee(model, intrinsic, spread_bps) + bps_ceil(notional_usdc, min_fee_bps);
     sat_u64(model as u128 + fee + funding_addon_usdc as u128)
 }
 
-/// bid = floor(model * (10_000 - spread) / 10_000); 0 if spread >= 100%.
-pub fn bid_usdc(model: u64, spread_bps: u16) -> u64 {
-    let keep = BPS.saturating_sub(spread_bps as u64) as u128;
-    (model as u128 * keep / BPS as u128) as u64
+/// bid = model - ceil(time_value * spread / 1e4) - ceil(notional * min_fee / 1e4),
+/// saturating at 0 (an early close also pays the hedge-unwind fee).
+pub fn bid_usdc(
+    model: u64,
+    intrinsic: u64,
+    notional_usdc: u64,
+    spread_bps: u16,
+    min_fee_bps: u16,
+) -> u64 {
+    let fee = spread_fee(model, intrinsic, spread_bps) + bps_ceil(notional_usdc, min_fee_bps);
+    (model as u128).saturating_sub(fee) as u64
+}
+
+fn bps_ceil(x: u64, bps: u16) -> u128 {
+    (x as u128 * bps as u128).div_ceil(BPS as u128)
+}
+
+fn spread_fee(model: u64, intrinsic: u64, spread_bps: u16) -> u128 {
+    bps_ceil(model.saturating_sub(intrinsic), spread_bps)
 }
 
 /// Two-stage ceil: exposure = ceil(notional * |delta| / FP);
@@ -221,20 +245,55 @@ mod tests {
     #[test]
     fn ask_ge_model_ge_bid() {
         for model in [0u64, 1, 7, 999, 1_000_000, 123_456_789, u64::MAX / 4] {
-            for spread in [0u16, 1, 50, 300, 10_000] {
-                let bid = bid_usdc(model, spread);
-                let ask = ask_usdc(model, model.saturating_mul(10), spread, 5, 3);
-                assert!(bid <= model && model <= ask, "{model} {spread}");
+            for intr in [0u64, model / 2, model] {
+                for spread in [0u16, 1, 50, 300, 10_000] {
+                    let n = model.saturating_mul(10);
+                    let bid = bid_usdc(model, intr, n, spread, 5);
+                    let ask = ask_usdc(model, intr, n, spread, 5, 3);
+                    assert!(bid <= model && model <= ask, "{model} {intr} {spread}");
+                }
             }
         }
-        assert_eq!(bid_usdc(1_000, 300), 970);
-        assert_eq!(ask_usdc(1_000, 0, 300, 0, 0), 1_030);
-        assert_eq!(ask_usdc(1, 0, 1, 0, 0), 2); // ceil
-        assert_eq!(ask_usdc(100, 1_000_000, 10, 20, 5), 100 + 1 + 2_000 + 5); // fees add
-                                                                              // rounding direction pins
-        assert_eq!(ask_usdc(0, 1, 0, 1, 0), 1); // min fee ceils
-        assert_eq!(bid_usdc(7, 1), 6); // bid floors
-        assert_eq!(bid_usdc(1, 1), 0);
+        // spread on time value only: model 1000, intrinsic 900 -> tv 100
+        assert_eq!(ask_usdc(1_000, 900, 0, 300, 0, 0), 1_003);
+        assert_eq!(bid_usdc(1_000, 900, 0, 300, 0), 997);
+        // intrinsic >= model -> no spread
+        assert_eq!(ask_usdc(1_000, 1_000, 0, 300, 0, 0), 1_000);
+        assert_eq!(ask_usdc(1_000, 2_000, 0, 300, 0, 0), 1_000);
+        // ceil on spread term
+        assert_eq!(ask_usdc(2, 1, 0, 1, 0, 0), 3);
+        // ceil on min-fee term (ask) and on both bid terms
+        assert_eq!(ask_usdc(0, 0, 1, 0, 1, 0), 1);
+        assert_eq!(bid_usdc(10, 0, 0, 1, 0), 9); // ceil(10*1/1e4)=1
+        assert_eq!(bid_usdc(10, 0, 1, 0, 1), 9); // ceil min fee
+        assert_eq!(bid_usdc(1, 0, 0, 10_000, 0), 0);
+        assert_eq!(bid_usdc(5, 0, 1_000_000, 0, 50), 0); // saturates
+                                                         // fees add, funding adds
+        assert_eq!(ask_usdc(100, 0, 1_000_000, 10, 20, 5), 100 + 1 + 2_000 + 5);
+    }
+
+    #[test]
+    fn five_x_weekly_fee_is_small() {
+        use crate::math::bs::{sigma_at, total_variance, VolParams};
+        let s = 100 * FP;
+        let k = 80 * FP;
+        let p = VolParams {
+            sigma_atm_ppm: 650_000,
+            skew_put_ppm: 250_000,
+            skew_call_ppm: 250_000,
+        };
+        let w = total_variance(sigma_at(&p, s, k).unwrap(), 7 * 86_400, 0, false).unwrap();
+        // $100 margin buys 5 units at S=100 => notional $500; qty = 5e8
+        let qty = 500_000_000u64;
+        let model = model_value_usdc(Side::Long, s, k, w, qty).unwrap();
+        let intr = model_value_usdc(Side::Long, s, k, 0, qty).unwrap();
+        let notional = 500_000_000u64;
+        let ask = ask_usdc(model, intr, notional, 300, 5, 0);
+        let margin = 100_000_000u64;
+        assert_eq!(intr, 100_000_000);
+        let fee_pct = (ask - intr) as f64 / margin as f64 * 100.0;
+        println!("time value + fees = {fee_pct:.3}% of margin");
+        assert!(fee_pct < 1.0, "{fee_pct}");
     }
 
     #[test]

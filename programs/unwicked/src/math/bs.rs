@@ -579,15 +579,16 @@ mod tests {
                 q(w)
             ));
             let model = v.unwrap_or(1_234_567);
+            let intrinsic = model_value_usdc(side, s, k, 0, qty).unwrap_or(0);
             let notional = (qty as u128 * s / 100_000_000_000_000).min(u64::MAX as u128) as u64;
             let spread = [0u16, 25, 100, 300, 2_500][i % 5];
             let minfee = [0u16, 5, 20, 50][i % 4];
             let fa = [0u64, 1, 777, 123_456][i % 4];
-            ask.push(format!("    {{ \"model\": \"{model}\", \"notional_usdc\": \"{notional}\", \"spread_bps\": \"{spread}\", \"min_fee_bps\": \"{minfee}\", \"funding_addon_usdc\": \"{fa}\", \"out\": \"{}\" }}",
-                ask_usdc(model, notional, spread, minfee, fa)));
+            ask.push(format!("    {{ \"model\": \"{model}\", \"intrinsic\": \"{intrinsic}\", \"notional_usdc\": \"{notional}\", \"spread_bps\": \"{spread}\", \"min_fee_bps\": \"{minfee}\", \"funding_addon_usdc\": \"{fa}\", \"out\": \"{}\" }}",
+                ask_usdc(model, intrinsic, notional, spread, minfee, fa)));
             bid.push(format!(
-                "    {{ \"model\": \"{model}\", \"spread_bps\": \"{spread}\", \"out\": \"{}\" }}",
-                bid_usdc(model, spread)
+                "    {{ \"model\": \"{model}\", \"intrinsic\": \"{intrinsic}\", \"notional_usdc\": \"{notional}\", \"spread_bps\": \"{spread}\", \"min_fee_bps\": \"{minfee}\", \"out\": \"{}\" }}",
+                bid_usdc(model, intrinsic, notional, spread, minfee)
             ));
             let delta = (rnd() as u128) % (FP + 1);
             let rate = [0u64, 10, 100, 2_500][i % 4];
@@ -738,6 +739,7 @@ mod tests {
         for m in g("ask_usdc") {
             let v = ask_usdc(
                 u(m, "model") as u64,
+                u(m, "intrinsic") as u64,
                 u(m, "notional_usdc") as u64,
                 u(m, "spread_bps") as u16,
                 u(m, "min_fee_bps") as u16,
@@ -747,7 +749,14 @@ mod tests {
         }
         for m in g("bid_usdc") {
             assert_eq!(
-                bid_usdc(u(m, "model") as u64, u(m, "spread_bps") as u16).to_string(),
+                bid_usdc(
+                    u(m, "model") as u64,
+                    u(m, "intrinsic") as u64,
+                    u(m, "notional_usdc") as u64,
+                    u(m, "spread_bps") as u16,
+                    u(m, "min_fee_bps") as u16
+                )
+                .to_string(),
                 m["out"],
                 "{m:?}"
             );
