@@ -17,7 +17,7 @@ no-idl = []
 no-log-ix-name = []
 custom-heap = []
 custom-panic = []
-localnet-debug = []
+localnet-debug = ["dep:solana-program"]
 anchor-debug = []
 idl-build = ["anchor-lang/idl-build", "anchor-spl/idl-build"]
 
@@ -29,6 +29,8 @@ anchor-lang = "1.2"
 anchor-spl = { version = "1.2", features = ["token_2022", "token_2022_extensions", "metadata"] }
 phoenix-rise = { version = "0.12", default-features = false, features = ["accounts", "ix", "math"] }
 phoenix-rise-ix = { version = "0.12", features = ["solana"] }
+# localnet-debug only: compute-unit probes
+solana-program = { version = "3", optional = true }
 
 [dev-dependencies]
 libm = "0.2"

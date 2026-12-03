@@ -23,7 +23,8 @@ use phoenix_rise_litesvm_test::{
 };
 use std::sync::Once;
 use unwicked::constants::*;
-use unwicked::ix::admin::InitConfigParams;
+use unwicked::ix::admin::{AddMarketArgs, InitConfigParams};
+use unwicked::math::bs::VolParams;
 use unwicked::phoenix::read::{parse_map_entry, MAP_SLOTS_USED_OFFSET};
 
 pub const ADMIN: &str = "payer";
@@ -275,6 +276,12 @@ pub fn setup() -> Env {
     };
     send_ok(&mut env, vec![init_config, init_vault], "init config+vault");
     send_ok(&mut env, vec![init_hedger_ix(admin)], "init_hedger");
+    // our markets on the fixture books
+    let markets: Vec<Instruction> = ["SOL", "BTC"]
+        .into_iter()
+        .map(|s| add_market_ix(&env, s))
+        .collect();
+    send_ok(&mut env, markets, "add markets");
 
     // register the hedger PDA as a Phoenix trader and enable its
     // capabilities, copying the fixture's taker0 onboarding instructions
@@ -346,10 +353,64 @@ pub fn init_hedger_ix(admin: Pubkey) -> Instruction {
     }
 }
 
+pub fn sym(name: &str) -> [u8; 16] {
+    let mut s = [0u8; 16];
+    s[..name.len()].copy_from_slice(name.as_bytes());
+    s
+}
+
+/// Our `Market` PDA for a fixture symbol.
+pub fn market_pda(symbol: &str) -> Pubkey {
+    pda(&[MARKET_SEED, &sym(symbol)])
+}
+
+/// `add_market` for a fixture market: phoenix_market = its orderbook,
+/// asset_index = its PerpAssetMap slot.
+pub fn add_market_ix(env: &Env, symbol: &str) -> Instruction {
+    let m = env.ctx.market(symbol);
+    let args = AddMarketArgs {
+        symbol: sym(symbol),
+        phoenix_market: addr(&m.orderbook),
+        asset_index: asset_index(&env.ctx, symbol),
+        tick_size: m.tick_size_in_quote_lots_per_base_lot,
+        base_lots_decimals: m.base_lot_decimals as u8,
+        isolated_sub: 0,
+        hedge_band_usdc: 1_000_000_000,
+        max_hedge_step_lots: 1_000,
+        slippage_bps: 50,
+        max_lev: 20,
+        spacing_bps: 50,
+        gap_bps: 1_500,
+        max_open_notional_usdc: 100_000_000_000,
+        vol: VolParams {
+            sigma_atm_ppm: 600_000,
+            skew_put_ppm: 100_000,
+            skew_call_ppm: 50_000,
+        },
+        sigma_min_ppm: 100_000,
+        sigma_max_ppm: 3_000_000,
+        spread_bps: SPREAD_BPS,
+        min_fee_bps: MIN_FEE_BPS,
+        funding_ppm_per_hour: 100,
+    };
+    Instruction {
+        program_id: unwicked::ID,
+        accounts: unwicked::accounts::AddMarket {
+            admin: env.admin,
+            config: pda(&[CONFIG_SEED]),
+            market: market_pda(symbol),
+            system_program: system_program::ID,
+        }
+        .to_account_metas(None),
+        data: unwicked::instruction::AddMarket { args }.data(),
+    }
+}
+
 fn collateral_accounts(env: &Env) -> Vec<AccountMeta> {
     let a = &env.ctx.fixture.addresses;
     let mut metas = unwicked::accounts::DebugCollateral {
-        payer: env.admin,
+        admin: env.admin,
+        config: pda(&[CONFIG_SEED]),
         vault: pda(&[VAULT_SEED]),
         hedger: env.hedger,
         trader_account: env.trader,
@@ -393,9 +454,10 @@ pub fn debug_hedge_ix(env: &Env, symbol: &str, side: u8, lots: u64) -> Instructi
     let a = &env.ctx.fixture.addresses;
     let market = env.ctx.market(symbol);
     let mut accounts = unwicked::accounts::DebugHedge {
-        payer: env.admin,
+        admin: env.admin,
         config: pda(&[CONFIG_SEED]),
         vault: pda(&[VAULT_SEED]),
+        market: market_pda(symbol),
         hedger: env.hedger,
         trader_account: env.trader,
         perp_asset_map: addr(&a.perp_asset_map),
@@ -427,9 +489,10 @@ pub fn debug_read_ix(env: &Env, symbol: &str) -> Instruction {
 pub fn debug_read_sub_ix(env: &Env, symbol: &str, sub: u8) -> Instruction {
     let a = &env.ctx.fixture.addresses;
     let mut accounts = unwicked::accounts::DebugRead {
+        admin: env.admin,
         config: pda(&[CONFIG_SEED]),
         vault: pda(&[VAULT_SEED]),
-        hedger: env.hedger,
+        market: market_pda(symbol),
         trader_account: trader_pda(&env.hedger, 0, sub),
         perp_asset_map: addr(&a.perp_asset_map),
         global_config: addr(&a.global_config),
@@ -466,9 +529,10 @@ pub fn debug_open_isolated_ix(
     let a = &env.ctx.fixture.addresses;
     let market = env.ctx.market(symbol);
     let mut accounts = unwicked::accounts::DebugIsolated {
-        payer: env.admin,
+        admin: env.admin,
         config: pda(&[CONFIG_SEED]),
         vault: pda(&[VAULT_SEED]),
+        market: market_pda(symbol),
         hedger: env.hedger,
         parent_trader_account: env.trader,
         child_trader_account: trader_pda(&env.hedger, 0, sub),
@@ -494,4 +558,24 @@ pub fn debug_open_isolated_ix(
         }
         .data(),
     }
+}
+
+/// Replace every meta for `from` with `to` (same flags).
+pub fn swap_key(ix: &mut Instruction, from: Pubkey, to: Pubkey) {
+    for m in ix.accounts.iter_mut().filter(|m| m.pubkey == from) {
+        m.pubkey = to;
+    }
+}
+
+/// Copy of `source` (data, owner, lamports) at a fresh address.
+pub fn clone_account(env: &mut Env, source: &Pubkey) -> Pubkey {
+    let fake = Pubkey::new_unique();
+    let acc = env.ctx.svm.get_account(source).unwrap();
+    env.ctx.svm.set_account(fake, acc).unwrap();
+    fake
+}
+
+/// Anchor built-in error code as it shows up in a failed transaction.
+pub fn anchor_err(code: anchor_lang::error::ErrorCode) -> String {
+    custom(code as u32)
 }

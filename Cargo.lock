@@ -6788,6 +6788,7 @@ dependencies = [
  "solana-account 4.3.2",
  "solana-keypair",
  "solana-message 4.4.1",
+ "solana-program",
  "solana-signer",
  "solana-transaction",
 ]

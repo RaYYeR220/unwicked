@@ -6,16 +6,19 @@
 //! follows Ellipsis Labs' `rise-public/programs/example-program`; the only
 //! difference is that our trader authority is a PDA that signs by seeds.
 //!
-//! Every Phoenix action takes the exchange's variable account tail: the
-//! global trader index accounts, then the active trader buffer accounts
-//! (`TraderTail::split`).
+//! The account bundles (`HedgerCtx`, `EmberAccounts`) can only be built
+//! through their validating constructors, and every helper pins the rest of
+//! what it touches: Phoenix accounts against the global config, trader
+//! accounts against the hedger, token accounts against hedger + mint.
 
 use crate::constants::HEDGER_SEED;
-use crate::phoenix::read::{map_entry, require_hedger_trader};
+pub use crate::phoenix::read::phoenix_program_id;
+use crate::phoenix::read::{
+    hedger_address, market_entry, require_hedger_trader, PhoenixKeys, TraderTail,
+};
 use anchor_lang::error::ErrorCode;
 use anchor_lang::prelude::*;
 use anchor_lang::solana_program::program::{get_return_data, invoke_signed};
-use phoenix_rise::accounts::PhoenixAccount;
 use phoenix_rise_ix::constants::{EMBER_PROGRAM_ID, SPL_TOKEN_PROGRAM_ID, SYSTEM_PROGRAM_ID};
 use phoenix_rise_ix::deposit_funds::{create_deposit_funds_ix, DepositFundsParams};
 use phoenix_rise_ix::ember_deposit::{create_ember_deposit_ix, EmberDepositParams};
@@ -32,10 +35,8 @@ use phoenix_rise_ix::transfer_collateral::{
 use phoenix_rise_ix::types::{OrderFlags, SelfTradeBehavior, Side};
 use phoenix_rise_ix::withdraw_funds::{create_withdraw_funds_ix, WithdrawFundsParams};
 
-/// Phoenix program id as exposed by the instruction crate.
-pub fn phoenix_program_id() -> Pubkey {
-    Pubkey::new_from_array(phoenix_rise_ix::constants::phoenix_program_id().to_bytes())
-}
+/// SPL Token account: mint at 0, owner at 32, amount at 64, state at 108.
+const TOKEN_ACCOUNT_LEN: usize = 165;
 
 /// Builder errors (zero amounts, empty account tails) surface as this.
 fn built(
@@ -45,83 +46,97 @@ fn built(
         .map_err(|_| error!(ErrorCode::InstructionDidNotSerialize))
 }
 
-/// Phoenix's global trader index and active trader buffer accounts.
-#[derive(Clone, Copy)]
-pub struct TraderTail<'a, 'info> {
-    pub global_trader_index: &'a [AccountInfo<'info>],
-    pub active_trader_buffer: &'a [AccountInfo<'info>],
+fn builder_err<E>(_: E) -> Error {
+    error!(ErrorCode::InstructionDidNotSerialize)
 }
 
-impl<'a, 'info> TraderTail<'a, 'info> {
-    /// Split `accounts` (GTI accounts, then ATB accounts) by discriminant.
-    /// Both parts must be non-empty and nothing else may follow.
-    pub fn split(accounts: &'a [AccountInfo<'info>]) -> Result<Self> {
-        let disc = |a: &AccountInfo| -> Option<[u8; 8]> {
-            a.try_borrow_data().ok()?.get(..8)?.try_into().ok()
-        };
-        let is = |a: &AccountInfo, kinds: [PhoenixAccount; 2]| {
-            *a.owner == phoenix_program_id()
-                && disc(a).is_some_and(|d| kinds.iter().any(|k| k.discriminant() == d))
-        };
-        let gti = [
-            PhoenixAccount::GlobalTraderIndexHeader,
-            PhoenixAccount::GlobalTraderIndexArenaHeader,
-        ];
-        let atb = [
-            PhoenixAccount::ActiveTraderBufferHeader,
-            PhoenixAccount::ActiveTraderBufferArenaHeader,
-        ];
-        let n = accounts.iter().take_while(|a| is(a, gti)).count();
-        require!(
-            n > 0 && n < accounts.len() && accounts[n..].iter().all(|a| is(a, atb)),
-            ErrorCode::AccountDidNotDeserialize
-        );
-        Ok(Self {
-            global_trader_index: &accounts[..n],
-            active_trader_buffer: &accounts[n..],
-        })
-    }
-
-    fn gti_keys(&self) -> Vec<Pubkey> {
-        self.global_trader_index.iter().map(|a| a.key()).collect()
-    }
-
-    fn atb_keys(&self) -> Vec<Pubkey> {
-        self.active_trader_buffer.iter().map(|a| a.key()).collect()
-    }
-
-    fn extend_infos(&self, v: &mut Vec<AccountInfo<'info>>) {
-        v.extend(self.global_trader_index.iter().cloned());
-        v.extend(self.active_trader_buffer.iter().cloned());
-    }
+/// An initialized SPL Token account of `mint` owned by `owner`; returns its
+/// balance.
+pub fn require_token_account(account: &AccountInfo, owner: &Pubkey, mint: &Pubkey) -> Result<u64> {
+    require_keys_eq!(
+        *account.owner,
+        SPL_TOKEN_PROGRAM_ID,
+        ErrorCode::AccountOwnedByWrongProgram
+    );
+    let d = account.try_borrow_data()?;
+    require!(
+        d.len() == TOKEN_ACCOUNT_LEN && d[108] == 1,
+        ErrorCode::AccountDidNotDeserialize
+    );
+    require!(d[..32] == mint.to_bytes(), ErrorCode::ConstraintTokenMint);
+    require!(
+        d[32..64] == owner.to_bytes(),
+        ErrorCode::ConstraintTokenOwner
+    );
+    Ok(u64::from_le_bytes(d[64..72].try_into().unwrap()))
 }
 
-/// Accounts every hedger action on Phoenix needs.
+/// Accounts every hedger action on Phoenix needs, validated by `new`.
 pub struct HedgerCtx<'a, 'info> {
-    pub phoenix_program: &'a AccountInfo<'info>,
-    pub log_authority: &'a AccountInfo<'info>,
-    pub global_config: &'a AccountInfo<'info>,
+    phoenix_program: &'a AccountInfo<'info>,
+    log_authority: &'a AccountInfo<'info>,
+    global_config: &'a AccountInfo<'info>,
     /// The hedger PDA: Phoenix trader authority, signs by seeds.
-    pub hedger: &'a AccountInfo<'info>,
-    pub hedger_bump: u8,
-    pub tail: TraderTail<'a, 'info>,
+    hedger: &'a AccountInfo<'info>,
+    hedger_bump: u8,
+    tail: TraderTail<'a, 'info>,
+    keys: PhoenixKeys,
 }
 
 impl<'a, 'info> HedgerCtx<'a, 'info> {
-    fn check_phoenix(&self) -> Result<()> {
+    /// Phoenix program and log authority ids, the hedger PDA for
+    /// `hedger_bump`, the global config and the GTI/ATB groups at the front
+    /// of `remaining` are all checked. Returns what follows the groups.
+    pub fn new(
+        phoenix_program: &'a AccountInfo<'info>,
+        log_authority: &'a AccountInfo<'info>,
+        global_config: &'a AccountInfo<'info>,
+        hedger: &'a AccountInfo<'info>,
+        hedger_bump: u8,
+        remaining: &'a [AccountInfo<'info>],
+    ) -> Result<(Self, &'a [AccountInfo<'info>])> {
         require_keys_eq!(
-            self.phoenix_program.key(),
+            phoenix_program.key(),
             phoenix_program_id(),
             ErrorCode::InvalidProgramId
         );
-        Ok(())
+        require_keys_eq!(
+            log_authority.key(),
+            Pubkey::new_from_array(phoenix_rise_ix::constants::phoenix_log_authority().to_bytes()),
+            ErrorCode::ConstraintAddress
+        );
+        require_keys_eq!(
+            hedger.key(),
+            hedger_address(hedger_bump)?,
+            ErrorCode::ConstraintSeeds
+        );
+        let keys = PhoenixKeys::load(global_config)?;
+        let (tail, rest) = TraderTail::load(&keys, remaining)?;
+        Ok((
+            Self {
+                phoenix_program,
+                log_authority,
+                global_config,
+                hedger,
+                hedger_bump,
+                tail,
+                keys,
+            },
+            rest,
+        ))
+    }
+
+    pub fn keys(&self) -> &PhoenixKeys {
+        &self.keys
+    }
+
+    pub fn tail(&self) -> &TraderTail<'a, 'info> {
+        &self.tail
     }
 
     /// Program, log authority, global config, hedger.
     fn base_infos(&self, extra: usize) -> Vec<AccountInfo<'info>> {
-        let mut v = Vec::with_capacity(
-            4 + extra + self.tail.global_trader_index.len() + self.tail.active_trader_buffer.len(),
-        );
+        let mut v = Vec::with_capacity(4 + extra + self.tail.len());
         v.push(self.phoenix_program.clone());
         v.push(self.log_authority.clone());
         v.push(self.global_config.clone());
@@ -139,32 +154,77 @@ impl<'a, 'info> HedgerCtx<'a, 'info> {
     }
 }
 
-/// Ember's USDC <-> Phoenix-collateral wrap. `hedger_usdc` and
-/// `hedger_collateral` are token accounts owned by the hedger PDA.
+/// Ember's USDC <-> Phoenix-collateral wrap, validated by `new`.
+/// `hedger_usdc` and `hedger_collateral` are the hedger's token accounts;
+/// the helpers check their owner and mint before moving anything.
 pub struct EmberAccounts<'a, 'info> {
-    pub ember_program: &'a AccountInfo<'info>,
-    pub ember_state: &'a AccountInfo<'info>,
-    pub usdc_mint: &'a AccountInfo<'info>,
-    pub collateral_mint: &'a AccountInfo<'info>,
-    pub hedger_usdc: &'a AccountInfo<'info>,
-    pub hedger_collateral: &'a AccountInfo<'info>,
-    pub ember_vault: &'a AccountInfo<'info>,
-    pub token_program: &'a AccountInfo<'info>,
+    ember_program: &'a AccountInfo<'info>,
+    ember_state: &'a AccountInfo<'info>,
+    usdc_mint: &'a AccountInfo<'info>,
+    collateral_mint: &'a AccountInfo<'info>,
+    hedger_usdc: &'a AccountInfo<'info>,
+    hedger_collateral: &'a AccountInfo<'info>,
+    ember_vault: &'a AccountInfo<'info>,
+    token_program: &'a AccountInfo<'info>,
 }
 
 impl<'a, 'info> EmberAccounts<'a, 'info> {
-    fn check(&self) -> Result<()> {
+    /// Ember and SPL Token program ids; `usdc_mint` must be our
+    /// `config.usdc_mint`. Ember checks its own state and vault (the
+    /// builders derive both, so other accounts can't be substituted).
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(
+        ember_program: &'a AccountInfo<'info>,
+        ember_state: &'a AccountInfo<'info>,
+        usdc_mint: &'a AccountInfo<'info>,
+        collateral_mint: &'a AccountInfo<'info>,
+        hedger_usdc: &'a AccountInfo<'info>,
+        hedger_collateral: &'a AccountInfo<'info>,
+        ember_vault: &'a AccountInfo<'info>,
+        token_program: &'a AccountInfo<'info>,
+        config_usdc_mint: &Pubkey,
+    ) -> Result<Self> {
         require_keys_eq!(
-            self.ember_program.key(),
+            ember_program.key(),
             EMBER_PROGRAM_ID,
             ErrorCode::InvalidProgramId
         );
         require_keys_eq!(
-            self.token_program.key(),
+            token_program.key(),
             SPL_TOKEN_PROGRAM_ID,
             ErrorCode::InvalidProgramId
         );
-        Ok(())
+        require_keys_eq!(
+            usdc_mint.key(),
+            *config_usdc_mint,
+            ErrorCode::ConstraintAddress
+        );
+        Ok(Self {
+            ember_program,
+            ember_state,
+            usdc_mint,
+            collateral_mint,
+            hedger_usdc,
+            hedger_collateral,
+            ember_vault,
+            token_program,
+        })
+    }
+
+    /// Collateral mint = Phoenix's; both token accounts belong to the hedger
+    /// with the right mints. Returns the hedger's collateral balance.
+    fn check_for(&self, h: &HedgerCtx) -> Result<u64> {
+        require_keys_eq!(
+            self.collateral_mint.key(),
+            h.keys.collateral_mint(),
+            ErrorCode::ConstraintAddress
+        );
+        require_token_account(self.hedger_usdc, h.hedger.key, self.usdc_mint.key)?;
+        require_token_account(
+            self.hedger_collateral,
+            h.hedger.key,
+            self.collateral_mint.key,
+        )
     }
 
     fn infos(&self, hedger: &AccountInfo<'info>) -> Vec<AccountInfo<'info>> {
@@ -191,9 +251,13 @@ pub fn cpi_deposit_collateral<'a, 'info>(
     global_vault: &'a AccountInfo<'info>,
     amount: u64,
 ) -> Result<()> {
-    h.check_phoenix()?;
-    ember.check()?;
+    ember.check_for(h)?;
     require_hedger_trader(trader_account, h.hedger.key, 0)?;
+    require_keys_eq!(
+        global_vault.key(),
+        h.keys.global_vault(),
+        ErrorCode::ConstraintAddress
+    );
 
     let wrap = built(create_ember_deposit_ix(
         EmberDepositParams::builder()
@@ -204,7 +268,7 @@ pub fn cpi_deposit_collateral<'a, 'info>(
             .trader_phoenix_account(ember.hedger_collateral.key())
             .amount(amount)
             .build()
-            .map_err(|_| error!(ErrorCode::InstructionDidNotSerialize))?,
+            .map_err(builder_err)?,
     ))?;
     h.invoke(&wrap, &ember.infos(h.hedger))?;
 
@@ -219,7 +283,7 @@ pub fn cpi_deposit_collateral<'a, 'info>(
             .active_trader_buffer(h.tail.atb_keys())
             .amount(amount)
             .build()
-            .map_err(|_| error!(ErrorCode::InstructionDidNotSerialize))?,
+            .map_err(builder_err)?,
     ))?;
     let mut infos = h.base_infos(4);
     infos.push(ember.hedger_collateral.clone());
@@ -231,9 +295,10 @@ pub fn cpi_deposit_collateral<'a, 'info>(
 }
 
 /// Phoenix collateral of the cross account -> `hedger_collateral` -> Ember
-/// -> USDC in `hedger_usdc`. Phoenix charges its withdrawal fee and may
-/// queue the request when the exchange-wide budget is spent; the Ember leg
-/// unwraps whatever Phoenix collateral the hedger holds at that point.
+/// -> USDC in `hedger_usdc`. Both destinations must be the hedger's token
+/// accounts. Phoenix charges its withdrawal fee and may queue the request
+/// when the exchange-wide budget is spent; the Ember leg unwraps whatever
+/// Phoenix collateral the hedger holds then, and is skipped at zero.
 #[allow(clippy::too_many_arguments)]
 pub fn cpi_withdraw_collateral<'a, 'info>(
     h: &HedgerCtx<'a, 'info>,
@@ -244,9 +309,19 @@ pub fn cpi_withdraw_collateral<'a, 'info>(
     withdraw_queue: &'a AccountInfo<'info>,
     amount: u64,
 ) -> Result<()> {
-    h.check_phoenix()?;
-    ember.check()?;
+    ember.check_for(h)?;
     require_hedger_trader(trader_account, h.hedger.key, 0)?;
+    h.keys.require_map(perp_asset_map)?;
+    require_keys_eq!(
+        global_vault.key(),
+        h.keys.global_vault(),
+        ErrorCode::ConstraintAddress
+    );
+    require_keys_eq!(
+        withdraw_queue.key(),
+        h.keys.withdraw_queue(),
+        ErrorCode::ConstraintAddress
+    );
 
     let withdraw = built(create_withdraw_funds_ix(
         WithdrawFundsParams::builder()
@@ -260,7 +335,7 @@ pub fn cpi_withdraw_collateral<'a, 'info>(
             .withdraw_queue(withdraw_queue.key())
             .amount(amount)
             .build()
-            .map_err(|_| error!(ErrorCode::InstructionDidNotSerialize))?,
+            .map_err(builder_err)?,
     ))?;
     let mut infos = h.base_infos(6);
     infos.push(trader_account.clone());
@@ -272,6 +347,15 @@ pub fn cpi_withdraw_collateral<'a, 'info>(
     h.tail.extend_infos(&mut infos);
     h.invoke(&withdraw, &infos)?;
 
+    // queued withdrawal: nothing to unwrap yet
+    let collateral = require_token_account(
+        ember.hedger_collateral,
+        h.hedger.key,
+        ember.collateral_mint.key,
+    )?;
+    if collateral == 0 {
+        return Ok(());
+    }
     let unwrap = built(create_ember_withdraw_ix(
         EmberWithdrawParams::builder()
             .trader(h.hedger.key())
@@ -281,7 +365,7 @@ pub fn cpi_withdraw_collateral<'a, 'info>(
             .trader_phoenix_account(ember.hedger_collateral.key())
             .amount(None) // the whole Phoenix-collateral balance
             .build()
-            .map_err(|_| error!(ErrorCode::InstructionDidNotSerialize))?,
+            .map_err(builder_err)?,
     ))?;
     h.invoke(&unwrap, &ember.infos(h.hedger))
 }
@@ -298,9 +382,10 @@ pub struct MarketFill {
     pub quote_lots_out: u64,
 }
 
-/// IOC market order on PerpAssetMap entry `asset` from the hedger's
-/// subaccount `sub`. `price_limit_ticks` caps a buy and floors a sell; a
-/// partial fill is accepted. The orderbook must be the entry's market.
+/// IOC market order on `expected_market` (our `Market.phoenix_market`,
+/// PerpAssetMap entry `asset`) from the hedger's subaccount `sub`.
+/// `price_limit_ticks` caps a buy and floors a sell; a partial fill is
+/// accepted. The orderbook must be that market.
 #[allow(clippy::too_many_arguments)]
 pub fn cpi_market_order<'a, 'info>(
     h: &HedgerCtx<'a, 'info>,
@@ -308,6 +393,7 @@ pub fn cpi_market_order<'a, 'info>(
     perp_asset_map: &'a AccountInfo<'info>,
     orderbook: &'a AccountInfo<'info>,
     spline_collection: &'a AccountInfo<'info>,
+    expected_market: &Pubkey,
     asset: u32,
     side: Side,
     base_lots: u64,
@@ -315,11 +401,11 @@ pub fn cpi_market_order<'a, 'info>(
     reduce_only: bool,
     sub: u8,
 ) -> Result<MarketFill> {
-    h.check_phoenix()?;
     require_hedger_trader(trader_account, h.hedger.key, sub)?;
-    let e = map_entry(perp_asset_map, asset)?;
-    require!(
-        orderbook.key().to_bytes() == e.market_account,
+    market_entry(&h.keys, perp_asset_map, expected_market, asset)?;
+    require_keys_eq!(
+        orderbook.key(),
+        *expected_market,
         ErrorCode::ConstraintAddress
     );
 
@@ -343,7 +429,7 @@ pub fn cpi_market_order<'a, 'info>(
             })
             .subaccount_index(sub)
             .build()
-            .map_err(|_| error!(ErrorCode::InstructionDidNotSerialize))?,
+            .map_err(builder_err)?,
     ))?;
     let mut infos = h.base_infos(4);
     infos.push(trader_account.clone());
@@ -374,7 +460,6 @@ pub fn cpi_register_subaccount<'a, 'info>(
     system_program: &'a AccountInfo<'info>,
     sub: u8,
 ) -> Result<()> {
-    h.check_phoenix()?;
     require_keys_eq!(
         system_program.key(),
         SYSTEM_PROGRAM_ID,
@@ -390,7 +475,7 @@ pub fn cpi_register_subaccount<'a, 'info>(
             .trader_pda_index(0)
             .subaccount_index(sub)
             .build()
-            .map_err(|_| error!(ErrorCode::InstructionDidNotSerialize))?,
+            .map_err(builder_err)?,
     ))?;
     let mut infos = h.base_infos(3);
     infos.push(payer.clone());
@@ -406,7 +491,6 @@ pub fn cpi_sync_parent_to_child<'a, 'info>(
     child_trader_account: &'a AccountInfo<'info>,
     sub: u8,
 ) -> Result<()> {
-    h.check_phoenix()?;
     require_hedger_trader(parent_trader_account, h.hedger.key, 0)?;
     require_hedger_trader(child_trader_account, h.hedger.key, sub)?;
     let ix = built(create_sync_parent_to_child_ix(
@@ -416,12 +500,12 @@ pub fn cpi_sync_parent_to_child<'a, 'info>(
             .child_trader_account(child_trader_account.key())
             .global_trader_index(h.tail.gti_keys())
             .build()
-            .map_err(|_| error!(ErrorCode::InstructionDidNotSerialize))?,
+            .map_err(builder_err)?,
     ))?;
     let mut infos = h.base_infos(2);
     infos.push(parent_trader_account.clone());
     infos.push(child_trader_account.clone());
-    infos.extend(h.tail.global_trader_index.iter().cloned());
+    infos.extend(h.tail.global_trader_index().iter().cloned());
     h.invoke(&ix, &infos)
 }
 
@@ -436,9 +520,9 @@ pub fn cpi_transfer_collateral<'a, 'info>(
     dst_sub: u8,
     amount: u64,
 ) -> Result<()> {
-    h.check_phoenix()?;
     require_hedger_trader(src_trader_account, h.hedger.key, src_sub)?;
     require_hedger_trader(dst_trader_account, h.hedger.key, dst_sub)?;
+    h.keys.require_map(perp_asset_map)?;
     let ix = built(create_transfer_collateral_ix(
         TransferCollateralParams::builder()
             .trader(h.hedger.key())
@@ -449,7 +533,7 @@ pub fn cpi_transfer_collateral<'a, 'info>(
             .active_trader_buffer(h.tail.atb_keys())
             .amount(amount)
             .build()
-            .map_err(|_| error!(ErrorCode::InstructionDidNotSerialize))?,
+            .map_err(builder_err)?,
     ))?;
     let mut infos = h.base_infos(3);
     infos.push(src_trader_account.clone());

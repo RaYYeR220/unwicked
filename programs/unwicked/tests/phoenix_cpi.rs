@@ -12,14 +12,19 @@
 //! tests/common/phoenix_fixture.rs).
 mod common;
 
+use anchor_lang::error::ErrorCode;
+use anchor_lang::solana_program::instruction::Instruction;
 use anchor_lang::AnchorDeserialize;
 use common::phoenix_fixture::*;
 use litesvm::types::TransactionMetadata;
+use phoenix_rise::accounts::global_config::GlobalConfig;
+use phoenix_rise::accounts::multi_arena::MultiArenaHeader;
 use phoenix_rise::accounts::perp_asset_map::PerpAssetMap;
+use phoenix_rise::accounts::PhoenixAccount;
 use unwicked::errors::UnwickedError;
 use unwicked::ix::debug::DebugReadOut;
 use unwicked::math::fixed::FP;
-use unwicked::phoenix::read::{parse_map_entry, qlpbl_to_fp};
+use unwicked::phoenix::read::{parse_map_entry, qlpbl_to_fp, PhoenixKeys, ARENA_NUM_ARENAS};
 
 /// $10,000 in micro-USDC.
 const DEPOSIT: u64 = 10_000_000_000;
@@ -42,6 +47,16 @@ fn tick_fp(env: &Env, symbol: &str) -> u128 {
     qlpbl_to_fp(e.tick_size as u128, e.base_lot_decimals).unwrap()
 }
 
+/// The transaction must fail with `want` (a `Custom(n)` string).
+fn expect_refused(env: &mut Env, ix: Instruction, want: &str) {
+    let err = send(env, vec![ix]).expect_err("must be refused");
+    assert!(
+        format!("{:?}", err.err).contains(want),
+        "want {want}, got {:?}",
+        err.err
+    );
+}
+
 fn fixture_price_fp(env: &Env, symbol: &str) -> u128 {
     // fixture prices are in 1e-3 USD atoms
     env.ctx.market(symbol).initial_mark_price_atoms as u128 * FP / 1_000
@@ -56,8 +71,10 @@ fn perp_asset_map_offsets_match_crate() {
     let live: Vec<u32> = (0..map.slots_used())
         .filter(|&i| parse_map_entry(&data, i).is_ok())
         .collect();
+    let theirs: Vec<_> = map.iter().collect();
+    assert_eq!(theirs.len(), live.len(), "live slot count");
     let mut seen = 0;
-    for (entry, &i) in map.iter().zip(live.iter()) {
+    for (entry, &i) in theirs.into_iter().zip(live.iter()) {
         let entry = entry.unwrap();
         let m = entry.metadata;
         let ours = parse_map_entry(&data, i).unwrap();
@@ -88,6 +105,57 @@ fn perp_asset_map_offsets_match_crate() {
         e.market_account,
         addr(&ctx.market("SOL").orderbook).to_bytes()
     );
+
+    // global config keys: ours vs the crate decoder vs the fixture addresses
+    let a = &ctx.fixture.addresses;
+    let gc_data = ctx.account_data(&addr(&a.global_config));
+    let gc = GlobalConfig::try_from_account_bytes(&gc_data).unwrap();
+    let keys = PhoenixKeys::parse(&gc_data).unwrap();
+    assert_eq!(keys.perp_asset_map().to_bytes(), gc.perp_asset_map_key());
+    assert_eq!(
+        keys.gti_header().to_bytes(),
+        gc.global_trader_index_header_key()
+    );
+    assert_eq!(
+        keys.atb_header().to_bytes(),
+        gc.active_trader_buffer_header_key()
+    );
+    assert_eq!(keys.global_vault().to_bytes(), gc.global_vault_key());
+    assert_eq!(
+        keys.collateral_mint().to_bytes(),
+        gc.canonical_token_mint_key()
+    );
+    assert_eq!(keys.withdraw_queue().to_bytes(), gc.withdraw_queue_key());
+    assert_eq!(keys.perp_asset_map(), addr(&a.perp_asset_map));
+    assert_eq!(keys.gti_header(), addr(&a.global_trader_index[0]));
+    assert_eq!(keys.atb_header(), addr(&a.active_trader_buffer[0]));
+    assert_eq!(keys.global_vault(), addr(&a.global_vault));
+    assert_eq!(keys.collateral_mint(), ctx.phoenix_collateral_mint());
+    assert_eq!(keys.withdraw_queue(), addr(&a.withdraw_queue));
+
+    // multi-arena num_arenas: ours vs the crate, and = the fixture group sizes
+    for (key, kind, len) in [
+        (
+            keys.gti_header(),
+            PhoenixAccount::GlobalTraderIndexHeader,
+            a.global_trader_index.len(),
+        ),
+        (
+            keys.atb_header(),
+            PhoenixAccount::ActiveTraderBufferHeader,
+            a.active_trader_buffer.len(),
+        ),
+    ] {
+        let d = ctx.account_data(&key);
+        let h = MultiArenaHeader::try_from_account_bytes("arena", &d, kind.discriminant()).unwrap();
+        let ours = u16::from_le_bytes(
+            d[ARENA_NUM_ARENAS..ARENA_NUM_ARENAS + 2]
+                .try_into()
+                .unwrap(),
+        );
+        assert_eq!(ours, h.num_arenas());
+        assert_eq!(ours as usize, len);
+    }
 }
 
 #[test]
@@ -144,7 +212,7 @@ fn pda_hedger_round_trip() {
         out.equity
     );
 
-    // probes in debug_read: read_mark | tail split | read_position | read_equity
+    // probes in debug_read: keys + read_mark | HawkeyeView::new | read_position | read_equity
     let read_cu = probe_deltas(&rd.logs);
     eprintln!(
         "CU deposit: tx {} | ember {:?} | phoenix {:?}",
@@ -159,7 +227,7 @@ fn pda_hedger_round_trip() {
         hedge.compute_units_consumed
     );
     eprintln!(
-        "CU reads: read_mark/split/read_position/read_equity {:?} | hawkeye {:?} | tx {}",
+        "CU reads: keys+read_mark/view/read_position/read_equity {:?} | hawkeye {:?} | tx {}",
         read_cu,
         program_cu(&rd.logs, &HAWKEYE),
         rd.compute_units_consumed
@@ -298,6 +366,133 @@ fn read_refuses_foreign_trader() {
         }
     }
     let err = send(&mut env, vec![ix]).expect_err("foreign trader account must be refused");
+    let want = custom(6000 + UnwickedError::Unauthorized as u32);
+    assert!(format!("{:?}", err.err).contains(&want), "{:?}", err.err);
+}
+
+#[test]
+fn refuses_wrong_global_config() {
+    let mut env = setup();
+    let real = addr(&env.ctx.fixture.addresses.global_config);
+    let fake = clone_account(&mut env, &real);
+    let mut ix = debug_read_ix(&env, "SOL");
+    swap_key(&mut ix, real, fake);
+    expect_refused(&mut env, ix, &anchor_err(ErrorCode::ConstraintAddress));
+    let mut ix = debug_hedge_ix(&env, "SOL", BID, 1);
+    swap_key(&mut ix, real, fake);
+    expect_refused(&mut env, ix, &anchor_err(ErrorCode::ConstraintAddress));
+}
+
+#[test]
+fn refuses_fake_perp_asset_map() {
+    let mut env = setup();
+    let real = addr(&env.ctx.fixture.addresses.perp_asset_map);
+    let fake = clone_account(&mut env, &real);
+    for mut ix in [
+        debug_read_ix(&env, "SOL"),
+        debug_hedge_ix(&env, "SOL", BID, 1),
+        debug_withdraw_ix(&env, 1_000_000),
+    ] {
+        swap_key(&mut ix, real, fake);
+        expect_refused(&mut env, ix, &anchor_err(ErrorCode::ConstraintAddress));
+    }
+}
+
+#[test]
+fn refuses_foreign_trader_index_accounts() {
+    let mut env = setup();
+    let gti = addr(&env.ctx.fixture.addresses.global_trader_index[0]);
+    // a copy of the GTI header in its place
+    let fake = clone_account(&mut env, &gti);
+    let mut ix = debug_read_ix(&env, "SOL");
+    swap_key(&mut ix, gti, fake);
+    expect_refused(&mut env, ix, &anchor_err(ErrorCode::ConstraintAddress));
+    // a foreign arena: the header claims 2 arenas, arena 1 is not Phoenix's PDA
+    let mut acc = env.ctx.svm.get_account(&gti).unwrap();
+    acc.data[ARENA_NUM_ARENAS..ARENA_NUM_ARENAS + 2].copy_from_slice(&2u16.to_le_bytes());
+    env.ctx.svm.set_account(gti, acc).unwrap();
+    for mut ix in [
+        debug_read_ix(&env, "SOL"),
+        debug_hedge_ix(&env, "SOL", BID, 1),
+    ] {
+        let at = ix.accounts.iter().position(|m| m.pubkey == gti).unwrap();
+        let mut arena = ix.accounts[at].clone();
+        arena.pubkey = fake;
+        ix.accounts.insert(at + 1, arena);
+        expect_refused(&mut env, ix, &anchor_err(ErrorCode::ConstraintSeeds));
+    }
+}
+
+#[test]
+fn refuses_asset_of_another_market() {
+    let mut env = setup();
+    // SOL's map slot with our BTC market account
+    for mut ix in [
+        debug_read_ix(&env, "SOL"),
+        debug_hedge_ix(&env, "SOL", BID, 1),
+    ] {
+        swap_key(&mut ix, market_pda("SOL"), market_pda("BTC"));
+        expect_refused(&mut env, ix, &anchor_err(ErrorCode::ConstraintAddress));
+    }
+    // BTC market + BTC slot but SOL's orderbook
+    let mut ix = debug_hedge_ix(&env, "BTC", BID, 1);
+    swap_key(
+        &mut ix,
+        addr(&env.ctx.market("BTC").orderbook),
+        addr(&env.ctx.market("SOL").orderbook),
+    );
+    expect_refused(&mut env, ix, &anchor_err(ErrorCode::ConstraintAddress));
+}
+
+#[test]
+fn collateral_moves_only_through_hedger_token_accounts() {
+    let mut env = setup();
+    {
+        let ix = debug_deposit_ix(&env, DEPOSIT);
+        send_ok(&mut env, vec![ix], "debug_deposit")
+    };
+    let taker = env.ctx.actor("taker0");
+    let (their_usdc, their_collateral) = (
+        addr(&taker.fake_usdc_token_account),
+        addr(&taker.phoenix_token_account),
+    );
+    let owner = anchor_err(ErrorCode::ConstraintTokenOwner);
+    // withdraw paying out to someone else's USDC or collateral account
+    let mut ix = debug_withdraw_ix(&env, 1_000_000_000);
+    swap_key(&mut ix, env.hedger_usdc, their_usdc);
+    expect_refused(&mut env, ix, &owner);
+    let mut ix = debug_withdraw_ix(&env, 1_000_000_000);
+    swap_key(&mut ix, env.hedger_collateral, their_collateral);
+    expect_refused(&mut env, ix, &owner);
+    // the USDC slot holding a collateral account: wrong mint
+    let mut ix = debug_withdraw_ix(&env, 1_000_000_000);
+    swap_key(&mut ix, env.hedger_usdc, env.hedger_collateral);
+    expect_refused(&mut env, ix, &anchor_err(ErrorCode::ConstraintTokenMint));
+    // deposit from someone else's USDC account
+    let mut ix = debug_deposit_ix(&env, 1_000_000);
+    swap_key(&mut ix, env.hedger_usdc, their_usdc);
+    expect_refused(&mut env, ix, &owner);
+    // a USDC mint other than config.usdc_mint
+    let mut ix = debug_deposit_ix(&env, 1_000_000);
+    swap_key(
+        &mut ix,
+        env.ctx.fake_usdc_mint(),
+        env.ctx.phoenix_collateral_mint(),
+    );
+    expect_refused(&mut env, ix, &anchor_err(ErrorCode::ConstraintAddress));
+}
+
+#[test]
+fn debug_probes_need_the_admin() {
+    let mut env = setup();
+    let stranger = env.ctx.actor("taker1");
+    let stranger_key = addr(&stranger.pubkey);
+    let mut ix = debug_read_ix(&env, "SOL");
+    swap_key(&mut ix, env.admin, stranger_key);
+    let err = env
+        .ctx
+        .try_send_instructions_with_metadata(vec![cu_limit_ix(), ix], &stranger.seed)
+        .expect_err("non-admin must be refused");
     let want = custom(6000 + UnwickedError::Unauthorized as u32);
     assert!(format!("{:?}", err.err).contains(&want), "{:?}", err.err);
 }

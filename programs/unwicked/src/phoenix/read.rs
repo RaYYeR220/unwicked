@@ -1,16 +1,20 @@
 //! Read-only views of Phoenix state.
 //!
+//! - Every Phoenix account a caller passes is pinned. The global config sits
+//!   at Phoenix's fixed address; the PerpAssetMap, trader-index tail, global
+//!   vault, collateral mint and withdraw queue must match the keys stored in
+//!   it (`PhoenixKeys`). Trader accounts must belong to the hedger PDA.
 //! - The mark comes straight out of the PerpAssetMap at fixed offsets. The
 //!   crate's iterator copies every 1,584-byte entry, which costs too much
 //!   on-chain. The offsets follow the `repr(C)` layout in
 //!   `phoenix-rise-accounts` 0.12; `tests/phoenix_cpi.rs` checks them against
-//!   the crate's decoder on a live fixture map.
+//!   the crate's decoders on the live fixture accounts.
 //! - The hedger's position and equity come from Hawkeye's view instructions,
 //!   called by CPI and decoded from return data.
 
+use crate::constants::HEDGER_SEED;
 use crate::errors::UnwickedError;
 use crate::math::fixed::FP;
-use crate::phoenix::cpi::phoenix_program_id;
 use anchor_lang::error::ErrorCode;
 use anchor_lang::prelude::*;
 use anchor_lang::solana_program::program::{get_return_data, invoke};
@@ -18,7 +22,37 @@ use phoenix_rise::accounts::PhoenixAccount;
 use phoenix_rise_ix::hawkeye::{
     create_hawkeye_view_margin_for_asset_ix, create_hawkeye_view_margin_ix,
     decode_hawkeye_return_data, HawkeyeReturnData, HawkeyeTraderViewAccounts, HAWKEYE_PROGRAM_ID,
+    HAWKEYE_RETURN_VERSION,
 };
+
+/// Phoenix program id as exposed by the instruction crate.
+pub fn phoenix_program_id() -> Pubkey {
+    Pubkey::new_from_array(phoenix_rise_ix::constants::phoenix_program_id().to_bytes())
+}
+
+/// Phoenix global configuration address (a fixed PDA, same on localnet).
+pub fn phoenix_global_config_id() -> Pubkey {
+    Pubkey::new_from_array(phoenix_rise_ix::constants::phoenix_global_configuration().to_bytes())
+}
+
+/// The hedger PDA for `bump`, refused if `bump` doesn't derive it.
+pub fn hedger_address(bump: u8) -> Result<Pubkey> {
+    Pubkey::create_program_address(&[HEDGER_SEED, &[bump]], &crate::ID)
+        .map_err(|_| error!(ErrorCode::ConstraintSeeds))
+}
+
+/// GlobalConfig prefix (1,120 bytes): the exchange-wide account keys.
+pub const GC_LEN: usize = 1120;
+pub const GC_COLLATERAL_MINT: usize = 296;
+pub const GC_GLOBAL_VAULT: usize = 328;
+pub const GC_PERP_ASSET_MAP: usize = 360;
+pub const GC_GTI_HEADER: usize = 392;
+pub const GC_ATB_HEADER: usize = 424;
+pub const GC_WITHDRAW_QUEUE: usize = 472;
+/// Multi-arena header (48 bytes) + superblock: `num_arenas` u16 counts the
+/// accounts of the group, header included.
+pub const ARENA_PREFIX_LEN: usize = 80;
+pub const ARENA_NUM_ARENAS: usize = 52;
 
 /// PerpAssetMap header (48 bytes): discriminant, sequence number, asset
 /// count, then the short-map header whose first field is `slots_used: u32`.
@@ -46,6 +80,193 @@ pub const TRADER_HEADER_LEN: usize = 224;
 pub const TRADER_AUTHORITY: usize = 56;
 pub const TRADER_PDA_INDEX: usize = 154;
 pub const TRADER_SUBACCOUNT_INDEX: usize = 155;
+
+fn key_at(d: &[u8], o: usize) -> Pubkey {
+    Pubkey::new_from_array(d[o..o + 32].try_into().unwrap())
+}
+
+fn u64_at(d: &[u8], o: usize) -> u64 {
+    u64::from_le_bytes(d[o..o + 8].try_into().unwrap())
+}
+
+fn u16_at(d: &[u8], o: usize) -> u16 {
+    u16::from_le_bytes(d[o..o + 2].try_into().unwrap())
+}
+
+/// Exchange-wide Phoenix addresses, read from the global config. The only
+/// constructor validates the config account, so holding a `PhoenixKeys`
+/// means the keys are Phoenix's own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PhoenixKeys {
+    perp_asset_map: Pubkey,
+    gti_header: Pubkey,
+    atb_header: Pubkey,
+    global_vault: Pubkey,
+    collateral_mint: Pubkey,
+    withdraw_queue: Pubkey,
+}
+
+impl PhoenixKeys {
+    /// From Phoenix's global config account (fixed address, Phoenix-owned).
+    pub fn load(global_config: &AccountInfo) -> Result<Self> {
+        require_keys_eq!(
+            global_config.key(),
+            phoenix_global_config_id(),
+            ErrorCode::ConstraintAddress
+        );
+        require_keys_eq!(
+            *global_config.owner,
+            phoenix_program_id(),
+            ErrorCode::ConstraintOwner
+        );
+        Self::parse(&global_config.try_borrow_data()?)
+    }
+
+    /// From raw global config bytes (no address/owner check).
+    pub fn parse(d: &[u8]) -> Result<Self> {
+        require!(
+            d.len() >= GC_LEN && d[..8] == PhoenixAccount::GlobalConfiguration.discriminant(),
+            ErrorCode::AccountDidNotDeserialize
+        );
+        Ok(Self {
+            perp_asset_map: key_at(d, GC_PERP_ASSET_MAP),
+            gti_header: key_at(d, GC_GTI_HEADER),
+            atb_header: key_at(d, GC_ATB_HEADER),
+            global_vault: key_at(d, GC_GLOBAL_VAULT),
+            collateral_mint: key_at(d, GC_COLLATERAL_MINT),
+            withdraw_queue: key_at(d, GC_WITHDRAW_QUEUE),
+        })
+    }
+
+    pub fn perp_asset_map(&self) -> Pubkey {
+        self.perp_asset_map
+    }
+    pub fn gti_header(&self) -> Pubkey {
+        self.gti_header
+    }
+    pub fn atb_header(&self) -> Pubkey {
+        self.atb_header
+    }
+    pub fn global_vault(&self) -> Pubkey {
+        self.global_vault
+    }
+    pub fn collateral_mint(&self) -> Pubkey {
+        self.collateral_mint
+    }
+    pub fn withdraw_queue(&self) -> Pubkey {
+        self.withdraw_queue
+    }
+
+    /// The PerpAssetMap account must be the exchange's.
+    pub fn require_map(&self, perp_asset_map: &AccountInfo) -> Result<()> {
+        require_keys_eq!(
+            perp_asset_map.key(),
+            self.perp_asset_map,
+            ErrorCode::ConstraintAddress
+        );
+        Ok(())
+    }
+}
+
+/// One multi-arena group (header + overflow arenas): the header must be
+/// `header_key`, the group exactly `num_arenas` accounts long, arena `i >= 1`
+/// at Phoenix's PDA `[seed, i as u16 LE]`. Returns (group, rest).
+fn arena_group<'a, 'info>(
+    accounts: &'a [AccountInfo<'info>],
+    header_key: &Pubkey,
+    header_kind: PhoenixAccount,
+    seed: &[u8],
+) -> Result<(&'a [AccountInfo<'info>], &'a [AccountInfo<'info>])> {
+    let header = accounts.first().ok_or(ErrorCode::AccountNotEnoughKeys)?;
+    require_keys_eq!(header.key(), *header_key, ErrorCode::ConstraintAddress);
+    require_keys_eq!(
+        *header.owner,
+        phoenix_program_id(),
+        ErrorCode::ConstraintOwner
+    );
+    let n = {
+        let d = header.try_borrow_data()?;
+        require!(
+            d.len() >= ARENA_PREFIX_LEN && d[..8] == header_kind.discriminant(),
+            ErrorCode::AccountDidNotDeserialize
+        );
+        u16_at(&d, ARENA_NUM_ARENAS) as usize
+    };
+    require!(
+        n >= 1 && accounts.len() >= n,
+        ErrorCode::AccountNotEnoughKeys
+    );
+    let program = phoenix_program_id();
+    for (i, arena) in accounts[1..n].iter().enumerate() {
+        let index = (i + 1) as u16;
+        let (pda, _) = Pubkey::find_program_address(&[seed, &index.to_le_bytes()], &program);
+        require_keys_eq!(arena.key(), pda, ErrorCode::ConstraintSeeds);
+        require_keys_eq!(*arena.owner, program, ErrorCode::ConstraintOwner);
+    }
+    Ok(accounts.split_at(n))
+}
+
+/// Phoenix's global trader index and active trader buffer account groups,
+/// each validated against the global config (see `arena_group`).
+#[derive(Clone, Copy)]
+pub struct TraderTail<'a, 'info> {
+    global_trader_index: &'a [AccountInfo<'info>],
+    active_trader_buffer: &'a [AccountInfo<'info>],
+}
+
+impl<'a, 'info> TraderTail<'a, 'info> {
+    /// Take the GTI group then the ATB group from the front of `accounts`;
+    /// returns the tail and whatever follows it.
+    pub fn load(
+        keys: &PhoenixKeys,
+        accounts: &'a [AccountInfo<'info>],
+    ) -> Result<(Self, &'a [AccountInfo<'info>])> {
+        let (gti, rest) = arena_group(
+            accounts,
+            &keys.gti_header,
+            PhoenixAccount::GlobalTraderIndexHeader,
+            b"global_trader_index",
+        )?;
+        let (atb, rest) = arena_group(
+            rest,
+            &keys.atb_header,
+            PhoenixAccount::ActiveTraderBufferHeader,
+            b"active_trader_buffer",
+        )?;
+        Ok((
+            Self {
+                global_trader_index: gti,
+                active_trader_buffer: atb,
+            },
+            rest,
+        ))
+    }
+
+    pub fn global_trader_index(&self) -> &'a [AccountInfo<'info>] {
+        self.global_trader_index
+    }
+
+    pub fn active_trader_buffer(&self) -> &'a [AccountInfo<'info>] {
+        self.active_trader_buffer
+    }
+
+    pub(crate) fn gti_keys(&self) -> Vec<Pubkey> {
+        self.global_trader_index.iter().map(|a| a.key()).collect()
+    }
+
+    pub(crate) fn atb_keys(&self) -> Vec<Pubkey> {
+        self.active_trader_buffer.iter().map(|a| a.key()).collect()
+    }
+
+    pub(crate) fn extend_infos(&self, v: &mut Vec<AccountInfo<'info>>) {
+        v.extend(self.global_trader_index.iter().cloned());
+        v.extend(self.active_trader_buffer.iter().cloned());
+    }
+
+    pub(crate) fn len(&self) -> usize {
+        self.global_trader_index.len() + self.active_trader_buffer.len()
+    }
+}
 
 /// Phoenix mark of one market. `price_fp` is USD per unit of the underlying
 /// (FP = 1e12); `ticks` is the raw Phoenix price, for order price limits.
@@ -75,14 +296,6 @@ pub struct MapEntry {
     pub tick_size: u64,
     pub asset_id: u32,
     pub base_lot_decimals: i8,
-}
-
-fn u64_at(d: &[u8], o: usize) -> u64 {
-    u64::from_le_bytes(d[o..o + 8].try_into().unwrap())
-}
-
-fn u16_at(d: &[u8], o: usize) -> u16 {
-    u16::from_le_bytes(d[o..o + 2].try_into().unwrap())
 }
 
 /// Decode entry `index` of raw PerpAssetMap bytes. A malformed map fails
@@ -138,26 +351,40 @@ pub fn qlpbl_to_fp(quote_lots_per_base_lot: u128, base_lot_decimals: i8) -> Resu
     }
 }
 
-/// Entry `asset_index` of the Phoenix-owned PerpAssetMap.
-pub fn map_entry(perp_asset_map: &AccountInfo, asset_index: u32) -> Result<MapEntry> {
+/// Entry `asset_index` of the exchange's PerpAssetMap, which must be the
+/// entry of `expected_market` (our `Market.phoenix_market`).
+pub fn market_entry(
+    keys: &PhoenixKeys,
+    perp_asset_map: &AccountInfo,
+    expected_market: &Pubkey,
+    asset_index: u32,
+) -> Result<MapEntry> {
+    keys.require_map(perp_asset_map)?;
     require_keys_eq!(
         *perp_asset_map.owner,
         phoenix_program_id(),
         ErrorCode::ConstraintOwner
     );
-    let data = perp_asset_map.try_borrow_data()?;
-    parse_map_entry(&data, asset_index)
+    let e = parse_map_entry(&perp_asset_map.try_borrow_data()?, asset_index)?;
+    require!(
+        e.market_account == expected_market.to_bytes(),
+        ErrorCode::ConstraintAddress
+    );
+    Ok(e)
 }
 
-/// Phoenix mark of entry `asset_index`; `MarkStale` if it is older than
-/// `fresh_slots`. price = ticks * tick_size * 10^base_lot_decimals / 1e6 USD.
+/// Phoenix mark of `expected_market` (PerpAssetMap entry `asset_index`);
+/// `MarkStale` if it is older than `fresh_slots`.
+/// price = ticks * tick_size * 10^base_lot_decimals / 1e6 USD.
 pub fn read_mark(
+    keys: &PhoenixKeys,
     perp_asset_map: &AccountInfo,
+    expected_market: &Pubkey,
     asset_index: u32,
     current_slot: u64,
     fresh_slots: u64,
 ) -> Result<MarkView> {
-    let e = map_entry(perp_asset_map, asset_index)?;
+    let e = market_entry(keys, perp_asset_map, expected_market, asset_index)?;
     require!(
         e.mark_ticks > 0 && current_slot.saturating_sub(e.mark_slot) <= fresh_slots,
         UnwickedError::MarkStale
@@ -196,38 +423,82 @@ pub fn require_hedger_trader(trader_account: &AccountInfo, hedger: &Pubkey, sub:
     Ok(())
 }
 
-/// Accounts for a Hawkeye view of one of the hedger's trader accounts.
+/// A validated Hawkeye view of the hedger's subaccount `sub`. Built only by
+/// `new`, which pins every account passed to Hawkeye.
 pub struct HawkeyeView<'a, 'info> {
-    pub hawkeye_program: &'a AccountInfo<'info>,
-    pub phoenix_program: &'a AccountInfo<'info>,
-    pub global_config: &'a AccountInfo<'info>,
-    pub perp_asset_map: &'a AccountInfo<'info>,
-    pub trader_account: &'a AccountInfo<'info>,
-    pub global_trader_index: &'a [AccountInfo<'info>],
-    pub active_trader_buffer: &'a [AccountInfo<'info>],
+    hawkeye_program: &'a AccountInfo<'info>,
+    phoenix_program: &'a AccountInfo<'info>,
+    global_config: &'a AccountInfo<'info>,
+    perp_asset_map: &'a AccountInfo<'info>,
+    trader_account: &'a AccountInfo<'info>,
+    tail: TraderTail<'a, 'info>,
+    keys: PhoenixKeys,
 }
 
 impl<'a, 'info> HawkeyeView<'a, 'info> {
+    /// Program ids, global config, PerpAssetMap and GTI/ATB groups pinned;
+    /// `trader_account` must be the hedger's (`hedger_bump`) subaccount
+    /// `sub`. `remaining` starts with the GTI/ATB groups; returns what follows.
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(
+        hawkeye_program: &'a AccountInfo<'info>,
+        phoenix_program: &'a AccountInfo<'info>,
+        global_config: &'a AccountInfo<'info>,
+        perp_asset_map: &'a AccountInfo<'info>,
+        trader_account: &'a AccountInfo<'info>,
+        hedger_bump: u8,
+        sub: u8,
+        remaining: &'a [AccountInfo<'info>],
+    ) -> Result<(Self, &'a [AccountInfo<'info>])> {
+        require_keys_eq!(
+            hawkeye_program.key(),
+            HAWKEYE_PROGRAM_ID,
+            ErrorCode::InvalidProgramId
+        );
+        require_keys_eq!(
+            phoenix_program.key(),
+            phoenix_program_id(),
+            ErrorCode::InvalidProgramId
+        );
+        let keys = PhoenixKeys::load(global_config)?;
+        keys.require_map(perp_asset_map)?;
+        require_hedger_trader(trader_account, &hedger_address(hedger_bump)?, sub)?;
+        let (tail, rest) = TraderTail::load(&keys, remaining)?;
+        Ok((
+            Self {
+                hawkeye_program,
+                phoenix_program,
+                global_config,
+                perp_asset_map,
+                trader_account,
+                tail,
+                keys,
+            },
+            rest,
+        ))
+    }
+
+    pub fn keys(&self) -> &PhoenixKeys {
+        &self.keys
+    }
+
     fn ix_accounts(&self) -> HawkeyeTraderViewAccounts {
         HawkeyeTraderViewAccounts {
             phoenix_program_id: self.phoenix_program.key(),
             global_config: self.global_config.key(),
-            global_trader_index: self.global_trader_index.iter().map(|a| a.key()).collect(),
-            active_trader_buffer: self.active_trader_buffer.iter().map(|a| a.key()).collect(),
+            global_trader_index: self.tail.gti_keys(),
+            active_trader_buffer: self.tail.atb_keys(),
             perp_asset_map: self.perp_asset_map.key(),
             trader: self.trader_account.key(),
         }
     }
 
     fn infos(&self) -> Vec<AccountInfo<'info>> {
-        let mut v = Vec::with_capacity(
-            5 + self.global_trader_index.len() + self.active_trader_buffer.len(),
-        );
+        let mut v = Vec::with_capacity(5 + self.tail.len());
         v.push(self.hawkeye_program.clone());
         v.push(self.phoenix_program.clone());
         v.push(self.global_config.clone());
-        v.extend(self.global_trader_index.iter().cloned());
-        v.extend(self.active_trader_buffer.iter().cloned());
+        self.tail.extend_infos(&mut v);
         v.push(self.perp_asset_map.clone());
         v.push(self.trader_account.clone());
         v
@@ -235,16 +506,6 @@ impl<'a, 'info> HawkeyeView<'a, 'info> {
 
     /// Invoke one Hawkeye view and decode its return data.
     fn call(&self, ix: phoenix_rise_ix::types::Instruction) -> Result<HawkeyeReturnData> {
-        require_keys_eq!(
-            self.hawkeye_program.key(),
-            HAWKEYE_PROGRAM_ID,
-            ErrorCode::InvalidProgramId
-        );
-        require_keys_eq!(
-            self.phoenix_program.key(),
-            phoenix_program_id(),
-            ErrorCode::InvalidProgramId
-        );
         invoke(&ix.into(), &self.infos())?;
         let (program, data) = get_return_data().ok_or(ErrorCode::AccountDidNotDeserialize)?;
         require_keys_eq!(program, HAWKEYE_PROGRAM_ID, ErrorCode::InvalidProgramId);
@@ -252,22 +513,27 @@ impl<'a, 'info> HawkeyeView<'a, 'info> {
     }
 }
 
-/// The hedger's position in PerpAssetMap entry `asset_index`
-/// (`view_margin_for_asset`, on the entry's asset id). The trader account
-/// must be the hedger's subaccount `sub`.
+/// The hedger's position in `expected_market` (PerpAssetMap entry
+/// `asset_index`), via `view_margin_for_asset` on the entry's asset id.
 pub fn read_position(
     view: &HawkeyeView,
-    hedger: &Pubkey,
-    sub: u8,
+    expected_market: &Pubkey,
     asset_index: u32,
 ) -> Result<PositionView> {
-    require_hedger_trader(view.trader_account, hedger, sub)?;
-    let e = map_entry(view.perp_asset_map, asset_index)?;
+    let e = market_entry(
+        &view.keys,
+        view.perp_asset_map,
+        expected_market,
+        asset_index,
+    )?;
     let ix = create_hawkeye_view_margin_for_asset_ix(view.ix_accounts(), e.asset_id);
     let HawkeyeReturnData::Asset(r) = view.call(ix)? else {
         return err!(ErrorCode::AccountDidNotDeserialize);
     };
-    require_eq!(r.asset_id, e.asset_id, ErrorCode::AccountDidNotDeserialize);
+    require!(
+        r.version == HAWKEYE_RETURN_VERSION && r.asset_id == e.asset_id,
+        ErrorCode::AccountDidNotDeserialize
+    );
     Ok(PositionView {
         base_lots: r.base_lots,
         entry_fp: qlpbl_to_fp(
@@ -278,15 +544,18 @@ pub fn read_position(
     })
 }
 
-/// Mark-to-market equity of the hedger's subaccount `sub` in micro-USDC:
+/// Mark-to-market equity of the view's subaccount in micro-USDC:
 /// collateral + unrealized PnL + unsettled funding (`view_margin`), floored
 /// at 0. No haircuts: this feeds NAV, not margin.
-pub fn read_equity(view: &HawkeyeView, hedger: &Pubkey, sub: u8) -> Result<u64> {
-    require_hedger_trader(view.trader_account, hedger, sub)?;
+pub fn read_equity(view: &HawkeyeView) -> Result<u64> {
     let ix = create_hawkeye_view_margin_ix(view.ix_accounts());
     let HawkeyeReturnData::Margin(r) = view.call(ix)? else {
         return err!(ErrorCode::AccountDidNotDeserialize);
     };
+    require!(
+        r.version == HAWKEYE_RETURN_VERSION,
+        ErrorCode::AccountDidNotDeserialize
+    );
     let eq = (r.collateral_quote_lots as i128)
         + (r.unrealized_pnl_quote_lots as i128)
         + (r.unsettled_funding_quote_lots as i128);
@@ -324,6 +593,31 @@ mod tests {
             core::mem::offset_of!(TraderHeader, trader_subaccount_index),
             TRADER_SUBACCOUNT_INDEX
         );
+    }
+
+    #[test]
+    fn global_config_keys_parse() {
+        let mut d = vec![0u8; GC_LEN];
+        d[..8].copy_from_slice(&PhoenixAccount::GlobalConfiguration.discriminant());
+        for (i, o) in [
+            GC_COLLATERAL_MINT,
+            GC_GLOBAL_VAULT,
+            GC_PERP_ASSET_MAP,
+            GC_GTI_HEADER,
+            GC_ATB_HEADER,
+            GC_WITHDRAW_QUEUE,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            d[o..o + 32].fill(i as u8 + 1);
+        }
+        let k = PhoenixKeys::parse(&d).unwrap();
+        assert_eq!(k.collateral_mint(), Pubkey::new_from_array([1; 32]));
+        assert_eq!(k.withdraw_queue(), Pubkey::new_from_array([6; 32]));
+        d[0] ^= 1;
+        assert!(PhoenixKeys::parse(&d).is_err());
+        assert!(PhoenixKeys::parse(&d[..GC_LEN - 1]).is_err());
     }
 
     fn map_with_entry(slots_used: u32) -> Vec<u8> {
