@@ -47,8 +47,17 @@
 //!
 //! Series caches: a buy adds the position's delta (`qty * delta / 1e8`),
 //! mid value and stress-leg values; a close subtracts the same quantities
-//! at the close-time mark (floored at 0). Neither touches `cache_slot`:
-//! only `update_series` vouches for a whole recompute. The stored NAV moves
+//! at the close-time mark (floored at 0). Neither touches `cache_slot`, so
+//! only `update_series` vouches for a whole recompute, with one exception:
+//! a buy into an empty series (`Series::is_empty`, no open quantity before
+//! the trade) sets the caches to the trade's own values and stamps
+//! `cache_slot` with the current slot. That is exact: the series' whole
+//! book is this one position, valued at this mark and clock with
+//! `update_series`' convention, so its cache equals what `update_series`
+//! would compute in the same slot, and whatever an earlier close left in
+//! the old cache is dropped. `refresh_nav` and `hedge` can use it at once
+//! (an empty series' cache is usually old: the keeper does not update
+//! empty series). The stored NAV moves
 //! the way `refresh_nav`'s formula would on the same caches, as deposits
 //! and withdrawals already do: `+ (cost - model)` on a buy, `+ (released
 //! liability - proceeds)` on a close (the stress check itself uses the NAV
@@ -396,8 +405,12 @@ pub fn quote_close(
     })
 }
 
-/// State changes of a quoted buy: slot qty, open notional, the series
-/// caches (not `cache_slot`), the vault's stress loss and its stored NAV.
+/// State changes of a quoted buy at cluster slot `slot`: slot qty, open
+/// notional, the series caches, the vault's stress loss and its stored NAV.
+/// Into a series with open positions the trade's values are added and
+/// `cache_slot` is left alone; into an empty one they become the whole
+/// cache, stamped with `slot` (see the module doc).
+#[allow(clippy::too_many_arguments)]
 pub fn apply_buy(
     q: &BuyQuote,
     series: &mut Series,
@@ -406,7 +419,9 @@ pub fn apply_buy(
     idx: i16,
     side: Side,
     qty: u64,
+    slot: u64,
 ) -> Result<()> {
+    let was_empty = series.is_empty();
     let sl = &mut series.slots[q.slot];
     if !sl.used {
         *sl = StrikeSlot {
@@ -427,22 +442,32 @@ pub fn apply_buy(
         .checked_add(q.open_notional_usdc)
         .ok_or_else(overflow)?;
     let c = &q.cache;
-    series.net_delta_fp = series
-        .net_delta_fp
-        .checked_add(c.net_delta_fp)
-        .ok_or_else(overflow)?;
-    series.liability_usdc = series
-        .liability_usdc
-        .checked_add(c.liability_usdc)
-        .ok_or_else(overflow)?;
-    series.stress_up_usdc = series
-        .stress_up_usdc
-        .checked_add(c.stress_up_usdc)
-        .ok_or_else(overflow)?;
-    series.stress_down_usdc = series
-        .stress_down_usdc
-        .checked_add(c.stress_down_usdc)
-        .ok_or_else(overflow)?;
+    if was_empty {
+        // the book is this one position: its values at this mark are what
+        // update_series would compute now, whatever the old cache held
+        series.net_delta_fp = c.net_delta_fp;
+        series.liability_usdc = c.liability_usdc;
+        series.stress_up_usdc = c.stress_up_usdc;
+        series.stress_down_usdc = c.stress_down_usdc;
+        series.cache_slot = slot;
+    } else {
+        series.net_delta_fp = series
+            .net_delta_fp
+            .checked_add(c.net_delta_fp)
+            .ok_or_else(overflow)?;
+        series.liability_usdc = series
+            .liability_usdc
+            .checked_add(c.liability_usdc)
+            .ok_or_else(overflow)?;
+        series.stress_up_usdc = series
+            .stress_up_usdc
+            .checked_add(c.stress_up_usdc)
+            .ok_or_else(overflow)?;
+        series.stress_down_usdc = series
+            .stress_down_usdc
+            .checked_add(c.stress_down_usdc)
+            .ok_or_else(overflow)?;
+    }
     vault.stress_loss_usdc = vault.stress_loss_usdc.saturating_add(q.stress_usdc);
     // NAV = idle + equity - liabilities: the cost came in, the model is owed
     vault.nav_usdc = vault
@@ -570,6 +595,7 @@ pub fn handle_buy(
         strike_idx,
         side,
         qty,
+        clock.slot,
     )?;
     emit!(Bought {
         series: a.series.key(),
@@ -1149,7 +1175,7 @@ mod tests {
         let q = buy(&c, &v, &m, &s, idx, Side::Long, qty, u64::MAX).unwrap();
         assert_eq!(q.funding_usdc, 0);
         let nav0 = v.nav_usdc;
-        apply_buy(&q, &mut s, &mut m, &mut v, idx, Side::Long, qty).unwrap();
+        apply_buy(&q, &mut s, &mut m, &mut v, idx, Side::Long, qty, SLOT).unwrap();
         // NAV = idle + equity - liabilities: + cost in, + model owed
         assert_eq!(v.nav_usdc, nav0 + q.cost_usdc - q.model_usdc);
         assert_eq!(
@@ -1177,7 +1203,34 @@ mod tests {
                 q.cache.stress_down_usdc
             )
         );
-        assert_eq!(s.cache_slot, SLOT - 1, "a buy never refreshes cache_slot");
+        // the series was empty: the cache is this trade's, stamped now
+        assert_eq!(s.cache_slot, SLOT, "a first buy stamps the cache");
+
+        // into a series with a position: added, cache_slot left alone
+        let mut s2 = s.clone();
+        s2.cache_slot = SLOT - 40;
+        let (mut m2, mut v2) = (m.clone(), v.clone());
+        let q2 = buy(&c, &v2, &m2, &s2, 20, Side::Short, UNIT, u64::MAX).unwrap();
+        apply_buy(&q2, &mut s2, &mut m2, &mut v2, 20, Side::Short, UNIT, SLOT).unwrap();
+        assert_eq!(
+            s2.cache_slot,
+            SLOT - 40,
+            "a later buy never refreshes cache_slot"
+        );
+        assert_eq!(
+            (
+                s2.net_delta_fp,
+                s2.liability_usdc,
+                s2.stress_up_usdc,
+                s2.stress_down_usdc
+            ),
+            (
+                s.net_delta_fp + q2.cache.net_delta_fp,
+                s.liability_usdc + q2.cache.liability_usdc,
+                s.stress_up_usdc + q2.cache.stress_up_usdc,
+                s.stress_down_usdc + q2.cache.stress_down_usdc
+            )
+        );
 
         let cq = quote_close(&c, &m, &s, S, NOW, idx, Side::Long, qty, 0, u64::MAX).unwrap();
         let bid = bid_usdc(
@@ -1225,7 +1278,7 @@ mod tests {
         // the same index carries a long (K < S needs idx < 0) and, after a
         // mark move, a short; here both sides at idx -20 via a high mark
         let q = buy(&c, &v, &m, &s, -20, Side::Long, UNIT, u64::MAX).unwrap();
-        apply_buy(&q, &mut s, &mut m, &mut v, -20, Side::Long, UNIT).unwrap();
+        apply_buy(&q, &mut s, &mut m, &mut v, -20, Side::Long, UNIT, SLOT).unwrap();
         s.slots[0].short_qty = 7; // as if a short had been sold at idx -20
         let cq = quote_close(&c, &m, &s, S, NOW, -20, Side::Long, UNIT, 0, u64::MAX).unwrap();
         apply_close(&cq, &mut s, &mut m, &mut v, Side::Long, UNIT).unwrap();
@@ -1248,7 +1301,7 @@ mod tests {
     fn close_releases_at_most_the_cached_liability() {
         let (c, mut v, mut m, mut s) = (config(), vault(), market(), series(KIND_DAILY));
         let q = buy(&c, &v, &m, &s, -20, Side::Long, UNIT, u64::MAX).unwrap();
-        apply_buy(&q, &mut s, &mut m, &mut v, -20, Side::Long, UNIT).unwrap();
+        apply_buy(&q, &mut s, &mut m, &mut v, -20, Side::Long, UNIT, SLOT).unwrap();
         // update_series ran at a lower mark: the cache holds less than the model
         s.liability_usdc = q.model_usdc / 2;
         let cq = quote_close(&c, &m, &s, S, NOW, -20, Side::Long, UNIT, 0, u64::MAX).unwrap();
@@ -1265,7 +1318,7 @@ mod tests {
     fn close_refusals_and_stale_params_spread() {
         let (c, mut v, mut m, mut s) = (config(), vault(), market(), series(KIND_DAILY));
         let q = buy(&c, &v, &m, &s, -20, Side::Long, UNIT, u64::MAX).unwrap();
-        apply_buy(&q, &mut s, &mut m, &mut v, -20, Side::Long, UNIT).unwrap();
+        apply_buy(&q, &mut s, &mut m, &mut v, -20, Side::Long, UNIT, SLOT).unwrap();
         let close = |m: &Market, min: u64, avail: u64| {
             quote_close(&c, m, &s, S, NOW, -20, Side::Long, UNIT, min, avail)
         };
@@ -1322,7 +1375,7 @@ mod tests {
         let one = buy(&c, &v, &m, &s, -20, Side::Long, UNIT, u64::MAX).unwrap();
         // NAV so the cap holds 1.5 trades
         v.nav_usdc = one.stress_usdc * 3 / 2 * BPS / c.stress_cap_bps as u64;
-        apply_buy(&one, &mut s, &mut m, &mut v, -20, Side::Long, UNIT).unwrap();
+        apply_buy(&one, &mut s, &mut m, &mut v, -20, Side::Long, UNIT, SLOT).unwrap();
         assert_eq!(v.stress_loss_usdc, one.stress_usdc);
         assert_eq!(
             code(buy(&c, &v, &m, &s, -20, Side::Long, UNIT, u64::MAX)),

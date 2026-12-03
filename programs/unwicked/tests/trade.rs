@@ -884,11 +884,14 @@ fn buy_refused_on_stale_nav() {
 
 /// A buy into an empty series whose cache aged past the window: the buy
 /// reads the NAV and the vault's stress, never the series cache, so the
-/// stale (here: garbage) cache neither helps nor blocks it. It leaves
-/// `cache_slot` alone, so from then on `refresh_nav` (and a deposit with
-/// it) refuses the series with `CacheStale` until an `update_series`.
+/// stale (here: garbage) cache neither helps nor blocks it. The series'
+/// book is then this one position, so the buy writes its values as the
+/// whole cache and stamps `cache_slot`: `refresh_nav` and a deposit go
+/// through at once, with no `update_series`, and the cache is bit for bit
+/// what `update_series` computes in the same slot. A later buy into the
+/// (now non-empty) series adds to the cache and leaves `cache_slot` alone.
 #[test]
-fn first_buy_makes_series_need_update() {
+fn first_buy_into_empty_series_stamps_its_cache() {
     let mut w = world();
     init_mint(&mut w.env, "SOL", w.e, -20, Side::Long);
     let key = series_pda("SOL", w.e);
@@ -916,39 +919,77 @@ fn first_buy_makes_series_need_update() {
     let meta = buy_ok(&mut w, -20, Side::Long, UNIT);
     let s = series(&w.env, "SOL", w.e);
     assert!(!s.is_empty());
-    assert_eq!(
-        s.cache_slot, s0.cache_slot,
-        "a buy never refreshes cache_slot"
-    );
-    // the trade's own stress went on the vault's (0 from the refresh)
+    assert_eq!(s.cache_slot, current_slot(&w.env), "the first buy stamps");
+    // the cache is the trade's own values: the leftover is gone
     let ev: Bought = event(&meta);
-    let (up, liab) = (
-        s.stress_up_usdc - 5_000 * USDC,
-        s.liability_usdc - 500 * USDC,
+    assert_eq!(s.liability_usdc, ev.model);
+    assert!(s.stress_up_usdc > s.liability_usdc && s.stress_up_usdc < 1_000 * USDC);
+    assert!(s.net_delta_fp > 0 && s.net_delta_fp < unwicked::math::fixed::FP as i128);
+    // the trade's own stress went on the vault's (0 from the refresh)
+    assert_eq!(
+        vault(&w.env).stress_loss_usdc,
+        s.stress_up_usdc - s.liability_usdc
     );
-    assert_eq!(liab, ev.model);
-    assert_eq!(vault(&w.env).stress_loss_usdc, up - liab);
 
-    warp_slots(&mut w.env, 1);
+    // refresh_nav and a deposit work at once, no update_series
     let ix = refresh_nav_ix(&w.env);
-    expect_code(send(&mut w.env, vec![ix]), UnwickedError::CacheStale);
+    send_ok(
+        &mut w.env,
+        vec![ix],
+        "refresh_nav right after the first buy",
+    );
+    let v = vault(&w.env);
+    assert_eq!(v.nav_min_cache_slot, s.cache_slot);
+    assert_eq!(v.stress_loss_usdc, s.stress_up_usdc - s.liability_usdc);
     let admin = w.env.admin;
     let lp = new_lp(&mut w.env, admin, 100 * USDC);
     let ixs = vec![refresh_nav_ix(&w.env), deposit_ix(&lp, 100 * USDC, 0)];
-    expect_code(send(&mut w.env, ixs), UnwickedError::CacheStale);
-    let ixs = vec![
-        update_series_ix(&w.env, "SOL", w.e),
-        refresh_nav_ix(&w.env),
-        deposit_ix(&lp, 100 * USDC, 0),
-    ];
-    send_ok(&mut w.env, ixs, "update + refresh + deposit");
-    let s = series(&w.env, "SOL", w.e);
-    let v = vault(&w.env);
-    assert_eq!(s.cache_slot, current_slot(&w.env));
-    assert_eq!(v.nav_min_cache_slot, s.cache_slot);
-    // the recomputed cache replaced the leftover: about one long's worth
-    assert!(s.liability_usdc.abs_diff(ev.model) <= ev.model / 100 + 1);
-    assert!(v.stress_loss_usdc < 1_000 * USDC);
+    send_ok(
+        &mut w.env,
+        ixs,
+        "refresh + deposit right after the first buy",
+    );
+
+    // bit for bit what update_series computes at this mark, in this slot
+    let ix = update_series_ix(&w.env, "SOL", w.e);
+    send_ok(&mut w.env, vec![ix], "update_series in the same slot");
+    let u = series(&w.env, "SOL", w.e);
+    assert_eq!(
+        (
+            u.net_delta_fp,
+            u.liability_usdc,
+            u.stress_up_usdc,
+            u.stress_down_usdc,
+            u.cache_slot
+        ),
+        (
+            s.net_delta_fp,
+            s.liability_usdc,
+            s.stress_up_usdc,
+            s.stress_down_usdc,
+            s.cache_slot
+        )
+    );
+
+    // a later buy into the series with a position: added, not stamped
+    warp_slots(&mut w.env, CACHE_FRESH_SLOTS + 10);
+    prime_market(&mut w.env.ctx);
+    let ix = refresh_nav_ix(&w.env);
+    expect_code(send(&mut w.env, vec![ix]), UnwickedError::CacheStale);
+    let ixs = vec![update_series_ix(&w.env, "SOL", w.e), refresh_nav_ix(&w.env)];
+    send_ok(&mut w.env, ixs, "update + refresh");
+    let before = series(&w.env, "SOL", w.e);
+    warp_slots(&mut w.env, 2);
+    let meta = buy_ok(&mut w, -20, Side::Long, UNIT);
+    let after = series(&w.env, "SOL", w.e);
+    assert_eq!(
+        after.cache_slot, before.cache_slot,
+        "a later buy never stamps"
+    );
+    assert_eq!(
+        after.liability_usdc,
+        before.liability_usdc + event::<Bought>(&meta).model
+    );
 }
 
 #[test]

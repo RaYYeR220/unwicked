@@ -684,8 +684,8 @@ fn hedge_refuses_stale_cache() {
 
 /// An empty live series adds nothing to the target, however stale its
 /// cache or whatever is left in it, but must still be passed. The first buy
-/// into it makes its cache count again: `CacheStale` (hedge and
-/// refresh_nav) until an `update_series`.
+/// into it stamps its cache with the trade's own values, so the next hedge
+/// (and refresh_nav) takes it at once, with no `update_series`.
 #[test]
 fn hedge_ignores_stale_empty_series() {
     let (mut env, e, buyer) = world();
@@ -720,16 +720,13 @@ fn hedge_ignores_stale_empty_series() {
     let ix = hedge_ix_with(&env, "SOL", "SOL", &[k1]);
     expect_code(send(&mut env, vec![ix]), UnwickedError::InvalidSeriesSet);
 
-    // the first buy into it goes through (refresh_nav in the same
-    // transaction still skips it) and leaves cache_slot alone
-    let stale = series(&env, &k2).cache_slot;
+    // the first buy into it (refresh_nav in the same transaction still
+    // skips it) stamps its cache: the next hedge takes it, no update
     buy_long(&mut env, &buyer, "SOL", e2, -10, 2 * UNIT);
-    assert_eq!(series(&env, &k2).cache_slot, stale);
+    let s2 = series(&env, &k2);
+    assert_eq!(s2.cache_slot, current_slot(&env));
+    assert!(s2.net_delta_fp > 0 && s2.net_delta_fp < 2 * FP as i128);
     warp_slots(&mut env, 1);
-    expect_code(hedge(&mut env, "SOL"), UnwickedError::CacheStale);
-    let ix = refresh_nav_ix(&env);
-    expect_code(send(&mut env, vec![ix]), UnwickedError::CacheStale);
-    update(&mut env, "SOL", e2);
     let target = sol_target(&env, "SOL");
     assert!(target > own + 100, "target {own} -> {target}");
     let (h, _) = hedge_ok(&mut env, "SOL");

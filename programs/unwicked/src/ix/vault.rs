@@ -24,9 +24,11 @@
 //! short quantity, read from the account itself) owes nothing at any mark:
 //! its liability and stress count as exactly 0 whatever its stored cache
 //! says, its cache may be stale, and it stays out of `nav_min_cache_slot`.
-//! It must still be passed (the live set is checked in full). A buy does not
-//! touch `cache_slot`, so the first buy into a series whose cache aged
-//! makes `refresh_nav` (and `hedge`) refuse it with `CacheStale` until an
+//! It must still be passed (the live set is checked in full). The first
+//! buy into an empty series sets its cache to the trade's own values and
+//! stamps `cache_slot` (`ix::trade`), so it counts at once; later buys leave
+//! `cache_slot` alone, so a series with positions whose cache aged past
+//! `cache_fresh_slots` is refused with `CacheStale` until an
 //! `update_series`.
 //!
 //! Stress: per market, `loss_up = sum(stress_up - liability) - hedge_up` and

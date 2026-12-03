@@ -11,8 +11,9 @@
 //! - target = sum of `net_delta_fp` over every live series of the market
 //!   (each cache within `cache_fresh_slots`), in base lots rounded toward
 //!   zero. An empty series (`Series::is_empty`) adds exactly 0 and needs no
-//!   fresh cache; it must still be passed. The series caches hold the users' delta; the vault, short those
-//!   options, holds `+target` of the underlying. An expired series stays
+//!   fresh cache; it must still be passed. The series caches hold the
+//!   users' delta; the vault, short those options, holds `+target` of the
+//!   underlying. An expired series stays
 //!   live (cache at intrinsic) until `finalize_settlement` takes it out of
 //!   `live_series`; from then on the target leaves it out and the next
 //!   hedge unwinds its share.
