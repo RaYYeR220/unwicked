@@ -4,23 +4,40 @@
 //! A series settles on the Phoenix mark averaged over a sampling window, so
 //! no single cranker picks the print:
 //!
-//! `record_sample` (permissionless) checks, in order:
-//!  1. `now >= expiry_ts`, else `SettlementNotReady`;
-//!  2. not settled, else `AlreadySettled`;
-//!  3. a fresh mark, else `MarkStale`;
-//!  4. the first sample, or at least `SETTLE_MIN_SAMPLE_GAP_SECS` after the
-//!     last one, else `SampleTooSoon`;
-//!  5. inside the window (`now < expiry_ts + SETTLE_WINDOW_SECS`), or fewer
-//!     than `SETTLE_MIN_SAMPLES` samples so far, else `SampleTooSoon`;
+//! Sampling is bucketed: time after the expiry is cut into buckets of
+//! `SETTLE_MIN_SAMPLE_GAP_SECS` (20 s), `bucket = (now - expiry_ts) / 20`,
+//! and a bucket takes one sample, only in its first
+//! `SETTLE_SAMPLE_ACCEPT_SECS` (5 s). A sampler can skip buckets but can't
+//! wait inside one for a print it likes, and each sample needs a newer
+//! Phoenix print than the last. The window (`SETTLE_WINDOW_SECS`, 300 s)
+//! holds 15 buckets, so at most 15 samples.
 //!
-//! then adds the mark to `samples_sum`, counts it, stamps `last_sample_ts`
-//! and sets the status to settling. Inside the window any number of samples
-//! count (20 s apart: at most 16). Once it has closed, sampling only goes on
-//! while the series is short of `SETTLE_MIN_SAMPLES` (the keeper was down),
-//! still 20 s apart: nobody can wait past the window for a print they like
-//! and add it to samples that already settle the series. `SampleTooSoon` is
-//! the closest frozen code for that refusal ("too soon to take more, it is
-//! time to finalize"); the error list is a public contract and stays as is.
+//! `record_sample` checks, in order:
+//!  1. not paused, else `Paused`;
+//!  2. `now >= expiry_ts`, else `SettlementNotReady`;
+//!  3. not settled, else `AlreadySettled`;
+//!  4. after the window (`now >= expiry_ts + SETTLE_WINDOW_SECS`) the
+//!     `sampler` must be the keeper or the admin, else `Unauthorized`;
+//!     inside the window anyone may sample (`sampler` is any signer,
+//!     usually the fee payer);
+//!  5. a fresh mark, else `MarkStale`;
+//!  6. `(now - expiry_ts) % 20 < SETTLE_SAMPLE_ACCEPT_SECS`, else
+//!     `SampleTooSoon`;
+//!  7. the first sample, or a bucket after the last sample's, else
+//!     `SampleTooSoon`;
+//!  8. inside the window, or fewer than `SETTLE_MIN_SAMPLES` samples so
+//!     far, else `SampleTooSoon`;
+//!  9. the first sample, or a mark slot after the last sample's, else
+//!     `SampleTooSoon` (no print counts twice);
+//!
+//! then adds the mark to `samples_sum`, counts it, stamps `last_sample_ts`,
+//! `last_sample_bucket` and `last_sample_mark_slot`, and sets the status to
+//! settling. Once the window has closed, sampling only goes on while the
+//! series is short of `SETTLE_MIN_SAMPLES` (the keeper was down), by the
+//! keeper or admin only, in the same buckets: nobody else can wait past the
+//! window for prints they like. `SampleTooSoon` is the closest frozen code
+//! for every timing refusal (6-9: "not now, wait for the next bucket / print
+//! / the finalize"); the error list is a public contract and stays as is.
 //!
 //! `finalize_settlement` (permissionless):
 //! - not settled, else `AlreadySettled`;
@@ -102,26 +119,54 @@ pub struct RedeemQuote {
     pub payout_usdc: u64,
 }
 
-/// `record_sample` checks 1-2 (before the mark read).
-pub fn check_sample_window(series: &Series, now: i64) -> Result<()> {
+/// The sampling window has closed (late samples: keeper or admin only).
+fn window_closed(series: &Series, now: i64) -> bool {
+    now >= series.expiry_ts.saturating_add(SETTLE_WINDOW_SECS)
+}
+
+/// `record_sample` checks 1-4 (before the mark read); `sampler` signed.
+pub fn check_sample_window(
+    config: &Config,
+    series: &Series,
+    now: i64,
+    sampler: &Pubkey,
+) -> Result<()> {
+    require!(!config.paused, UnwickedError::Paused);
     require!(now >= series.expiry_ts, UnwickedError::SettlementNotReady);
     require!(
         series.status != STATUS_SETTLED,
         UnwickedError::AlreadySettled
     );
+    require!(
+        !window_closed(series, now) || *sampler == config.keeper || *sampler == config.admin,
+        UnwickedError::Unauthorized
+    );
     Ok(())
 }
 
-/// `record_sample` checks 4-5 and the sample itself.
-pub fn apply_sample(series: &mut Series, mark_fp: u128, now: i64) -> Result<()> {
+/// `record_sample` checks 6-9 and the sample itself: `mark_fp` printed at
+/// Phoenix slot `mark_slot`.
+pub fn apply_sample(series: &mut Series, mark_fp: u128, mark_slot: u64, now: i64) -> Result<()> {
+    let since = now
+        .checked_sub(series.expiry_ts)
+        .filter(|d| *d >= 0)
+        .ok_or(UnwickedError::SettlementNotReady)?;
+    let first = series.sample_count == 0;
     require!(
-        series.sample_count == 0
-            || now.saturating_sub(series.last_sample_ts) >= SETTLE_MIN_SAMPLE_GAP_SECS,
+        since % SETTLE_MIN_SAMPLE_GAP_SECS < SETTLE_SAMPLE_ACCEPT_SECS,
+        UnwickedError::SampleTooSoon
+    );
+    let bucket = (since / SETTLE_MIN_SAMPLE_GAP_SECS) as u64;
+    require!(
+        first || bucket > series.last_sample_bucket,
         UnwickedError::SampleTooSoon
     );
     require!(
-        now < series.expiry_ts.saturating_add(SETTLE_WINDOW_SECS)
-            || series.sample_count < SETTLE_MIN_SAMPLES,
+        !window_closed(series, now) || series.sample_count < SETTLE_MIN_SAMPLES,
+        UnwickedError::SampleTooSoon
+    );
+    require!(
+        first || mark_slot > series.last_sample_mark_slot,
         UnwickedError::SampleTooSoon
     );
     let sum = series
@@ -132,6 +177,8 @@ pub fn apply_sample(series: &mut Series, mark_fp: u128, now: i64) -> Result<()> 
     series.samples_sum = sum;
     series.sample_count = count;
     series.last_sample_ts = now;
+    series.last_sample_bucket = bucket;
+    series.last_sample_mark_slot = mark_slot;
     series.status = STATUS_SETTLING;
     Ok(())
 }
@@ -258,7 +305,7 @@ pub fn handle_record_sample(ctx: Context<RecordSample>) -> Result<()> {
     let a = ctx.accounts;
     let clock = Clock::get()?;
     let now = clock.unix_timestamp;
-    check_sample_window(&a.series, now)?;
+    check_sample_window(&a.config, &a.series, now, &a.sampler.key())?;
     let keys = PhoenixKeys::load(&a.global_config)?;
     let mark = read_mark(
         &keys,
@@ -268,11 +315,13 @@ pub fn handle_record_sample(ctx: Context<RecordSample>) -> Result<()> {
         clock.slot,
         a.config.mark_fresh_slots,
     )?;
-    apply_sample(&mut a.series, mark.price_fp, now)?;
+    apply_sample(&mut a.series, mark.price_fp, mark.slot, now)?;
     emit!(SampleRecorded {
         series: a.series.key(),
         mark: mark.price_fp,
+        mark_slot: mark.slot,
         samples: a.series.sample_count,
+        bucket: a.series.last_sample_bucket,
         ts: now,
     });
     Ok(())
@@ -347,6 +396,8 @@ pub fn handle_redeem(ctx: Context<Redeem>, strike_idx: i16, side: Side, qty: u64
 
 #[derive(Accounts)]
 pub struct RecordSample<'info> {
+    /// Anyone inside the sampling window; the keeper or the admin after it.
+    pub sampler: Signer<'info>,
     #[account(seeds = [CONFIG_SEED], bump = config.bump)]
     pub config: Box<Account<'info, Config>>,
     #[account(
@@ -488,6 +539,8 @@ mod tests {
             settle_price: 0,
             spacing_bps: 50,
             bump: 0,
+            last_sample_bucket: 0,
+            last_sample_mark_slot: 0,
         }
     }
 
@@ -564,93 +617,170 @@ mod tests {
     fn sampled(marks: [u128; 3]) -> Series {
         let mut s = series();
         for (i, m) in marks.into_iter().enumerate() {
-            apply_sample(&mut s, m, EXPIRY + i as i64 * SETTLE_MIN_SAMPLE_GAP_SECS).unwrap();
+            let now = EXPIRY + i as i64 * SETTLE_MIN_SAMPLE_GAP_SECS;
+            apply_sample(&mut s, m, 100 + i as u64, now).unwrap();
         }
         s
     }
 
+    const GAP: i64 = SETTLE_MIN_SAMPLE_GAP_SECS;
+
     #[test]
-    fn samples_only_after_expiry_and_apart() {
+    fn sample_window_checks() {
+        let keeper = Pubkey::new_unique();
+        let admin = Pubkey::new_unique();
+        let anyone = Pubkey::new_unique();
+        let mut c = config(1);
+        c.keeper = keeper;
+        c.admin = admin;
         let mut s = series();
+        let close = EXPIRY + SETTLE_WINDOW_SECS;
         assert_eq!(
-            code(check_sample_window(&s, EXPIRY - 1)),
+            code(check_sample_window(&c, &s, EXPIRY - 1, &anyone)),
             ours(UnwickedError::SettlementNotReady)
         );
-        check_sample_window(&s, EXPIRY).unwrap();
-        apply_sample(&mut s, 150 * FP, EXPIRY).unwrap();
+        // inside the window anyone samples, after it the keeper or admin
+        check_sample_window(&c, &s, EXPIRY, &anyone).unwrap();
+        check_sample_window(&c, &s, close - 1, &anyone).unwrap();
+        for now in [close, close + 10_000] {
+            assert_eq!(
+                code(check_sample_window(&c, &s, now, &anyone)),
+                ours(UnwickedError::Unauthorized)
+            );
+            check_sample_window(&c, &s, now, &keeper).unwrap();
+            check_sample_window(&c, &s, now, &admin).unwrap();
+        }
+        // paused: refused first
+        c.paused = true;
         assert_eq!(
-            (s.status, s.sample_count, s.samples_sum, s.last_sample_ts),
-            (STATUS_SETTLING, 1, 150 * FP, EXPIRY)
+            code(check_sample_window(&c, &s, EXPIRY - 1, &keeper)),
+            ours(UnwickedError::Paused)
         );
-        let gap = SETTLE_MIN_SAMPLE_GAP_SECS;
-        assert_eq!(
-            code(apply_sample(&mut s, 151 * FP, EXPIRY + gap - 1)),
-            ours(UnwickedError::SampleTooSoon)
-        );
-        assert_eq!((s.sample_count, s.samples_sum), (1, 150 * FP));
-        apply_sample(&mut s, 151 * FP, EXPIRY + gap).unwrap();
-        assert_eq!((s.sample_count, s.samples_sum), (2, 301 * FP));
-        // long after the window: accepted while short of three samples
-        apply_sample(&mut s, 152 * FP, EXPIRY + 100 * SETTLE_WINDOW_SECS).unwrap();
-        assert_eq!(s.sample_count, 3);
+        c.paused = false;
         s.status = STATUS_SETTLED;
         assert_eq!(
-            code(check_sample_window(&s, EXPIRY + 1_000_000)),
+            code(check_sample_window(&c, &s, close + 1, &anyone)),
             ours(UnwickedError::AlreadySettled)
         );
     }
 
     #[test]
+    fn one_sample_per_bucket_in_its_first_seconds() {
+        let mut s = series();
+        // offset 5 of bucket 0 is past its accept window
+        assert_eq!(
+            code(apply_sample(
+                &mut s,
+                150 * FP,
+                10,
+                EXPIRY + SETTLE_SAMPLE_ACCEPT_SECS
+            )),
+            ours(UnwickedError::SampleTooSoon)
+        );
+        apply_sample(&mut s, 150 * FP, 10, EXPIRY + SETTLE_SAMPLE_ACCEPT_SECS - 1).unwrap();
+        assert_eq!(
+            (
+                s.status,
+                s.sample_count,
+                s.samples_sum,
+                s.last_sample_bucket,
+                s.last_sample_mark_slot
+            ),
+            (STATUS_SETTLING, 1, 150 * FP, 0, 10)
+        );
+        // bucket 0 is used; bucket 1 opens at +20 for 5 s
+        for dt in [SETTLE_SAMPLE_ACCEPT_SECS, GAP - 1] {
+            assert_eq!(
+                code(apply_sample(&mut s, 151 * FP, 11, EXPIRY + dt)),
+                ours(UnwickedError::SampleTooSoon),
+                "dt {dt}"
+            );
+        }
+        apply_sample(&mut s, 151 * FP, 11, EXPIRY + GAP).unwrap();
+        // the same bucket again, even on a newer print
+        assert_eq!(
+            code(apply_sample(&mut s, 152 * FP, 12, EXPIRY + GAP + 1)),
+            ours(UnwickedError::SampleTooSoon)
+        );
+        // buckets can be skipped
+        apply_sample(&mut s, 152 * FP, 12, EXPIRY + 7 * GAP + 4).unwrap();
+        assert_eq!((s.sample_count, s.last_sample_bucket), (3, 7));
+        assert_eq!(s.samples_sum, 453 * FP);
+        // the window holds 15 buckets (0..=14)
+        assert_eq!(SETTLE_WINDOW_SECS / GAP, 15);
+        apply_sample(&mut s, 153 * FP, 13, EXPIRY + 14 * GAP).unwrap();
+        assert_eq!(s.last_sample_bucket, 14);
+    }
+
+    #[test]
+    fn sample_needs_a_newer_print() {
+        let mut s = series();
+        apply_sample(&mut s, 150 * FP, 50, EXPIRY).unwrap();
+        for slot in [49, 50] {
+            assert_eq!(
+                code(apply_sample(&mut s, 151 * FP, slot, EXPIRY + GAP)),
+                ours(UnwickedError::SampleTooSoon),
+                "slot {slot}"
+            );
+        }
+        assert_eq!((s.sample_count, s.last_sample_mark_slot), (1, 50));
+        apply_sample(&mut s, 151 * FP, 51, EXPIRY + GAP).unwrap();
+        assert_eq!((s.sample_count, s.last_sample_mark_slot), (2, 51));
+    }
+
+    #[test]
     fn sample_count_saturates_with_an_error() {
-        // unreachable in practice (the window holds ~16 samples), still checked
+        // unreachable in practice (15 buckets in the window), still checked
         let mut s = series();
         s.sample_count = u8::MAX;
         s.last_sample_ts = EXPIRY;
-        let now = EXPIRY + SETTLE_MIN_SAMPLE_GAP_SECS;
         assert_eq!(
-            code(apply_sample(&mut s, FP, now)),
+            code(apply_sample(&mut s, FP, 9, EXPIRY + GAP)),
             ours(UnwickedError::MathOverflow)
         );
         // the refused sample changed nothing
-        assert_eq!((s.sample_count, s.last_sample_ts), (u8::MAX, EXPIRY));
+        assert_eq!(
+            (s.sample_count, s.last_sample_ts, s.last_sample_bucket),
+            (u8::MAX, EXPIRY, 0)
+        );
         let st = quote_settlement(&s, EXPIRY + SETTLE_WINDOW_SECS).unwrap();
         assert_eq!(st.settle_price, s.samples_sum / u8::MAX as u128);
     }
 
-    /// Inside the window: any number of samples, 20 s apart. Once it has
-    /// closed: only until there are `SETTLE_MIN_SAMPLES`, still 20 s apart.
+    /// Once the window has closed, samples only until there are
+    /// `SETTLE_MIN_SAMPLES`, in the same buckets.
     #[test]
     fn late_sampling_closes_at_three() {
         let close = EXPIRY + SETTLE_WINDOW_SECS;
-        // three in the window, a fourth just before it closes is fine
+        // three in the window, a fourth in the last bucket is fine
         let mut s = sampled([150 * FP, 151 * FP, 152 * FP]);
         let mut inside = s.clone();
-        apply_sample(&mut inside, 153 * FP, close - 1).unwrap();
+        apply_sample(&mut inside, 153 * FP, 200, close - GAP).unwrap();
         assert_eq!(inside.sample_count, 4);
         // at the close and after: refused, nothing changes
         for now in [close, close + 1, close + 10 * SETTLE_WINDOW_SECS] {
             assert_eq!(
-                code(apply_sample(&mut s, 200 * FP, now)),
+                code(apply_sample(&mut s, 200 * FP, 200, now)),
                 ours(UnwickedError::SampleTooSoon),
                 "now {now}"
             );
         }
         assert_eq!((s.sample_count, s.samples_sum), (3, 453 * FP));
-        // the keeper was down: late samples until three, gap still applies
+        // the keeper was down: late samples until three, one per bucket
         let mut late = series();
-        apply_sample(&mut late, 150 * FP, close + 5).unwrap();
+        apply_sample(&mut late, 150 * FP, 10, close + 4).unwrap();
         assert_eq!(
-            code(apply_sample(&mut late, 150 * FP, close + 24)),
+            code(apply_sample(&mut late, 150 * FP, 11, close + GAP + 5)),
             ours(UnwickedError::SampleTooSoon)
         );
-        apply_sample(&mut late, 151 * FP, close + 25).unwrap();
-        apply_sample(&mut late, 152 * FP, close + 45).unwrap();
+        apply_sample(&mut late, 151 * FP, 11, close + GAP).unwrap();
+        apply_sample(&mut late, 152 * FP, 12, close + 5 * GAP).unwrap();
         assert_eq!(late.sample_count, 3);
         assert_eq!(
-            code(apply_sample(&mut late, 153 * FP, close + 65)),
+            code(apply_sample(&mut late, 153 * FP, 13, close + 6 * GAP)),
             ours(UnwickedError::SampleTooSoon)
         );
-        let st = quote_settlement(&late, close + 65).unwrap();
+        let st = quote_settlement(&late, close + 6 * GAP).unwrap();
         assert_eq!(st.settle_price, 151 * FP);
     }
 
@@ -658,8 +788,8 @@ mod tests {
     fn finalize_needs_the_window_and_three_samples() {
         let two = {
             let mut s = series();
-            apply_sample(&mut s, 150 * FP, EXPIRY).unwrap();
-            apply_sample(&mut s, 151 * FP, EXPIRY + SETTLE_MIN_SAMPLE_GAP_SECS).unwrap();
+            apply_sample(&mut s, 150 * FP, 1, EXPIRY).unwrap();
+            apply_sample(&mut s, 151 * FP, 2, EXPIRY + GAP).unwrap();
             s
         };
         assert_eq!(

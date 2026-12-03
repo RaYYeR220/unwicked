@@ -442,6 +442,8 @@ mod tests {
             settle_price: 0,
             spacing_bps: 50,
             bump: 0,
+            last_sample_bucket: 0,
+            last_sample_mark_slot: 0,
         };
         assert!(s.event_ahead(499));
         assert!(!s.event_ahead(500));

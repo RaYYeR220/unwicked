@@ -165,13 +165,16 @@ pub struct CollateralSwept {
     pub pending_withdraw_usdc: u64,
 }
 
-/// One settlement sample: the mark (FP) taken at `ts`, and the series'
-/// sample count after it.
+/// One settlement sample: the mark (FP) printed at Phoenix slot
+/// `mark_slot`, taken at `ts` in settlement bucket `bucket`, and the
+/// series' sample count after it.
 #[event]
 pub struct SampleRecorded {
     pub series: Pubkey,
     pub mark: u128,
+    pub mark_slot: u64,
     pub samples: u8,
+    pub bucket: u64,
     pub ts: i64,
 }
 

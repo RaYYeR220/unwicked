@@ -275,8 +275,9 @@ pub mod unwicked {
         ix::collateral::handle_sweep_collateral(ctx)
     }
 
-    /// Add one Phoenix mark sample to an expired series (permissionless;
-    /// at least `SETTLE_MIN_SAMPLE_GAP_SECS` apart).
+    /// Add one Phoenix mark sample to an expired series: one per 20 s bucket,
+    /// in its first 5 s, on a newer print (anyone in the window, keeper or
+    /// admin after it; module doc in `ix::settle`).
     pub fn record_sample(ctx: Context<RecordSample>) -> Result<()> {
         ix::settle::handle_record_sample(ctx)
     }

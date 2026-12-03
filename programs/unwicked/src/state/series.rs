@@ -13,7 +13,7 @@ pub struct StrikeSlot {
     pub short_qty: u64,
 }
 
-/// Plain Borsh account (502 bytes + 8 discriminator). Borsh avoids the 16-byte alignment
+/// Plain Borsh account (518 bytes + 8 discriminator). Borsh avoids the 16-byte alignment
 /// traps of u128/i128 in zero-copy; load it as `Box<Account<Series>>`.
 #[account]
 #[derive(InitSpace)]
@@ -43,6 +43,13 @@ pub struct Series {
     /// a series never move when the market's spacing changes.
     pub spacing_bps: u16,
     pub bump: u8,
+    /// Settlement bucket of the last sample, `(ts - expiry_ts) /
+    /// SETTLE_MIN_SAMPLE_GAP_SECS`: one sample per bucket (`ix::settle`).
+    /// Kept after `bump` (with the next field) so the earlier field offsets
+    /// stay put.
+    pub last_sample_bucket: u64,
+    /// Phoenix mark slot of the last sample: each sample needs a newer print.
+    pub last_sample_mark_slot: u64,
 }
 
 impl Series {
@@ -123,7 +130,7 @@ mod tests {
 
     #[test]
     fn series_size_pinned_and_round_trips_full() {
-        assert_eq!(Series::INIT_SPACE, 502);
+        assert_eq!(Series::INIT_SPACE, 518);
         let mut slots = [StrikeSlot::default(); MAX_STRIKE_SLOTS];
         for (i, s) in slots.iter_mut().enumerate() {
             *s = StrikeSlot {
@@ -155,6 +162,8 @@ mod tests {
             settle_price: u128::MAX,
             spacing_bps: u16::MAX,
             bump: 255,
+            last_sample_bucket: u64::MAX,
+            last_sample_mark_slot: u64::MAX - 1,
         };
         let mut buf = Vec::new();
         s.try_serialize(&mut buf).unwrap();
@@ -198,6 +207,8 @@ mod tests {
             settle_price: 13,
             spacing_bps: 15,
             bump: 14,
+            last_sample_bucket: 16,
+            last_sample_mark_slot: 17,
         };
         let mut buf = Vec::new();
         s.try_serialize(&mut buf).unwrap();

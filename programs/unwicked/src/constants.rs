@@ -71,7 +71,12 @@ pub const MAX_LEVERAGE_LONG_SERIES: u8 = 10;
 // Settlement
 pub const SETTLE_WINDOW_SECS: i64 = 300;
 pub const SETTLE_MIN_SAMPLES: u8 = 3;
+/// Settlement buckets: `(now - expiry) / SETTLE_MIN_SAMPLE_GAP_SECS`, one
+/// sample per bucket.
 pub const SETTLE_MIN_SAMPLE_GAP_SECS: i64 = 20;
+/// A sample is taken only in the first seconds of its bucket, so the
+/// sampler can't wait inside a bucket for a print it likes.
+pub const SETTLE_SAMPLE_ACCEPT_SECS: i64 = 5;
 
 // Sale cutoff before expiry (seconds)
 pub const SALE_CUTOFF_DAILY_SECS: i64 = 600;

@@ -7,8 +7,10 @@
 //!   cargo test -p unwicked --features localnet-debug --test settle -- --nocapture
 //!
 //! Series here expire one hour after creation (the shortest allowed), so
-//! the clock moves little: buys happen at `t0`, samples from the expiry on.
-//! Slots don't move unless a test warps them, so pushed marks stay fresh.
+//! the clock moves little: buys happen at `t0`, samples from the expiry on,
+//! at the start of their 20 s buckets. Slots only move when a test warps
+//! them: `sample_at` warps one slot before its oracle push, so every sample
+//! reads a newer print.
 mod common;
 
 use anchor_lang::solana_program::clock::Clock;
@@ -216,11 +218,12 @@ fn close_ix(env: &Env, holder: &Buyer, expiry: i64, idx: i16, side: Side, qty: u
     }
 }
 
-fn record_sample_ix(env: &Env, expiry: i64) -> Instruction {
+fn record_sample_ix(env: &Env, sampler: Pubkey, expiry: i64) -> Instruction {
     let a = &env.ctx.fixture.addresses;
     Instruction {
         program_id: unwicked::ID,
         accounts: unwicked::accounts::RecordSample {
+            sampler,
             config: pda(&[CONFIG_SEED]),
             market: market_pda("SOL"),
             series: series_pda("SOL", expiry),
@@ -307,9 +310,31 @@ fn buy_ok(w: &mut World, idx: i16, side: Side, qty: u64) -> TransactionMetadata 
     send_ok(&mut w.env, vec![ix], "buy")
 }
 
+/// `record_sample` signed by the admin (also the keeper here).
 fn sample(w: &mut World) -> Sent {
-    let ix = record_sample_ix(&w.env, w.e);
+    let ix = record_sample_ix(&w.env, w.env.admin, w.e);
     send(&mut w.env, vec![ix])
+}
+
+fn sample_by(w: &mut World, sampler: Pubkey) -> Sent {
+    let ix = record_sample_ix(&w.env, sampler, w.e);
+    send(&mut w.env, vec![ix])
+}
+
+/// Slot of the fixture's current SOL mark.
+fn mark_slot(env: &Env) -> u64 {
+    let map = env
+        .ctx
+        .account_data(&addr(&env.ctx.fixture.addresses.perp_asset_map));
+    parse_map_entry(&map, asset_index(&env.ctx, "SOL"))
+        .unwrap()
+        .mark_slot
+}
+
+/// A new SOL print one slot later.
+fn push(w: &mut World, price_usd: f64) {
+    warp_slots(&mut w.env, 1);
+    w.env.ctx.move_market_price_usd("SOL", price_usd);
 }
 
 fn finalize(w: &mut World) -> Sent {
@@ -331,7 +356,7 @@ fn ok(r: Sent, label: &str) -> TransactionMetadata {
 fn sample_at(w: &mut World, dt: i64, price_usd: f64) -> (u128, TransactionMetadata) {
     let ts = w.e + dt;
     set_now(&mut w.env, ts);
-    w.env.ctx.move_market_price_usd("SOL", price_usd);
+    push(w, price_usd);
     let mark = mark_fp(&w.env, "SOL");
     let meta = ok(sample(w), "record_sample");
     (mark, meta)
@@ -421,9 +446,10 @@ fn full_lifecycle_settles_and_pays() {
         let (mark, meta) = sample_at(&mut w, 20 * i as i64, p);
         let ev: SampleRecorded = event(&meta);
         assert_eq!(
-            (ev.series, ev.mark, ev.samples, ev.ts),
-            (skey, mark, i as u8 + 1, ts)
+            (ev.series, ev.mark, ev.samples, ev.bucket, ev.ts),
+            (skey, mark, i as u8 + 1, i as u64, ts)
         );
+        assert_eq!(ev.mark_slot, mark_slot(&w.env));
         let s = series(&w.env, "SOL", w.e);
         assert_eq!(s.status, STATUS_SETTLING);
         assert_eq!(s.sample_count, i as u8 + 1);
@@ -560,28 +586,154 @@ fn no_settlement_with_two_samples() {
 }
 
 #[test]
-fn sample_too_soon_refused() {
+fn sample_outside_accept_window_refused() {
     let mut w = world();
-    sample_at(&mut w, 0, 150.0);
-    set_now(&mut w.env, w.e + SETTLE_MIN_SAMPLE_GAP_SECS - 1);
+    let accept = SETTLE_SAMPLE_ACCEPT_SECS;
+    let gap = SETTLE_MIN_SAMPLE_GAP_SECS;
+    // bucket 0 takes samples in [e, e + 5) only (the clock only moves on:
+    // Phoenix refuses oracle pushes that go back in time)
+    for dt in [accept, gap - 1] {
+        set_now(&mut w.env, w.e + dt);
+        push(&mut w, 150.0);
+        expect_code(sample(&mut w), UnwickedError::SampleTooSoon);
+    }
+    assert_eq!(series(&w.env, "SOL", w.e).sample_count, 0);
+    // bucket 1: its last accepted second
+    sample_at(&mut w, gap + accept - 1, 150.1);
+    // bucket 2, one second late
+    set_now(&mut w.env, w.e + 2 * gap + accept);
+    push(&mut w, 150.2);
     expect_code(sample(&mut w), UnwickedError::SampleTooSoon);
-    let s = series(&w.env, "SOL", w.e);
-    assert_eq!((s.sample_count, s.last_sample_ts), (1, w.e));
-    sample_at(&mut w, SETTLE_MIN_SAMPLE_GAP_SECS, 150.5);
-    // too soon on a stale mark: the mark is checked first
+    // a stale mark outside the accept window: the mark is checked first
     warp_slots(&mut w.env, MARK_FRESH_SLOTS + 1);
-    set_now(&mut w.env, w.e + 2 * SETTLE_MIN_SAMPLE_GAP_SECS - 1);
+    set_now(&mut w.env, w.e + 3 * gap - 1);
     expect_code(sample(&mut w), UnwickedError::MarkStale);
-    // a fresh push (prime_market would replay an older oracle timestamp)
-    w.env.ctx.move_market_price_usd("SOL", 150.25);
+    push(&mut w, 150.4);
     expect_code(sample(&mut w), UnwickedError::SampleTooSoon);
-    set_now(&mut w.env, w.e + 2 * SETTLE_MIN_SAMPLE_GAP_SECS);
-    ok(sample(&mut w), "third sample");
+    set_now(&mut w.env, w.e + 3 * gap);
+    ok(sample(&mut w), "second sample");
+    sample_at(&mut w, 4 * gap, 150.5);
+    let s = series(&w.env, "SOL", w.e);
+    assert_eq!((s.sample_count, s.last_sample_bucket), (3, 4));
     // three samples, but the window is still open
     set_now(&mut w.env, w.e + SETTLE_WINDOW_SECS - 1);
     expect_code(finalize(&mut w), UnwickedError::NotEnoughSamples);
     set_now(&mut w.env, w.e + SETTLE_WINDOW_SECS);
     ok(finalize(&mut w), "finalize");
+}
+
+#[test]
+fn one_sample_per_bucket() {
+    let mut w = world();
+    let gap = SETTLE_MIN_SAMPLE_GAP_SECS;
+    sample_at(&mut w, 0, 150.0);
+    // the same bucket again, inside its accept window, on a newer print
+    set_now(&mut w.env, w.e + 3);
+    push(&mut w, 151.0);
+    expect_code(sample(&mut w), UnwickedError::SampleTooSoon);
+    let s = series(&w.env, "SOL", w.e);
+    assert_eq!((s.sample_count, s.last_sample_bucket), (1, 0));
+    sample_at(&mut w, gap + 4, 151.0);
+    set_now(&mut w.env, w.e + gap + 4);
+    push(&mut w, 152.0);
+    expect_code(sample(&mut w), UnwickedError::SampleTooSoon);
+    // buckets can be skipped
+    sample_at(&mut w, 4 * gap, 152.0);
+    let s = series(&w.env, "SOL", w.e);
+    assert_eq!((s.sample_count, s.last_sample_bucket), (3, 4));
+    // the last bucket of the window (14) still counts
+    sample_at(&mut w, SETTLE_WINDOW_SECS - gap, 153.0);
+    assert_eq!(series(&w.env, "SOL", w.e).last_sample_bucket, 14);
+    set_now(&mut w.env, w.e + SETTLE_WINDOW_SECS);
+    let fin = ok(finalize(&mut w), "finalize");
+    assert_eq!(event::<Settled>(&fin).samples, 4);
+}
+
+#[test]
+fn sample_needs_newer_mark_slot() {
+    let mut w = world();
+    let gap = SETTLE_MIN_SAMPLE_GAP_SECS;
+    sample_at(&mut w, 0, 150.0);
+    let first = mark_slot(&w.env);
+    assert_eq!(series(&w.env, "SOL", w.e).last_sample_mark_slot, first);
+    // next bucket, same print: refused
+    set_now(&mut w.env, w.e + gap);
+    expect_code(sample(&mut w), UnwickedError::SampleTooSoon);
+    // a later slot without a new print is still the same print
+    warp_slots(&mut w.env, 1);
+    expect_code(sample(&mut w), UnwickedError::SampleTooSoon);
+    assert_eq!(mark_slot(&w.env), first);
+    // a new print counts
+    w.env.ctx.move_market_price_usd("SOL", 150.5);
+    assert!(mark_slot(&w.env) > first);
+    ok(sample(&mut w), "sample on a newer print");
+    let s = series(&w.env, "SOL", w.e);
+    assert_eq!(s.sample_count, 2);
+    assert_eq!(s.last_sample_mark_slot, mark_slot(&w.env));
+}
+
+#[test]
+fn late_sample_requires_keeper() {
+    let mut w = world();
+    let gap = SETTLE_MIN_SAMPLE_GAP_SECS;
+    let anyone = w.buyer.key;
+    // inside the window anyone samples
+    set_now(&mut w.env, w.e);
+    push(&mut w, 150.0);
+    ok(sample_by(&mut w, anyone), "in-window sample by anyone");
+    // the keeper was down for the rest of it: late samples are the keeper's
+    let late = w.e + SETTLE_WINDOW_SECS;
+    set_now(&mut w.env, late);
+    push(&mut w, 151.0);
+    expect_code(sample_by(&mut w, anyone), UnwickedError::Unauthorized);
+    ok(sample(&mut w), "late sample by the keeper/admin");
+    // a separate keeper key works too
+    let ckey = pda(&[CONFIG_SEED]);
+    let mut c = config(&w.env);
+    c.keeper = anyone;
+    store_acct(&mut w.env, &ckey, &c);
+    set_now(&mut w.env, late + gap);
+    push(&mut w, 152.0);
+    let stranger = w.env.ctx.add_signer("stranger", 1_000_000_000);
+    expect_code(sample_by(&mut w, stranger), UnwickedError::Unauthorized);
+    ok(sample_by(&mut w, anyone), "late sample by the keeper");
+    assert_eq!(series(&w.env, "SOL", w.e).sample_count, 3);
+    ok(finalize(&mut w), "finalize");
+}
+
+#[test]
+fn record_sample_refused_when_paused() {
+    let mut w = world();
+    init_mint(&mut w.env, w.e, -20, Side::Long);
+    buy_ok(&mut w, -20, Side::Long, UNIT);
+    let ix = set_paused_ix(&w.env, true);
+    send_ok(&mut w.env, vec![ix], "pause");
+    // refused first, even before the expiry
+    set_now(&mut w.env, w.e - 1);
+    expect_code(sample(&mut w), UnwickedError::Paused);
+    set_now(&mut w.env, w.e);
+    push(&mut w, 157.0);
+    expect_code(sample(&mut w), UnwickedError::Paused);
+    let ix = set_paused_ix(&w.env, false);
+    send_ok(&mut w.env, vec![ix], "unpause");
+    for i in 0..3 {
+        sample_at(&mut w, i * SETTLE_MIN_SAMPLE_GAP_SECS, 157.0);
+    }
+    let ix = set_paused_ix(&w.env, true);
+    send_ok(&mut w.env, vec![ix], "pause again");
+    set_now(&mut w.env, w.e + 3 * SETTLE_MIN_SAMPLE_GAP_SECS);
+    push(&mut w, 158.0);
+    expect_code(sample(&mut w), UnwickedError::Paused);
+    // finalize and redeem don't stop
+    set_now(&mut w.env, w.e + SETTLE_WINDOW_SECS);
+    ok(finalize(&mut w), "finalize while paused");
+    let s = series(&w.env, "SOL", w.e);
+    assert_eq!(s.sample_count, 3);
+    let want = payoff(Side::Long, strike(&w, -20), s.settle_price, UNIT);
+    assert!(want > 0);
+    let usdc0 = token_amount(&w.env, &w.buyer.usdc);
+    ok(redeem(&mut w, -20, Side::Long, UNIT), "redeem while paused");
+    assert_eq!(token_amount(&w.env, &w.buyer.usdc), usdc0 + want);
 }
 
 #[test]
@@ -670,10 +822,9 @@ fn redeem_allowed_when_paused() {
     let mut w = world();
     init_mint(&mut w.env, w.e, -20, Side::Long);
     buy_ok(&mut w, -20, Side::Long, UNIT);
+    settle_at(&mut w, [156.0, 156.0, 156.0]);
     let ix = set_paused_ix(&w.env, true);
     send_ok(&mut w.env, vec![ix], "pause");
-    // settlement itself runs while paused too
-    settle_at(&mut w, [156.0, 156.0, 156.0]);
     let usdc0 = token_amount(&w.env, &w.buyer.usdc);
     let s = series(&w.env, "SOL", w.e);
     assert_eq!(s.status, STATUS_SETTLED);
@@ -769,9 +920,10 @@ fn late_sample_refused_once_enough() {
     for (i, p) in [158.0, 159.0, 160.0].into_iter().enumerate() {
         marks[i] = sample_at(&mut w, i as i64 * SETTLE_MIN_SAMPLE_GAP_SECS, p).0;
     }
-    // the window has closed: a fourth sample at a juicy print is refused
+    // the window has closed: a fourth sample at a juicy print is refused,
+    // even from the keeper
     set_now(&mut w.env, w.e + SETTLE_WINDOW_SECS);
-    w.env.ctx.move_market_price_usd("SOL", 175.0);
+    push(&mut w, 175.0);
     expect_code(sample(&mut w), UnwickedError::SampleTooSoon);
     set_now(&mut w.env, w.e + 10 * SETTLE_WINDOW_SECS);
     expect_code(sample(&mut w), UnwickedError::SampleTooSoon);
@@ -798,7 +950,7 @@ fn late_samples_allowed_until_three() {
     let late = SETTLE_WINDOW_SECS + 100;
     let gap = SETTLE_MIN_SAMPLE_GAP_SECS;
     let m1 = sample_at(&mut w, late, 154.0).0;
-    // the gap still applies after the window
+    // one bucket at a time after the window too, in its first 5 s
     set_now(&mut w.env, w.e + late + gap - 1);
     expect_code(sample(&mut w), UnwickedError::SampleTooSoon);
     let m2 = sample_at(&mut w, late + gap, 155.0).0;
