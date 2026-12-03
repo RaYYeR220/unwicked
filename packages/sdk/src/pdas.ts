@@ -1,6 +1,7 @@
 import { type Address, getAddressEncoder, getProgramDerivedAddress } from "@solana/kit";
 import {
   ASSOCIATED_TOKEN_PROGRAM,
+  EMBER_PROGRAM,
   TOKEN_PROGRAM,
   UNWICKED_PROGRAM_ID,
 } from "./constants.js";
@@ -70,3 +71,13 @@ export const phoenixTraderPda = (phoenixProgram: Address, authority: Address, su
 /** Phoenix multi-arena overflow account `index >= 1` of a group (`seed` = "global_trader_index" | "active_trader_buffer"). */
 export const phoenixArenaPda = (phoenixProgram: Address, seed: string, index: number) =>
   pda([utf8.encode(seed), le(index, 2, false)], phoenixProgram);
+
+/** Phoenix spline collection of a Phoenix market (the account `hedge` passes next to the orderbook). */
+export const phoenixSplinePda = (phoenixProgram: Address, phoenixMarket: Address) =>
+  pda([utf8.encode("spline"), new Uint8Array(addr.encode(phoenixMarket))], phoenixProgram);
+
+/** Ember state / vault PDAs: seeds `[phoenix program id, "state" | "vault"]` under the Ember program. */
+export const emberStatePda = (phoenixProgram: Address) =>
+  pda([new Uint8Array(addr.encode(phoenixProgram)), utf8.encode("state")], EMBER_PROGRAM);
+export const emberVaultPda = (phoenixProgram: Address) =>
+  pda([new Uint8Array(addr.encode(phoenixProgram)), utf8.encode("vault")], EMBER_PROGRAM);

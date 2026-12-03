@@ -66,8 +66,12 @@ export interface Config {
   marketCount: number;
   totalLiveSeries: number;
   bump: number;
+  /** Per market slot (same index as `markets`): its Phoenix market. Empty slots are the system program address. */
+  hedgeBooks: Address[];
+  /** Per market slot: its isolated Phoenix subaccount (0 = cross). */
+  hedgeSubs: number[];
 }
-export const CONFIG_SIZE = 8 + 32 * 4 + 1 + 8 * 4 + 2 + 32 * MAX_MARKETS + 1 + 2 + 1;
+export const CONFIG_SIZE = 8 + 32 * 4 + 1 + 8 * 4 + 2 + 32 * MAX_MARKETS + 1 + 2 + 1 + 32 * MAX_MARKETS + MAX_MARKETS;
 
 export function decodeConfig(data: Uint8Array): Config {
   check("Config", data, CONFIG_SIZE);
@@ -87,6 +91,8 @@ export function decodeConfig(data: Uint8Array): Config {
     marketCount: r.u8(),
     totalLiveSeries: r.u16(),
     bump: r.u8(),
+    hedgeBooks: Array.from({ length: MAX_MARKETS }, () => r.pubkey()),
+    hedgeSubs: Array.from({ length: MAX_MARKETS }, () => r.u8()),
   };
 }
 /** The registered markets, in Config order (the order refresh_nav expects). */
@@ -102,8 +108,13 @@ export interface Vault {
   stressLossUsdc: bigint;
   hedgerBump: number;
   bump: number;
+  /**
+   * Collateral asked back from Phoenix that did not arrive in the same transaction. Keeper bookkeeping only:
+   * a queued withdrawal stays in Phoenix equity (and NAV) until Phoenix pays it out.
+   */
+  pendingPhoenixWithdrawUsdc: bigint;
 }
-export const VAULT_SIZE = 8 + 32 * 2 + 8 * 5 + 2;
+export const VAULT_SIZE = 8 + 32 * 2 + 8 * 5 + 2 + 8;
 
 export function decodeVault(data: Uint8Array): Vault {
   check("Vault", data, VAULT_SIZE);
@@ -118,6 +129,7 @@ export function decodeVault(data: Uint8Array): Vault {
     stressLossUsdc: r.u64(),
     hedgerBump: r.u8(),
     bump: r.u8(),
+    pendingPhoenixWithdrawUsdc: r.u64(),
   };
 }
 
@@ -149,9 +161,11 @@ export interface Market {
   /** All 4 slots as stored; empty slots are the system program address. */
   liveSeries: Address[];
   bump: number;
+  /** Slot of the last order `hedge` placed: one hedge order per market per slot. */
+  lastOrderSlot: bigint;
 }
 export const MARKET_SIZE =
-  8 + 16 + 32 + 4 + 8 + 1 + 1 + 8 + 8 + 2 + 8 + 8 + 1 + 2 + 2 + 8 + 8 + 24 + 8 + 8 + 2 + 2 + 8 + 8 + 32 * MAX_LIVE_SERIES + 1;
+  8 + 16 + 32 + 4 + 8 + 1 + 1 + 8 + 8 + 2 + 8 + 8 + 1 + 2 + 2 + 8 + 8 + 24 + 8 + 8 + 2 + 2 + 8 + 8 + 32 * MAX_LIVE_SERIES + 1 + 8;
 
 export function decodeMarket(data: Uint8Array): Market {
   check("Market", data, MARKET_SIZE);
@@ -182,6 +196,7 @@ export function decodeMarket(data: Uint8Array): Market {
     paramsTs: r.i64(),
     liveSeries: Array.from({ length: MAX_LIVE_SERIES }, () => r.pubkey()),
     bump: r.u8(),
+    lastOrderSlot: r.u64(),
   };
 }
 export const liveSeriesOf = (m: Market): Address[] => nonEmpty(m.liveSeries);
@@ -222,8 +237,12 @@ export interface Series {
   settlePrice: bigint;
   spacingBps: number;
   bump: number;
+  /** Settlement bucket of the last sample: `(ts - expiry) / 20`. */
+  lastSampleBucket: bigint;
+  /** Phoenix mark slot of the last sample; each sample needs a newer print. */
+  lastSampleMarkSlot: bigint;
 }
-export const SERIES_SIZE = 8 + 502;
+export const SERIES_SIZE = 8 + 518;
 
 export function decodeSeries(data: Uint8Array): Series {
   check("Series", data, SERIES_SIZE);
@@ -255,6 +274,8 @@ export function decodeSeries(data: Uint8Array): Series {
     settlePrice: r.u128(),
     spacingBps: r.u16(),
     bump: r.u8(),
+    lastSampleBucket: r.u64(),
+    lastSampleMarkSlot: r.u64(),
   };
 }
 export function seriesLabel(s: Series): string {

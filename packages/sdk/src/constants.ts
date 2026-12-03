@@ -23,8 +23,22 @@ export const PHOENIX_BETA = {
   hawkeyeProgram: address("RiSeVw3ZjNfsaXPRb4mgaqYaEEt41pNNJoDvVh7pgQj"),
 } as const;
 
+/** Ember: the 1:1 USDC <-> Phoenix collateral wrap (its state and vault PDAs derive from the Phoenix program id). */
+export const EMBER_PROGRAM = address("EMBERpYNE6ehWmXymZZS2skiFmCa9V5dp14e1iduM5qy");
+
 export const MAX_MARKETS = 12;
 export const MAX_LIVE_SERIES = 4;
 export const SECONDS_PER_YEAR = 31_536_000;
 /** Risk params older than this (seconds) block sales and double the close spread. */
 export const PARAMS_STALE_SECS = 10_800;
+
+/** Settlement sampling (programs/unwicked/src/constants.rs). */
+export const SETTLE_WINDOW_SECS = 300;
+export const SETTLE_MIN_SAMPLES = 3;
+/** Bucket length: `(now - expiry) / 20`, one sample per bucket. */
+export const SETTLE_MIN_SAMPLE_GAP_SECS = 20;
+/** A sample is accepted only in the first seconds of its bucket. */
+export const SETTLE_SAMPLE_ACCEPT_SECS = 5;
+export const STATUS_OPEN = 0;
+export const STATUS_SETTLING = 1;
+export const STATUS_SETTLED = 2;

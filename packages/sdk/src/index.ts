@@ -4,4 +4,6 @@ export * from "./pdas.js";
 export * from "./accounts.js";
 export * from "./errors.js";
 export * from "./quote.js";
+export * from "./settle.js";
+export * from "./events.js";
 export * from "./tx.js";

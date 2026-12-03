@@ -41,6 +41,7 @@ export function makeMarket(over: Partial<Market> = {}): Market {
     paramsTs: 1_000_000n,
     liveSeries: [ZERO, ZERO, ZERO, ZERO],
     bump: 255,
+    lastOrderSlot: 0n,
     ...over,
   };
 }
@@ -74,6 +75,8 @@ export function makeSeries(over: Partial<Series> = {}, used: { idx: number; long
     settlePrice: 0n,
     spacingBps: 50,
     bump: 254,
+    lastSampleBucket: 0n,
+    lastSampleMarkSlot: 0n,
     ...over,
   };
 }
@@ -85,13 +88,14 @@ export function makeConfig(over: Partial<Config> = {}): Config {
     admin: addr(10), riskAuthority: addr(11), keeper: addr(12), usdcMint: addr(13), paused: false,
     markFreshSlots: 50n, cacheFreshSlots: 150n, navFreshSlots: 150n, paramsStaleSecs: 10_800n, stressCapBps: 3000,
     markets: [addr(2), ...Array.from({ length: 11 }, () => ZERO)], marketCount: 1, totalLiveSeries: 1, bump: 255,
+    hedgeBooks: Array.from({ length: 12 }, () => ZERO), hedgeSubs: Array.from({ length: 12 }, () => 0),
     ...over,
   };
 }
 export function makeVault(over: Partial<Vault> = {}): Vault {
   return {
     usdc: addr(20), shareMint: addr(21), navUsdc: 0n, navSlot: 0n, navMinCacheSlot: 0n, pendingPayouts: 0n,
-    stressLossUsdc: 0n, hedgerBump: 255, bump: 255, ...over,
+    stressLossUsdc: 0n, hedgerBump: 255, bump: 255, pendingPhoenixWithdrawUsdc: 0n, ...over,
   };
 }
 

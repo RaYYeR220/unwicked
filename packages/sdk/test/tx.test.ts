@@ -13,6 +13,7 @@ const hex = (u: ArrayLike<number>) => Buffer.from(u).toString("hex");
 const phoenix = {
   program: PHOENIX_PROD.program, hawkeyeProgram: PHOENIX_PROD.hawkeyeProgram, globalConfig: PHOENIX_PROD.globalConfig,
   perpAssetMap: addr(40), collateralMint: addr(41), traderTail: [addr(42), addr(43), addr(44), addr(45)],
+  logAuthority: PHOENIX_PROD.logAuthority, globalVault: addr(46), withdrawQueue: addr(47),
 };
 const marketA = makeMarket({ liveSeries: [addr(50), addr(51), ZERO, ZERO], isolatedSub: 0 });
 const marketB = makeMarket({ liveSeries: [addr(52), ZERO, ZERO, ZERO], isolatedSub: 3 });
@@ -151,10 +152,11 @@ describe("phoenix parsing", () => {
   it("reads the pinned offsets", () => {
     const d = new Uint8Array(1120);
     const put = (o: number, n: number) => d.set(Array.from({ length: 32 }, (_, i) => (i === 0 ? n : 1)), o);
-    put(296, 1); put(360, 2); put(392, 3); put(424, 4);
+    put(296, 1); put(360, 2); put(392, 3); put(424, 4); put(328, 5); put(472, 6);
     const p = parsePhoenixGlobalConfig(d);
     expect(p.collateralMint).not.toBe(p.perpAssetMap);
     expect(p.gtiHeader).not.toBe(p.atbHeader);
+    expect(new Set([p.collateralMint, p.perpAssetMap, p.gtiHeader, p.atbHeader, p.globalVault, p.withdrawQueue]).size).toBe(6);
     const h = new Uint8Array(80);
     new DataView(h.buffer).setUint16(52, 3, true);
     expect(phoenixArenaCount(h)).toBe(3);

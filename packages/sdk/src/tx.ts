@@ -10,10 +10,9 @@
  * the table, `buildLookupTableIxs` creates and fills it, and
  * `withLookupTable` compresses a message against it.
  *
- * Extension points for later instructions (hedge, sync_hedge, collateral
- * moves, record_sample, finalize_settlement, redeem, roll): add the builder
- * next to `closeIx` using `encodeIx(name, args)` and `ixOf(...)`, and reuse
- * `Protocol` / `PhoenixContext` for the shared accounts.
+ * Hedge, collateral, settlement and redeem builders (part B) live in the
+ * second half of this file; `hedgeIx` and `syncHedgeIx` need the Phoenix
+ * trader tail from `fetchPhoenixContext`.
  */
 import {
   AccountRole,
@@ -39,11 +38,12 @@ import {
   type Blockhash,
   type GetMultipleAccountsApi,
 } from "@solana/kit";
-import { type Config, type Market, type Vault, liveSeriesOf, registeredMarkets } from "./accounts.js";
+import { type Config, type Market, type Series, type Vault, liveSeriesOf, registeredMarkets } from "./accounts.js";
 import {
   ADDRESS_LOOKUP_TABLE_PROGRAM,
   ASSOCIATED_TOKEN_PROGRAM,
   COMPUTE_BUDGET_PROGRAM,
+  EMBER_PROGRAM,
   PHOENIX_PROD,
   SYSTEM_PROGRAM,
   TOKEN_2022_PROGRAM,
@@ -53,12 +53,16 @@ import {
 import idl from "./idl/unwicked.json" with { type: "json" };
 import type { Side } from "./math/bs.js";
 import { UnwickedError } from "./math/errors.js";
-import type { BuyQuote } from "./quote.js";
+import { type BuyQuote, type CloseQuote, maxCostWithSlippage, minProceedsWithSlippage } from "./quote.js";
+import { settlementState } from "./settle.js";
 import {
   associatedTokenPda,
   configPda,
+  emberStatePda,
+  emberVaultPda,
   hedgerPda,
   phoenixArenaPda,
+  phoenixSplinePda,
   phoenixTraderPda,
   positionMintPda,
   shareMintPda,
@@ -152,7 +156,11 @@ export interface PhoenixAddresses {
 export interface PhoenixContext extends PhoenixAddresses {
   program: Address;
   hawkeyeProgram: Address;
+  logAuthority: Address;
   collateralMint: Address;
+  /** Phoenix's global collateral vault and withdraw queue (from its global config). */
+  globalVault: Address;
+  withdrawQueue: Address;
   /** Global trader index group (header + overflow arenas) then active trader buffer group, in that order. */
   traderTail: Address[];
 }
@@ -169,6 +177,8 @@ export interface Protocol {
 // ------------------------------------------------------- Phoenix lookups
 
 const GC_COLLATERAL_MINT = 296;
+const GC_GLOBAL_VAULT = 328;
+const GC_WITHDRAW_QUEUE = 472;
 const GC_PERP_ASSET_MAP = 360;
 const GC_GTI_HEADER = 392;
 const GC_ATB_HEADER = 424;
@@ -182,6 +192,8 @@ export function parsePhoenixGlobalConfig(d: ReadonlyUint8Array) {
   const at = (o: number) => addrDec.decode(d.slice(o, o + 32));
   return {
     collateralMint: at(GC_COLLATERAL_MINT),
+    globalVault: at(GC_GLOBAL_VAULT),
+    withdrawQueue: at(GC_WITHDRAW_QUEUE),
     perpAssetMap: at(GC_PERP_ASSET_MAP),
     gtiHeader: at(GC_GTI_HEADER),
     atbHeader: at(GC_ATB_HEADER),
@@ -202,7 +214,7 @@ async function arenaGroup(program: Address, header: Address, n: number, seed: st
 /** Read Phoenix's global config and trader-arena headers from the cluster. */
 export async function fetchPhoenixContext(
   rpc: Rpc<GetAccountInfoApi & GetMultipleAccountsApi>,
-  keys: { program: Address; globalConfig: Address; hawkeyeProgram: Address } = PHOENIX_PROD,
+  keys: { program: Address; globalConfig: Address; hawkeyeProgram: Address; logAuthority: Address } = PHOENIX_PROD,
 ): Promise<PhoenixContext> {
   const gc = await fetchEncodedAccount(rpc, keys.globalConfig);
   if (!gc.exists) throw new Error("Phoenix global config account not found");
@@ -216,9 +228,12 @@ export async function fetchPhoenixContext(
   return {
     program: keys.program,
     hawkeyeProgram: keys.hawkeyeProgram,
+    logAuthority: keys.logAuthority,
     globalConfig: keys.globalConfig,
     perpAssetMap: p.perpAssetMap,
     collateralMint: p.collateralMint,
+    globalVault: p.globalVault,
+    withdrawQueue: p.withdrawQueue,
     traderTail: tail,
   };
 }
@@ -496,6 +511,339 @@ export async function withdrawTx(p: WithdrawParams): Promise<Instruction[]> {
     ...(await refreshNavPrefix(p.protocol)),
     withdraw,
   ];
+}
+
+// ------------------------------------------------------------ hedge (part B)
+
+const HEDGE_CU = 1_000_000;
+const COLLATERAL_CU = 1_400_000;
+const SETTLE_CU = 400_000;
+
+const marketEntry = (p: Protocol, market: Address): Market => {
+  const m = p.markets.find((x) => x.address === market);
+  if (!m) throw new Error(`market ${market} is not registered in this protocol snapshot`);
+  return m.market;
+};
+
+/**
+ * `hedge` for one market (permissionless). Remaining accounts: Phoenix's global trader index group then
+ * active trader buffer group (writable), then every live series of the market in `live_series` slot order,
+ * nothing else. The program refuses a second order for the market in the same slot with
+ * `HedgeBandNotExceeded`, so send at most one `hedge` per market per slot.
+ */
+export async function hedgeIx(p: Protocol, market: Address): Promise<Instruction> {
+  const m = marketEntry(p, market);
+  const ph = p.phoenix;
+  const [config] = await configPda();
+  const [vault] = await vaultPda();
+  const [hedger] = await hedgerPda();
+  const [trader] = await phoenixTraderPda(ph.program, hedger, m.isolatedSub);
+  const [spline] = await phoenixSplinePda(ph.program, m.phoenixMarket);
+  return ixOf(
+    UNWICKED_PROGRAM_ID,
+    [
+      ro(config), ro(vault), rw(market), ro(hedger), rw(trader), rw(ph.perpAssetMap), rw(m.phoenixMarket), rw(spline),
+      rw(ph.globalConfig), ro(ph.logAuthority), ro(ph.program), ro(ph.hawkeyeProgram),
+      ...ph.traderTail.map(rw),
+      ...liveSeriesOf(m).map(ro),
+    ],
+    encodeIx("hedge"),
+  );
+}
+
+/** compute budget + hedge. */
+export async function hedgeTx(p: Protocol, market: Address, computeUnits = HEDGE_CU): Promise<Instruction[]> {
+  return [setComputeUnitLimitIx(computeUnits), await hedgeIx(p, market)];
+}
+
+/**
+ * `sync_hedge` for one market (permissionless): re-reads the hedger's Phoenix position into
+ * `Market.hedge_base_lots`. `refresh_nav` trusts that field, so run it on a schedule.
+ * Remaining accounts: the two Phoenix trader groups.
+ */
+export async function syncHedgeIx(p: Protocol, market: Address): Promise<Instruction> {
+  const m = marketEntry(p, market);
+  const ph = p.phoenix;
+  const [vault] = await vaultPda();
+  const [hedger] = await hedgerPda();
+  const [trader] = await phoenixTraderPda(ph.program, hedger, m.isolatedSub);
+  return ixOf(
+    UNWICKED_PROGRAM_ID,
+    [ro(vault), rw(market), ro(trader), ro(ph.perpAssetMap), ro(ph.globalConfig), ro(ph.program), ro(ph.hawkeyeProgram), ...ph.traderTail.map(ro)],
+    encodeIx("sync_hedge"),
+  );
+}
+
+export async function syncHedgeTx(p: Protocol, market: Address, computeUnits = HEDGE_CU): Promise<Instruction[]> {
+  return [setComputeUnitLimitIx(computeUnits), await syncHedgeIx(p, market)];
+}
+
+// ------------------------------------------------------ collateral (part B)
+
+export interface MoveCollateralParams {
+  /** The keeper or the admin; pays the rent of a new isolated subaccount. */
+  signer: Signerish;
+  protocol: Protocol;
+  /** micro-USDC. */
+  amount: bigint;
+  /** true: vault-usdc -> Phoenix; false: Phoenix -> vault-usdc (Phoenix may queue it). */
+  toPhoenix: boolean;
+  /** 0 = the cross account, else the isolated subaccount of a registered market. */
+  sub: number;
+  computeUnits?: number;
+}
+
+/**
+ * `move_collateral(amount, to_phoenix, sub)`. Remaining accounts: the two Phoenix trader groups
+ * (writable), then for `sub != 0` the hedger's trader account of `sub` and a market whose
+ * `isolated_sub` is `sub`.
+ */
+export async function moveCollateralIx(p: MoveCollateralParams): Promise<Instruction> {
+  const ph = p.protocol.phoenix;
+  const [config] = await configPda();
+  const [vault] = await vaultPda();
+  const [vaultUsdc] = await vaultUsdcPda();
+  const [hedger] = await hedgerPda();
+  const [trader] = await phoenixTraderPda(ph.program, hedger, 0);
+  const [hedgerUsdc] = await associatedTokenPda(hedger, p.protocol.config.usdcMint);
+  const [hedgerCollateral] = await associatedTokenPda(hedger, ph.collateralMint);
+  const [emberState] = await emberStatePda(ph.program);
+  const [emberVault] = await emberVaultPda(ph.program);
+  const tail: Meta[] = ph.traderTail.map(rw);
+  if (p.sub !== 0) {
+    const m = p.protocol.markets.find((x) => x.market.isolatedSub === p.sub);
+    if (!m) throw new Error(`no registered market uses isolated subaccount ${p.sub}`);
+    const [subTrader] = await phoenixTraderPda(ph.program, hedger, p.sub);
+    tail.push(rw(subTrader), ro(m.address));
+  }
+  return ixOf(
+    UNWICKED_PROGRAM_ID,
+    [
+      signer(p.signer, true), ro(config), rw(vault), rw(vaultUsdc), ro(hedger), rw(trader), rw(hedgerUsdc), rw(hedgerCollateral),
+      ro(p.protocol.config.usdcMint), rw(ph.collateralMint), ro(emberState), rw(emberVault), rw(ph.globalVault), rw(ph.globalConfig),
+      ro(ph.logAuthority), rw(ph.perpAssetMap), rw(ph.withdrawQueue), ro(ph.program), ro(EMBER_PROGRAM), ro(TOKEN_PROGRAM), ro(SYSTEM_PROGRAM),
+      ...tail,
+    ],
+    encodeIx("move_collateral", [{ t: "u64", v: p.amount }, { t: "bool", v: p.toPhoenix }, { t: "u8", v: p.sub }]),
+  );
+}
+
+export async function moveCollateralTx(p: MoveCollateralParams): Promise<Instruction[]> {
+  return [setComputeUnitLimitIx(p.computeUnits ?? COLLATERAL_CU), await moveCollateralIx(p)];
+}
+
+/**
+ * `sweep_collateral` (permissionless): unwraps Phoenix collateral the hedger's collateral account holds
+ * (a queued withdrawal Phoenix paid out later) and sends every USDC the hedger holds to vault-usdc.
+ */
+export async function sweepCollateralIx(protocol: Protocol): Promise<Instruction> {
+  const ph = protocol.phoenix;
+  const [config] = await configPda();
+  const [vault] = await vaultPda();
+  const [vaultUsdc] = await vaultUsdcPda();
+  const [hedger] = await hedgerPda();
+  const [hedgerUsdc] = await associatedTokenPda(hedger, protocol.config.usdcMint);
+  const [hedgerCollateral] = await associatedTokenPda(hedger, ph.collateralMint);
+  const [emberState] = await emberStatePda(ph.program);
+  const [emberVault] = await emberVaultPda(ph.program);
+  return ixOf(
+    UNWICKED_PROGRAM_ID,
+    [
+      ro(config), rw(vault), rw(vaultUsdc), ro(hedger), rw(hedgerUsdc), rw(hedgerCollateral), ro(protocol.config.usdcMint),
+      rw(ph.collateralMint), ro(emberState), rw(emberVault), ro(ph.globalConfig), ro(ph.withdrawQueue), ro(EMBER_PROGRAM), ro(TOKEN_PROGRAM),
+    ],
+    encodeIx("sweep_collateral"),
+  );
+}
+
+export async function sweepCollateralTx(protocol: Protocol, computeUnits = COLLATERAL_CU): Promise<Instruction[]> {
+  return [setComputeUnitLimitIx(computeUnits), await sweepCollateralIx(protocol)];
+}
+
+/** Addresses of the hedger PDA and its two token accounts (USDC and Phoenix collateral), e.g. to read balances. */
+export async function hedgerTokenAccounts(protocol: Protocol): Promise<{ hedger: Address; usdc: Address; collateral: Address }> {
+  const [hedger] = await hedgerPda();
+  const [usdc] = await associatedTokenPda(hedger, protocol.config.usdcMint);
+  const [collateral] = await associatedTokenPda(hedger, protocol.phoenix.collateralMint);
+  return { hedger, usdc, collateral };
+}
+
+// ------------------------------------------------------ settlement (part B)
+
+export interface RecordSampleParams {
+  /** Any signer inside the 300 s window (usually the fee payer); only the keeper or admin after it. */
+  sampler: Signerish;
+  market: Address;
+  series: Address;
+  phoenix: PhoenixAddresses;
+}
+
+/**
+ * `record_sample`. The program accepts a sample only in the first 5 s of each 20 s bucket after expiry, one
+ * per bucket, with a strictly newer Phoenix mark slot; `settlementState` gives the timing.
+ */
+export async function recordSampleIx(p: RecordSampleParams): Promise<Instruction> {
+  const [config] = await configPda();
+  return ixOf(
+    UNWICKED_PROGRAM_ID,
+    [signer(p.sampler), ro(config), ro(p.market), rw(p.series), ro(p.phoenix.perpAssetMap), ro(p.phoenix.globalConfig)],
+    encodeIx("record_sample"),
+  );
+}
+
+export async function recordSampleTx(p: RecordSampleParams, computeUnits = SETTLE_CU): Promise<Instruction[]> {
+  return [setComputeUnitLimitIx(computeUnits), await recordSampleIx(p)];
+}
+
+/** `finalize_settlement` (permissionless): needs `expiry + 300 s` and at least 3 samples. */
+export async function finalizeSettlementIx(p: { market: Address; series: Address }): Promise<Instruction> {
+  const [config] = await configPda();
+  const [vault] = await vaultPda();
+  return ixOf(
+    UNWICKED_PROGRAM_ID,
+    [rw(config), rw(vault), rw(p.market), rw(p.series)],
+    encodeIx("finalize_settlement"),
+  );
+}
+
+export async function finalizeSettlementTx(p: { market: Address; series: Address }, computeUnits = SETTLE_CU): Promise<Instruction[]> {
+  return [setComputeUnitLimitIx(computeUnits), await finalizeSettlementIx(p)];
+}
+
+// ---------------------------------------------------------------- redeem
+
+export interface RedeemParams {
+  holder: Signerish;
+  series: Address;
+  strikeIdx: number;
+  side: Side;
+  qty: bigint;
+  usdcMint: Address;
+  /** Defaults to the holder's USDC associated token account. */
+  holderUsdc?: Address;
+  /** Prepend an idempotent create of `holderUsdc` (redeemTx; default true when it is the default ATA). */
+  createUsdcAta?: boolean;
+  computeUnits?: number;
+}
+
+/** `redeem(strike_idx, side, qty)` on a settled series. Works while the protocol is paused. */
+export async function redeemIx(p: RedeemParams): Promise<Instruction> {
+  const holder = addressOf(p.holder);
+  const [config] = await configPda();
+  const [vault] = await vaultPda();
+  const [vaultUsdc] = await vaultUsdcPda();
+  const [mint] = await positionMintPda(p.series, p.strikeIdx, p.side);
+  const [holderPosition] = await associatedTokenPda(holder, mint, TOKEN_2022_PROGRAM);
+  const holderUsdc = p.holderUsdc ?? (await associatedTokenPda(holder, p.usdcMint))[0];
+  return ixOf(
+    UNWICKED_PROGRAM_ID,
+    [
+      signer(p.holder), ro(config), rw(vault), rw(vaultUsdc), rw(p.series), rw(mint), rw(holderPosition), rw(holderUsdc),
+      ro(TOKEN_PROGRAM), ro(TOKEN_2022_PROGRAM),
+    ],
+    encodeIx("redeem", [{ t: "i16", v: p.strikeIdx }, { t: "u8", v: p.side }, { t: "u64", v: p.qty }]),
+  );
+}
+
+/** Compute budget + (optional) USDC account creation + redeem. */
+export async function redeemTx(p: RedeemParams): Promise<Instruction[]> {
+  const ixs: Instruction[] = [setComputeUnitLimitIx(p.computeUnits ?? TRADE_CU)];
+  const holder = addressOf(p.holder);
+  if (!p.holderUsdc && p.createUsdcAta !== false) {
+    const [ata] = await associatedTokenPda(holder, p.usdcMint);
+    ixs.push(createAtaIdempotentIx(p.holder, ata, holder, p.usdcMint));
+  }
+  ixs.push(await redeemIx(p));
+  return ixs;
+}
+
+// ------------------------------------------------------------------ roll
+
+const ROLL_CU = 1_000_000;
+
+export interface RollParams {
+  /** Holder of the old position and buyer of the new one (also the fee payer). */
+  owner: Signerish;
+  usdcMint: Address;
+  phoenix: PhoenixAddresses;
+  /** The position being exited. */
+  exit: {
+    market: Address;
+    series: Address;
+    /** The old series as last read: decides close (open) or redeem (settled). */
+    seriesState: Series;
+    strikeIdx: number;
+    side: Side;
+    qty: bigint;
+    /** Unix seconds; defaults to the wall clock. */
+    now?: number | bigint;
+    /** `quoteClose` of this exit. Required while the series is open (it sets the slippage floor). */
+    closeQuote?: CloseQuote;
+    /** Close slippage tolerance in bps (default 100). */
+    slippageBps?: number;
+  };
+  /** The position being opened. */
+  buy: {
+    market: Address;
+    series: Address;
+    side: Side;
+    /** `quoteBuy` of the new position; it fixes strike, qty and the cost ceiling. */
+    quote: BuyQuote;
+    slippageBps?: number;
+    /** Same meaning as `BuyParams.positionMintExists`. */
+    positionMintExists?: boolean;
+    allowBelowMinimum?: boolean;
+  };
+  computeUnits?: number;
+}
+
+/**
+ * Close (series open) or redeem (series settled) the old position and buy the new one in ONE transaction:
+ * the exit's USDC lands in the owner's USDC account before `buy` takes the premium out of it, so the
+ * proceeds can fund the new position. A series that has expired but is not settled yet can do neither and is
+ * refused here (wait for `finalize_settlement`).
+ */
+export async function rollTx(p: RollParams): Promise<Instruction[]> {
+  const { exit, buy } = p;
+  const now = exit.now ?? Math.floor(Date.now() / 1000);
+  const owner = addressOf(p.owner);
+  const state = settlementState(exit.seriesState, now);
+  if (state.kind === "settling") throw new UnwickedError("SettlementNotReady", "the old series has expired but is not settled yet");
+  if (buy.quote.belowMinimum && !buy.allowBelowMinimum) {
+    throw new UnwickedError("BelowMinNotional", "quote is below the minimum size; the program would refuse it");
+  }
+  const [ownerUsdc] = await associatedTokenPda(owner, p.usdcMint);
+  const ixs: Instruction[] = [
+    setComputeUnitLimitIx(p.computeUnits ?? ROLL_CU),
+    createAtaIdempotentIx(p.owner, ownerUsdc, owner, p.usdcMint),
+  ];
+  if (state.kind === "open") {
+    if (!exit.closeQuote) throw new Error("rollTx: the old series is open, pass exit.closeQuote (quoteClose)");
+    ixs.push(
+      await closeIx({
+        holder: p.owner, market: exit.market, series: exit.series, strikeIdx: exit.strikeIdx, side: exit.side, qty: exit.qty,
+        minProceedsUsdc: minProceedsWithSlippage(exit.closeQuote.proceedsUsdc, exit.slippageBps ?? 100),
+        usdcMint: p.usdcMint, phoenix: p.phoenix, holderUsdc: ownerUsdc,
+      }),
+    );
+  } else {
+    ixs.push(
+      await redeemIx({
+        holder: p.owner, series: exit.series, strikeIdx: exit.strikeIdx, side: exit.side, qty: exit.qty,
+        usdcMint: p.usdcMint, holderUsdc: ownerUsdc,
+      }),
+    );
+  }
+  if (!buy.positionMintExists) {
+    ixs.push(await initPositionMintIx({ payer: p.owner, market: buy.market, series: buy.series, strikeIdx: buy.quote.strikeIdx, side: buy.side }));
+  }
+  ixs.push(
+    await buyIx({
+      buyer: p.owner, market: buy.market, series: buy.series, strikeIdx: buy.quote.strikeIdx, side: buy.side, qty: buy.quote.qty,
+      maxCostUsdc: maxCostWithSlippage(buy.quote.costUsdc, buy.slippageBps ?? 100), usdcMint: p.usdcMint, phoenix: p.phoenix, buyerUsdc: ownerUsdc,
+    }),
+  );
+  return ixs;
 }
 
 // ------------------------------------------------- messages, lookup tables

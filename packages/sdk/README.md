@@ -72,6 +72,32 @@ table: `lookupTableAddresses(protocol)` gives the contents,
 message. `fetchPhoenixContext(rpc)` reads Phoenix's trader-index accounts that
 `refresh_nav` needs.
 
+## Hedge, collateral, settlement, redeem, roll
+
+Builders for the rest of the program (all return Kit instructions):
+
+- `hedgeIx(protocol, market)` / `syncHedgeIx`: permissionless. `hedge` passes Phoenix's two trader groups
+  (writable) and then every live series of the market in `live_series` order; the program takes one hedge order
+  per market per slot (a second one in the same slot is `HedgeBandNotExceeded`).
+- `moveCollateralTx({ signer, protocol, amount, toPhoenix, sub })` (keeper or admin) and `sweepCollateralIx`
+  (permissionless). A withdrawal from Phoenix may be queued; the vault only counts it as
+  `pendingPhoenixWithdrawUsdc` (bookkeeping, NAV already counts it).
+- `recordSampleIx({ sampler, market, series, phoenix })`, `finalizeSettlementIx({ market, series })`.
+  `settlementState(series, now)` says whether a series is `open`, `settling` (bucket number, seconds into the
+  bucket, whether the 5 s accept window is open, whether the bucket is already sampled, window closed, can
+  finalize, next bucket time) or `settled`.
+- `redeemTx({ holder, series, strikeIdx, side, qty, usdcMint })` and `quoteRedeem({ series, strikeIdx, side, qty })`
+  (payout = `floor(qty * intrinsic at settle_price / 1e14)`).
+- `rollTx({ owner, usdcMint, phoenix, exit, buy })`: closes (series open, needs `exit.closeQuote`) or redeems
+  (series settled) the old position and buys the new one from `buy.quote` in one transaction. An expired,
+  unsettled old series is refused.
+- Events: `decodeTxEvents(logs)` returns every event the program emitted (Anchor discriminator + Borsh, driven by
+  the IDL); `decodeEvent`, `decodeEventLog`, `eventsNamed` for single events. 64-bit and wider integers are `bigint`.
+
+Not verified against a live cluster: Ember state/vault derivation, the compute-unit budgets (1.0M hedge, 1.4M
+collateral, 0.4M settlement), and the Phoenix account order for `hedge`/`move_collateral`, which follow the
+program's docs and IDL flags.
+
 ## Errors
 
 `describeTxError(err)` turns a failed transaction into a plain message;
