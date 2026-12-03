@@ -14,7 +14,7 @@
   color: var(--ink-2);
 }
 .host {
-  width: min(420px, 100%);
+  width: 100%;
   border: 1px solid var(--ink);
   border-radius: var(--radius-l);
 }
@@ -49,4 +49,106 @@
 .faint {
   color: var(--ink-3);
   font-size: var(--t-small);
+}
+.demoTag {
+  padding: 6px 10px;
+  border: 1px dashed var(--hairline-strong);
+  border-radius: var(--radius-s);
+  color: var(--ink-2);
+  font-size: var(--t-small);
+  width: fit-content;
+}
+.hostSpacer {
+  flex: 1;
+}
+.hostBody {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr);
+  gap: var(--s-4);
+}
+.plain,
+.slot {
+  display: grid;
+  align-content: start;
+  gap: var(--s-3);
+  min-height: 0;
+  padding: var(--s-3);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-s);
+  text-align: left;
+  place-content: initial;
+}
+.plain h2,
+.slot h2 {
+  font-size: var(--t-emph);
+  font-weight: var(--display-weight);
+}
+.plainRows {
+  display: grid;
+  gap: var(--s-2);
+}
+.plainRows div {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--s-3);
+  border-top: 1px solid var(--hairline);
+  padding-top: var(--s-2);
+}
+.plainRows dd {
+  text-align: right;
+}
+.frame {
+  width: 100%;
+  height: 780px;
+  border: 0;
+  background: transparent;
+}
+.hostFoot {
+  display: grid;
+  gap: var(--s-3);
+  padding: var(--s-4);
+  border-top: 1px solid var(--hairline);
+}
+.approve {
+  display: grid;
+  gap: var(--s-2);
+  padding: var(--s-3);
+  border: 1px solid var(--ink);
+  border-radius: var(--radius-s);
+}
+.approveBtns {
+  display: flex;
+  gap: var(--s-2);
+}
+.events h3 {
+  font-size: var(--t-small);
+  font-weight: 500;
+  color: var(--ink-2);
+}
+.events ol {
+  margin-top: var(--s-2);
+}
+.snippets {
+  display: grid;
+  gap: var(--s-3);
+}
+.snippets h2 {
+  font-size: var(--t-emph);
+  font-weight: var(--display-weight);
+}
+.snippets pre {
+  margin: 0;
+  padding: var(--s-4);
+  overflow-x: auto;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-s);
+  background: var(--ground-sunk);
+  font-family: var(--font-mono);
+  font-size: var(--t-small);
+  line-height: 1.5;
+}
+@media (max-width: 860px) {
+  .hostBody {
+    grid-template-columns: 1fr;
+  }
 }

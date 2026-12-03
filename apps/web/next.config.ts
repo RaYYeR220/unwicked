@@ -12,7 +12,7 @@ export default function config(phase: string): NextConfig {
     distDir: process.env.NEXT_DIST_DIR || ".next",
     reactStrictMode: true,
     poweredByHeader: false,
-    transpilePackages: ["@unwicked/sdk"],
+    transpilePackages: ["@unwicked/sdk", "@unwicked/widget"],
     // fixed at build time, so preview-only code is dropped from live bundles
     env: { NEXT_PUBLIC_FIXTURE: fixture ? "1" : "0" },
     // keep `next dev` from writing helper files into the source tree
