@@ -112,7 +112,7 @@ describe("add_market values", () => {
   const row = LAUNCH_MARKETS[0]!;
 
   it("builds values the program accepts", () => {
-    const v = buildAddMarketValues(row, btc, 111n);
+    const v = buildAddMarketValues(row, btc, 111n, 1);
     expect(validateAddMarket(v)).toEqual([]);
     expect(v).toMatchObject({
       symbol: "BTC",
@@ -129,7 +129,7 @@ describe("add_market values", () => {
   });
 
   it("mirrors the on-chain bounds", () => {
-    const base = buildAddMarketValues(row, btc, 111n);
+    const base = buildAddMarketValues(row, btc, 111n, 1);
     expect(validateAddMarket({ ...base, slippageBps: 101 }).join()).toMatch(/slippage/);
     expect(validateAddMarket({ ...base, maxLev: 51 }).join()).toMatch(/max leverage/);
     expect(validateAddMarket({ ...base, spreadBps: 5001 }).join()).toMatch(/spread/);
@@ -143,7 +143,7 @@ describe("add_market values", () => {
   it("every launch market builds a valid add_market against the snapshot", () => {
     for (const r of LAUNCH_MARKETS) {
       const p = saved.find((m) => m.symbol === r.symbol)!;
-      expect(validateAddMarket(buildAddMarketValues(r, p, 10n)), r.symbol).toEqual([]);
+      expect(validateAddMarket(buildAddMarketValues(r, p, 10n, 1)), r.symbol).toEqual([]);
     }
   });
 });

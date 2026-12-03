@@ -2,7 +2,7 @@
  * Pure evaluation of an on-chain read against the launch expectations: PASS / FAIL / SKIP per line.
  * `verify-onchain.ts` does the I/O; everything that decides a line is here and unit-tested.
  */
-import { liveSeriesOf, marketSymbol } from "@unwicked/sdk";
+import { PHOENIX_PROD, liveSeriesOf, marketSymbol } from "@unwicked/sdk";
 import { DEFAULTS, type LaunchMarket, type PhoenixMarketInfo } from "./markets.ts";
 import { capabilityNames, hasCapabilities } from "./phoenix.ts";
 import type { OnchainState } from "./state.ts";
@@ -33,6 +33,10 @@ export interface Expect {
   phoenix?: PhoenixMarketInfo[];
   txs?: TxCheck[];
   programId: string;
+  /** Recorded address lookup table (deployments/mainnet.json) and what the chain says about it. */
+  lookupTable?: { address?: string; exists: boolean; addressCount: number };
+  /** Slot of each launch market in Phoenix's on-chain PerpAssetMap: what Market.asset_index must be. */
+  mapSlots?: Record<string, number>;
 }
 
 const pass = (text: string): Line => ({ status: "PASS", text });
@@ -73,7 +77,7 @@ export function evaluate(s: OnchainState, e: Expect): Line[] {
         `executable hash ${p.hash} does not match the provided ${e.programHash}`,
       ),
     );
-  } else L.push(skip(`executable hash not compared (no --program-hash); on chain: ${p.hash ?? "unreadable"}`));
+  } else L.push(fail(`no executable hash recorded (deployments/mainnet.json executableHash or --program-hash); on chain: ${p.hash ?? "unreadable"}`));
 
   // ---- config
   const c = s.config;
@@ -82,10 +86,10 @@ export function evaluate(s: OnchainState, e: Expect): Line[] {
   } else {
     L.push(check(c.admin === e.deployer, "config admin is the deployer", `config admin is ${c.admin}, expected ${e.deployer}`));
     if (e.keeper) L.push(check(c.keeper === e.keeper, "config keeper matches", `config keeper is ${c.keeper}, expected ${e.keeper}`));
-    else L.push(skip(`config keeper not compared (no --keeper); on chain: ${c.keeper}`));
+    else L.push(fail(`no expected keeper recorded; on chain: ${c.keeper}`));
     if (e.riskAuthority)
       L.push(check(c.riskAuthority === e.riskAuthority, "config risk authority matches", `config risk authority is ${c.riskAuthority}, expected ${e.riskAuthority}`));
-    else L.push(skip(`config risk authority not compared (no --risk-authority); on chain: ${c.riskAuthority}`));
+    else L.push(fail(`no expected risk authority recorded; on chain: ${c.riskAuthority}`));
     L.push(check(!c.paused, "protocol is not paused", "protocol is PAUSED"));
     L.push(check(c.usdcMint === e.usdcMint, "config USDC mint is mainnet USDC", `config USDC mint is ${c.usdcMint}, expected ${e.usdcMint}`));
     L.push(
@@ -151,7 +155,9 @@ export function evaluate(s: OnchainState, e: Expect): Line[] {
       else {
         const pd: string[] = [];
         if (m.phoenixMarket !== ph.marketPubkey) pd.push(`market ${m.phoenixMarket} vs Phoenix ${ph.marketPubkey}`);
-        if (m.assetIndex !== ph.assetId) pd.push(`asset id ${m.assetIndex} vs ${ph.assetId}`);
+        const slot = e.mapSlots?.[row.symbol];
+        if (slot === undefined) pd.push("Phoenix PerpAssetMap slot unknown");
+        else if (m.assetIndex !== slot) pd.push(`asset index ${m.assetIndex} vs PerpAssetMap slot ${slot}`);
         if (m.tickSize !== ph.tickSize) pd.push(`tick ${m.tickSize} vs ${ph.tickSize}`);
         if (m.baseLotsDecimals !== ph.baseLotsDecimals) pd.push(`lot decimals ${m.baseLotsDecimals} vs ${ph.baseLotsDecimals}`);
         L.push(
@@ -206,6 +212,18 @@ export function evaluate(s: OnchainState, e: Expect): Line[] {
     );
   }
 
+  // ---- lookup table
+  if (!e.lookupTable?.address) L.push(fail("no lookup table address recorded"));
+  else
+    L.push(
+      check(
+        e.lookupTable.exists && e.lookupTable.addressCount > 0,
+        `lookup table ${e.lookupTable.address} exists with ${e.lookupTable.addressCount} addresses`,
+        `lookup table ${e.lookupTable.address} does not exist on this cluster`,
+      ),
+    );
+
+  if (!e.txs || e.txs.length === 0) L.push(fail("no transaction signatures recorded or given (init / smoke): nothing to check"));
   for (const t of e.txs ?? []) L.push(txLine(t));
   return L;
 }
@@ -223,6 +241,7 @@ function hedgerLines(s: OnchainState, preDeploy: boolean): Line[] {
     return [preDeploy ? skip(`${where} not registered yet (run register:hedger)`) : fail(`${where} does not exist: hedger is not registered on Phoenix`)];
   }
   const L: Line[] = [pass(`${where} exists`)];
+  L.push(check(t.account.owner === PHOENIX_PROD.program, "trader account is owned by the Phoenix program", `trader account is owned by ${t.account.owner}, not the Phoenix program`));
   const h = t.header;
   if (!h) return [...L, fail("trader account too short to parse")];
   L.push(check(h.authority === s.hedger, "trader authority is the hedger PDA", `trader authority is ${h.authority}`));

@@ -151,6 +151,12 @@ export async function addMarketIx(admin: TransactionSigner, v: AddMarketValues):
   return { market, ix: ixOf(UNWICKED_PROGRAM_ID, [sgn(admin, true), rw(config), rw(market), ro(SYSTEM_PROGRAM)], data) };
 }
 
+/** ComputeBudget SetComputeUnitPrice (micro-lamports per compute unit). */
+export function setComputeUnitPriceIx(microLamports: bigint): Instruction {
+  const data = new Writer().u8(3).u64(microLamports).done();
+  return ixOf(address("ComputeBudget111111111111111111111111111111"), [], data);
+}
+
 /** System Transfer. */
 export function systemTransferIx(from: TransactionSigner, to: Address, lamports: bigint): Instruction {
   const data = new Writer().u32(2).u64(lamports).done();

@@ -15,6 +15,7 @@ function emptyState(over: Partial<OnchainState> = {}): OnchainState {
     program: { deployed: true, upgradeAuthority: DEPLOYER },
     vaultUsdcBalance: 0n,
     shareSupply: 0n,
+    deployerShares: 0n,
     hedger: A("hedger"),
     derived: { vaultUsdc: A("vu"), shareMint: A("sm") },
     trader: { address: A("trader") },
@@ -85,7 +86,7 @@ describe("planSteps", () => {
   it("holds the seed deposit until the hedger can trade on Phoenix", () => {
     expect(status(planSteps(emptyState(), opts()), "seed_deposit")).toMatchObject({ status: "blocked" });
     expect(status(planSteps(emptyState({ trader: readyTrader }), opts()), "seed_deposit").status).toBe("todo");
-    expect(status(planSteps(emptyState({ trader: readyTrader, shareSupply: 5n }), opts()), "seed_deposit").status).toBe("done");
+    expect(status(planSteps(emptyState({ trader: readyTrader, deployerShares: 5n }), opts()), "seed_deposit").status).toBe("done");
     expect(status(planSteps(emptyState({ trader: readyTrader }), opts({ seedUsdc: 0n })), "seed_deposit").reason).toMatch(/--seed-usdc/);
   });
 
@@ -105,6 +106,7 @@ describe("planSteps", () => {
       config: {} as OnchainState["config"],
       vault: { hedgerBump: 255 } as OnchainState["vault"],
       shareSupply: 100_000_000n,
+      deployerShares: 100_000_000n,
       vaultUsdcBalance: 20_000_000n,
       trader: { ...readyTrader, header: { ...readyTrader.header, quoteLotCollateral: 60_000_000n } },
       isolated: [

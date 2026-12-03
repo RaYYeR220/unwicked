@@ -217,14 +217,15 @@ export interface AddMarketValues {
 
 const usd = (x: number): bigint => BigInt(Math.round(x * 1_000_000));
 
-export function buildAddMarketValues(r: LaunchMarket, p: PhoenixMarketInfo, lotsPerStep: bigint): AddMarketValues {
+/** `assetIndex` is the market's slot in Phoenix's on-chain PerpAssetMap (see perp-map.ts), NOT the REST assetId. */
+export function buildAddMarketValues(r: LaunchMarket, p: PhoenixMarketInfo, lotsPerStep: bigint, assetIndex: number): AddMarketValues {
   const cls = ASSET_CLASS[r.symbol];
   if (!cls) throw new Error(`no asset class for ${r.symbol}`);
   const skew = SKEW_PPM[cls];
   return {
     symbol: r.symbol,
     phoenixMarket: p.marketPubkey,
-    assetIndex: p.assetId,
+    assetIndex,
     tickSize: p.tickSize,
     baseLotsDecimals: p.baseLotsDecimals,
     isolatedSub: r.isolatedSub,

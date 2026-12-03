@@ -6,8 +6,9 @@
  *
  * Order: init_config, init_vault, init_hedger, seed deposit, move_collateral (cross), add_market x10,
  * move_collateral (isolated subaccounts), first set_risk_params per market, first daily + weekly series per market,
- * address lookup table, demo wallet. The seed deposit goes BEFORE add_market so refresh_nav (which deposit prepends)
- * does not need the isolated subaccounts to exist yet.
+ * address lookup table, demo wallet. The seed deposit goes before add_market: with no market registered the deposit's
+ * refresh_nav has nothing to price. (refresh_nav counts a not-yet-created isolated subaccount trader as 0, so the order
+ * is harmless either way; this one just keeps the first deposit trivial.)
  *
  * Flags (env in brackets):
  *   --rpc [RPC_URL]                      --deployer-keypair [DEPLOYER_KEYPAIR_PATH]
@@ -56,7 +57,7 @@ import { PacedHttp, OracleSource, decideRiskParams, realisedVolAnnualised } from
 import { planSeries } from "../services/keeper/src/scheduler.ts";
 import { createSeriesIx, extendLookupTableIx, setRiskParamsIx } from "../services/keeper/src/ix.ts";
 import { parseLookupTable } from "../services/keeper/src/alt.ts";
-import { fmtSol, fmtUsdc, has, parseArgs, solToLamports, str, usdcToMicro } from "./lib/args.ts";
+import { fmtSol, fmtUsdc, has, parseArgs, rpcHost, solToLamports, str, usdcToMicro } from "./lib/args.ts";
 import {
   type SolRpc,
   type Tables,
@@ -81,7 +82,9 @@ import {
   rentExempt,
 } from "./lib/constants.ts";
 import { estimateInitSol } from "./lib/funding.ts";
-import { addMarketIx, initConfigIx, initHedgerIx, initVaultIx, systemTransferIx, transferCheckedIx } from "./lib/ixs.ts";
+import { validateAuthorities } from "./lib/keys.ts";
+import { checkAgainstMap } from "./lib/perp-map.ts";
+import { addMarketIx, initConfigIx, initHedgerIx, initVaultIx, setComputeUnitPriceIx, systemTransferIx, transferCheckedIx } from "./lib/ixs.ts";
 import {
   DEFAULTS,
   LAUNCH_MARKETS,
@@ -109,6 +112,8 @@ const phoenixApi = (str(args, "phoenix-api", "PHOENIX_API_BASE", PHOENIX_API) ??
 const deployerPath = str(args, "deployer-keypair", "DEPLOYER_KEYPAIR_PATH", DEFAULT_DEPLOYER_KEYPAIR)!;
 const keeperPath = str(args, "keeper-keypair", "KEEPER_KEYPAIR_PATH", DEFAULT_KEEPER_KEYPAIR)!;
 const demoPath = str(args, "demo-keypair", "DEMO_KEYPAIR_PATH", DEFAULT_DEMO_KEYPAIR)!;
+const riskPath = str(args, "risk-authority-keypair", "RISK_AUTHORITY_KEYPAIR_PATH", join(dirname(DEFAULT_KEEPER_KEYPAIR), "risk-authority.json"))!;
+const priorityFee = BigInt(str(args, "priority-fee", "PRIORITY_FEE_MICRO_LAMPORTS", "5000")!);
 const keeperPub = str(args, "keeper", "KEEPER_PUBKEY");
 const riskPub = str(args, "risk-authority", "RISK_AUTHORITY_PUBKEY");
 const outDir = resolve(str(args, "out-dir") ?? join(here, "out"));
@@ -173,6 +178,9 @@ function protocolFrom(st: OnchainState, phoenix: Awaited<ReturnType<typeof fetch
 
 const record = (steps: StepRecord[], id: string) => steps.find((s) => s.id === id)!;
 
+/** Every init transaction carries a modest priority fee (--priority-fee micro-lamports per CU, default 5000; 0 = none). */
+const withPriority = (ixs: Instruction[]): Instruction[] => (priorityFee > 0n ? [setComputeUnitPriceIx(priorityFee), ...ixs] : ixs);
+
 // --------------------------------------------------------------------- main
 
 async function main() {
@@ -186,7 +194,7 @@ async function main() {
   if (deployer.address !== DEPLOYER) throw new Error(`deployer keypair is ${deployer.address}, expected ${DEPLOYER}`);
 
   out(`mode:       ${send ? "SEND" : "DRY RUN (nothing is sent, no account is created)"}`);
-  out(`rpc:        ${rpcUrl.replace(/(api[-_]?key|token)=[^&]+/gi, "$1=***")}`);
+  out(`rpc:        ${rpcHost(rpcUrl)}`);
   out(`program:    ${UNWICKED_PROGRAM_ID}`);
   out(`deployer:   ${DEPLOYER}`);
   out(`keeper:     ${keeperPub ?? "(unset: KEEPER_PUBKEY)"}`);
@@ -234,6 +242,15 @@ async function main() {
 
   // ---- lookup table
   const keeperAddr = keypairAddress(keeperPath);
+  const authorityProblems = validateAuthorities({
+    deployer: DEPLOYER,
+    keeper: keeperPub,
+    riskAuthority: riskPub,
+    keeperFileAddress: keeperAddr,
+    riskFileAddress: keypairAddress(riskPath),
+    keeperPath,
+    riskPath,
+  });
   let lutAddress: Address | undefined = (str(args, "lookup-table", "LOOKUP_TABLE_ADDRESS") as Address | undefined) ?? readLatest().lookupTable;
   let phoenixCtx: Awaited<ReturnType<typeof fetchPhoenixContext>> | undefined;
   const getPhoenixCtx = async () => (phoenixCtx ??= await fetchPhoenixContext(rpc as any, PHOENIX_PROD));
@@ -257,6 +274,7 @@ async function main() {
       rows: LAUNCH_MARKETS,
       keeper: keeperPub,
       riskAuthority: riskPub,
+      authorityProblems,
       deployer: DEPLOYER as string,
       seedUsdc,
       collateralUsdc,
@@ -311,6 +329,7 @@ async function main() {
     switch (kind) {
       case "init_config": {
         if (!keeperPub || !riskPub) return { skip: "KEEPER_PUBKEY and RISK_AUTHORITY_PUBKEY are required" };
+        if (authorityProblems.length) return { skip: `keeper / risk authority keys refused (they are permanent): ${authorityProblems.join("; ")}` };
         const ix = await initConfigIx(deployer, USDC_MINT, {
           riskAuthority: riskPub,
           keeper: keeperPub,
@@ -329,7 +348,7 @@ async function main() {
       case "seed_deposit": {
         if (!state.config || !state.vault) return { skip: "needs Config and Vault on chain" };
         const protocol = protocolFrom(state, await getPhoenixCtx());
-        const ixs = await depositTx({ user: deployer, protocol, usdcAmount: seedUsdc, minShares: 0n });
+        const ixs = await depositTx({ user: deployer, protocol, usdcAmount: seedUsdc, minShares: (seedUsdc * 99n) / 100n });
         return { txs: [{ label: `deposit ${fmtUsdc(seedUsdc)} USDC`, ixs }] };
       }
       case "move_collateral": {
@@ -345,11 +364,16 @@ async function main() {
         const ph = liveBySym.get(row.symbol);
         if (!ph) return { skip: `${row.symbol}: no Phoenix identity` };
         const lots = stepLots(row.maxStepNotionalUsd, await mark(row.symbol), ph.baseLotsDecimals);
-        const values = buildAddMarketValues(row, ph, lots);
+        const ctxPh = await getPhoenixCtx();
+        const mapAcc = await getAccount(rpc, ctxPh.perpAssetMap);
+        if (!mapAcc) return { skip: `${row.symbol}: Phoenix PerpAssetMap ${ctxPh.perpAssetMap} not found` };
+        const chk = checkAgainstMap(mapAcc.data, { symbol: row.symbol, marketPubkey: ph.marketPubkey, tickSize: ph.tickSize, baseLotsDecimals: ph.baseLotsDecimals, assetId: ph.assetId });
+        if (chk.problems.length || !chk.entry) return { skip: `REFUSED, market identity is immutable: ${chk.problems.join("; ")}` };
+        const values = buildAddMarketValues(row, ph, lots, chk.entry.slot);
         const bad = validateAddMarket(values);
         if (bad.length) return { skip: `${row.symbol}: ${bad.join("; ")}` };
         const { ix } = await addMarketIx(deployer, values);
-        return { txs: [{ label: `add_market ${row.symbol} (${values.maxLev}x, step ${lots} lots)`, ixs: [ix] }] };
+        return { txs: [{ label: `add_market ${row.symbol} (${values.maxLev}x, step ${lots} lots, PerpAssetMap slot ${values.assetIndex})`, ixs: [ix] }] };
       }
       case "set_risk": {
         const row = LAUNCH_MARKETS.find((r) => r.symbol === a)!;
@@ -471,7 +495,7 @@ async function main() {
         for (const ix of tx.ixs) out(`      ${describeIx(ix)}`);
         if (!simulated.done && p.status === "todo") {
           simulated.done = true;
-          const sim = await simulate(rpc, tx.ixs, DEPLOYER, tx.tables);
+          const sim = await simulate(rpc, withPriority(tx.ixs), DEPLOYER, tx.tables);
           out(`  simulation: ${sim.ok ? `OK (${sim.unitsConsumed ?? "?"} CU)` : `FAILED ${sim.err}`}`);
           for (const l of sim.logs.slice(-6)) out(`      ${l}`);
         }
@@ -535,7 +559,7 @@ async function main() {
     }
     try {
       for (const tx of built.txs) {
-        const r = await sendAndConfirm(rpc, tx.ixs, deployer, tx.tables);
+        const r = await sendAndConfirm(rpc, withPriority(tx.ixs), deployer, tx.tables);
         rec.signatures.push(r.signature);
         rec.links.push(explorerTx(r.signature));
         tx.after?.(r.signature);
@@ -554,11 +578,13 @@ async function main() {
 
   st = await readState();
   const file = writeOut(records, plan, startedAt, "deploy", await addressesOf(st));
+  const depFile = writeDeployments(st, records, lutAddress, failed);
   out("");
   out("Summary");
   for (const r of records) out(`  ${r.status.padEnd(8)} ${r.label}${r.signatures.length ? `  ${r.signatures.join(" ")}` : ""}`);
   out("");
   out(`Record: ${file}`);
+  out(`Launch facts: ${depFile}  (commit this file: pnpm verify:onchain reads it)`);
   if (lutAddress) out(`Lookup table: ${lutAddress}  (keeper env LOOKUP_TABLE_ADDRESS=${lutAddress})`);
   out(failed ? "Run stopped early; see above." : "Next: start the keeper, then `pnpm verify:onchain --deploy-file <record>`.");
   process.exitCode = failed ? 1 : 0;
@@ -604,6 +630,34 @@ async function addressesOf(st: OnchainState) {
   };
 }
 
+/** Tracked launch facts (deployments/mainnet.json): what verify:onchain checks the chain against. Written on --send only. */
+function writeDeployments(st: OnchainState, records: StepRecord[], lut: Address | undefined, failed: boolean): string {
+  const file = resolve(here, "..", "deployments", "mainnet.json");
+  let cur: Record<string, any> = {};
+  try {
+    cur = JSON.parse(readFileSync(file, "utf8"));
+  } catch {
+    /* first write */
+  }
+  const sigs = records.flatMap((r) => r.signatures);
+  const next = {
+    ...cur,
+    status: failed ? "init-partial" : "initialized",
+    programId: UNWICKED_PROGRAM_ID,
+    deployer: DEPLOYER,
+    hedger: st.hedger,
+    hedgerTrader: st.trader.address,
+    executableHash: st.program.hash ?? cur.executableHash ?? null,
+    config: { admin: st.config?.admin ?? cur.config?.admin ?? DEPLOYER, keeper: st.config?.keeper ?? keeperPub ?? null, riskAuthority: st.config?.riskAuthority ?? riskPub ?? null },
+    lookupTable: lut ?? cur.lookupTable ?? null,
+    signatures: { ...cur.signatures, init: [...new Set([...(cur.signatures?.init ?? []), ...sigs])] },
+    updatedAt: new Date().toISOString(),
+  };
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, JSON.stringify(next, null, 2) + "\n");
+  return file;
+}
+
 function writeOut(records: StepRecord[], plan: PlannedStep[], startedAt: string, prefix: string, addresses: unknown): string {
   mkdirSync(outDir, { recursive: true });
   const stamp = startedAt.replace(/[:.]/g, "-");
@@ -612,7 +666,7 @@ function writeOut(records: StepRecord[], plan: PlannedStep[], startedAt: string,
     startedAt,
     finishedAt: new Date().toISOString(),
     mode: send ? "send" : "dry-run",
-    rpc: rpcUrl.replace(/(api[-_]?key|token)=[^&]+/gi, "$1=***").replace(/\/\/[^/@]+@/, "//***@"),
+    rpc: rpcHost(rpcUrl),
     program: UNWICKED_PROGRAM_ID,
     deployer: DEPLOYER,
     addresses,

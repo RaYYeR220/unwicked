@@ -40,7 +40,7 @@ The program on mainnet should be the code in this repo.
 solana-verify get-program-hash -u https://api.mainnet-beta.solana.com uWeaZE11ceKe4bGXEYf8iLDVEWLQsczn3U7mHA7LKyG
 ```
 
-Expected: `{{VERIFY_HASH}}`. Verified-build record: {{VERIFY_BUILD_URL}}.
+This is the executable hash: sha256 of the program bytes with trailing zero padding removed (the deployed account is padded, so a plain sha256 of the account data differs). Locally, `solana-verify get-executable-hash target/deploy/unwicked.so` after `pnpm build:program` gives the same number for the same commit. Expected: `{{VERIFY_HASH}}`. Verified-build record: {{VERIFY_BUILD_URL}}.
 
 ## 5. Check the deployment against the repo (30 s)
 
@@ -48,7 +48,7 @@ Expected: `{{VERIFY_HASH}}`. Verified-build record: {{VERIFY_BUILD_URL}}.
 pnpm verify:onchain
 ```
 
-This script lands with the mainnet deploy. It reads the deployed program, config, markets and vault from mainnet and checks them against this repo.
+It reads the launch facts committed in `deployments/mainnet.json` (executable hash, program id, config keys, lookup table, init and smoke signatures) and checks mainnet against them: the program and its hash, Config, the ten markets against the launch table and Phoenix's PerpAssetMap, the vault and share mint, the hedger's Phoenix account, live series, and that every recorded signature exists and succeeded. It prints PASS or FAIL per line and exits non-zero on any FAIL; a missing hash or signature list is a FAIL, not a skip. Before the deploy, the same file holds placeholders and the command fails, which is correct: `pnpm verify:onchain --expect-undeployed` is the pre-launch form.
 
 ## 6. Read the math and run the tests (optional)
 

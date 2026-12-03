@@ -61,3 +61,12 @@ export const fmtSol = (lamports: bigint): string => {
   const x = lamports < 0n ? -lamports : lamports;
   return `${lamports < 0n ? "-" : ""}${x / 1_000_000_000n}.${(x % 1_000_000_000n).toString().padStart(9, "0")}`;
 };
+
+/** Host of an RPC URL only: provider keys live in the path or query (`/v2/<key>`, `?api-key=`), so neither is ever printed or written. */
+export function rpcHost(url: string): string {
+  try {
+    return new URL(url).host;
+  } catch {
+    return "(unparseable rpc url)";
+  }
+}

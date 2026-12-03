@@ -20,9 +20,11 @@ import {
   vaultUsdcPda,
   shareMintPda,
   UNWICKED_PROGRAM_ID,
+  TOKEN_2022_PROGRAM,
   type Vault,
 } from "@unwicked/sdk";
 import { type RawAccount, type SolRpc, getAccounts, mintSupply, tokenAmount } from "./chain.ts";
+import { DEPLOYER } from "./constants.ts";
 import { programDataPda } from "./ixs.ts";
 import { type TraderHeader, parseTraderHeader } from "./phoenix.ts";
 
@@ -55,6 +57,8 @@ export interface OnchainState {
   vault?: Vault;
   vaultUsdcBalance: bigint;
   shareSupply: bigint;
+  /** Share tokens held by the deployer (the seed depositor). */
+  deployerShares: bigint;
   shareMintOwner?: Address;
   hedger: Address;
   /** PDAs the vault must point at. */
@@ -101,14 +105,16 @@ export async function readOnchain(rpc: SolRpc, opts: ReadOptions): Promise<Oncha
   const [hedger] = await hedgerPda();
   const [programData] = await programDataPda();
   const [trader] = await phoenixTraderPda(PHOENIX_PROD.program, hedger, 0);
+  const [deployerSharesAta] = await associatedTokenPda(DEPLOYER, shareMint, TOKEN_2022_PROGRAM);
   const isoAddrs = await Promise.all(opts.isolatedSubs.map(async (s) => ({ sub: s, address: (await phoenixTraderPda(PHOENIX_PROD.program, hedger, s))[0] })));
   const mkts = await Promise.all(opts.symbols.map(async (symbol) => ({ symbol, address: (await marketPda(symbol))[0] })));
 
-  const keys: Address[] = [UNWICKED_PROGRAM_ID, programData, config, vault, vaultUsdc, shareMint, trader, ...isoAddrs.map((i) => i.address), ...mkts.map((m) => m.address)];
+  const keys: Address[] = [UNWICKED_PROGRAM_ID, programData, config, vault, vaultUsdc, shareMint, trader, deployerSharesAta, ...isoAddrs.map((i) => i.address), ...mkts.map((m) => m.address)];
   const accs = await getAccounts(rpc, keys);
   const at = (i: number) => accs[i];
   const [pAcc, pdAcc, cAcc, vAcc, vuAcc, smAcc, trAcc] = [at(0), at(1), at(2), at(3), at(4), at(5), at(6)];
-  const isoStart = 7;
+  const dsAcc = at(7);
+  const isoStart = 8;
   const mktStart = isoStart + isoAddrs.length;
 
   const state: OnchainState = {
@@ -118,6 +124,7 @@ export async function readOnchain(rpc: SolRpc, opts: ReadOptions): Promise<Oncha
     vault: vAcc ? safe(() => decodeVault(vAcc.data)) : undefined,
     vaultUsdcBalance: tokenAmount(vuAcc),
     shareSupply: mintSupply(smAcc),
+    deployerShares: tokenAmount(dsAcc),
     shareMintOwner: smAcc?.owner,
     hedger,
     derived: { vaultUsdc, shareMint },

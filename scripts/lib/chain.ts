@@ -122,6 +122,33 @@ export async function simulate(rpc: SolRpc, instructions: Instruction[], feePaye
   }
 }
 
+export interface AccountsSimulation extends Simulation {
+  /** Post-simulation state of the requested accounts (undefined when missing). */
+  accounts: ({ lamports: bigint; data: Uint8Array } | undefined)[];
+}
+
+/** Simulate and return the post-state of `addresses` (to check what a transaction would do to them). */
+export async function simulateAccounts(rpc: SolRpc, instructions: Instruction[], feePayer: Address, addresses: Address[]): Promise<AccountsSimulation> {
+  const { value: blockhash } = await rpc.getLatestBlockhash({ commitment: "confirmed" }).send();
+  const message: any = pipe(
+    createTransactionMessage({ version: 0 }),
+    (m) => setTransactionMessageFeePayer(feePayer, m),
+    (m) => setTransactionMessageLifetimeUsingBlockhash(blockhash, m),
+    (m) => appendTransactionMessageInstructions(instructions, m),
+  );
+  const wire = getBase64EncodedWireTransaction(compileTransaction(message));
+  const res = await rpc
+    .simulateTransaction(wire, { encoding: "base64", sigVerify: false, replaceRecentBlockhash: true, commitment: "confirmed", accounts: { encoding: "base64", addresses } })
+    .send();
+  return {
+    ok: res.value.err === null,
+    err: res.value.err === null ? undefined : JSON.stringify(res.value.err, (_k, v) => (typeof v === "bigint" ? v.toString() : v)),
+    unitsConsumed: res.value.unitsConsumed ?? undefined,
+    logs: res.value.logs ?? [],
+    accounts: (res.value.accounts ?? []).map((a) => (a ? { lamports: a.lamports, data: Uint8Array.from(Buffer.from(a.data[0], "base64")) } : undefined)),
+  };
+}
+
 export interface Sent {
   signature: string;
 }

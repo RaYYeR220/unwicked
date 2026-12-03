@@ -33,7 +33,7 @@ Install once: `pnpm install`, then `pnpm --filter @unwicked/sdk build` (the scri
 
 ## Funding
 
-Send both to the deployer, `4jT49J3R...vuFgT`. Numbers come from mainnet's `getMinimumBalanceForRentExemption` (5,080 lamports per byte plus the 128-byte header) and the size of `target/deploy/unwicked.so` (875,448 bytes with the size-optimised release profile; the sha256 goes in the launch notes). Re-run the arithmetic after a rebuild: `solana rent` reads whatever cluster your CLI points at (devnet by default here), so use `--url https://api.mainnet-beta.solana.com` or ask `pnpm init:mainnet`, which prints its own estimate. The figures below are the read-only RPC call `getMinimumBalanceForRentExemption` on mainnet-beta for 963,045 bytes (program data account: 45-byte header + `--max-len 963000`, the binary plus about 10%), 875,485 bytes (upload buffer: 37-byte header + binary) and 36 bytes (program account):
+Send both to the deployer, `4jT49J3R...vuFgT`. Numbers come from mainnet's `getMinimumBalanceForRentExemption` (5,080 lamports per byte plus the 128-byte header) and the size of `target/deploy/unwicked.so` (875,448 bytes with the size-optimised release profile; the hash goes in `deployments/mainnet.json`). Re-run the arithmetic after a rebuild: `solana rent` reads whatever cluster your CLI points at (devnet by default here), so use `--url https://api.mainnet-beta.solana.com` or ask `pnpm init:mainnet`, which prints its own estimate. The figures below are the read-only RPC call `getMinimumBalanceForRentExemption` on mainnet-beta for 963,045 bytes (program data account: 45-byte header + `--max-len 963000`, the binary plus about 10%), 875,485 bytes (upload buffer: 37-byte header + binary) and 36 bytes (program account):
 
 ```sh
 curl -s https://api.mainnet-beta.solana.com -H 'content-type: application/json'   -d '{"jsonrpc":"2.0","id":1,"method":"getMinimumBalanceForRentExemption","params":[963045]}'   # 4,892,918,840 lamports
@@ -46,10 +46,12 @@ curl -s https://api.mainnet-beta.solana.com -H 'content-type: application/json' 
 | Program data account, `--max-len 963000` (permanent) | 4.893 |
 | Upload buffer, same size as the binary (refunded when the deploy finishes) | 4.448 |
 | Program account | 0.001 |
-| **Peak during `solana program deploy`** (rent only; about 0.01 more for the roughly 900 write transactions, more with a priority fee) | **9.34** |
+| **Conservative peak during `solana program deploy`**: buffer and data account both funded at once (rent only; about 0.01 more for the roughly 900 write transactions, more with a priority fee) | **9.34** |
 | Init: Config, Vault, 10 markets, 20 series, token accounts, Phoenix trader accounts, lookup table, demo SOL, fees | 0.21 (0.25 with buffer) |
-| **Have in the wallet before you start** (peak + init with buffer + 0.1 for deploy fees) | **about 9.7** |
+| **Have in the wallet before you start** (conservative peak + init with buffer + 0.1 for deploy fees) | **about 9.7** |
 | Left locked after the deploy refund (program data + program account) | about 4.894 |
+
+Two honest numbers for the peak. If the upgradeable loader funds the data account from the buffer's lamports when it finishes, the real peak is about the locked 4.89 SOL plus fees. If it creates the data account from the payer and only refunds the buffer afterwards, the peak is the 9.34 above. I have not run a deploy to tell which, so fund the conservative figure; whatever the loader does not need comes straight back.
 
 `--max-len 963000` leaves about 10% room for a bigger upgrade. Without it the data account is exactly the binary's size (4.448 SOL, peak 8.90 SOL) and any larger build needs `solana program extend`. Your call; the table above assumes the headroom.
 
@@ -104,7 +106,7 @@ pnpm register:hedger                 # dry run: asks Phoenix to build, creates n
 pnpm register:hedger --send --yes    # signs with the deployer, Phoenix submits, then confirms the account on chain
 ```
 
-It creates one account, `HoQZrTxPQprVxwDoH3wcMuWXue5uUc2AjoVAUjMTq3hR` (the hedger's cross account, 128 positions), about 0.028 SOL. It confirms the account is owned by Phoenix, belongs to the hedger, and carries the place-market, deposit and withdraw capabilities. Pass `--rpc <url>` (or `RPC_URL`) for a paid endpoint.
+It creates one account, `HoQZrTxPQprVxwDoH3wcMuWXue5uUc2AjoVAUjMTq3hR` (the hedger's cross account, 128 positions; `--max-positions` takes 32 to 128), about 0.028 SOL. Before signing, `--send` checks Phoenix's reply against a fixed allowlist (exactly two Phoenix instructions, `register_trader` and `set_trader_capabilities_delegated`; the deployer is the only signer and only on the first, paying for the hedger's trader account; the Phoenix onboarder the only other signer; fee payer and `maxPositions` as requested) and simulates the transaction: the deployer may lose no more SOL than the rent and fee and no USDC. Anything else is refused and nothing is signed. It then confirms the account is owned by Phoenix, belongs to the hedger, and carries the place-market, deposit and withdraw capabilities. Pass `--rpc <url>` (or `RPC_URL`) for a paid endpoint.
 
 If Phoenix refuses (geo or policy), the script prints the response body verbatim and exits 2 without creating anything. Keep that text. The alternative is Phoenix's builder onboarding (Flight): it needs a registered builder key and consumes one of the builder's onboarding slots, so ask Phoenix on Discord before relying on it. Do not continue to init without a registered hedger.
 
@@ -115,12 +117,14 @@ Before building, check the metadata host. The position-token metadata URL is com
 ```sh
 pnpm build:program        # anchor build --tools-version v1.52 --arch v0
 ls -l target/deploy/unwicked.so
-sha256sum target/deploy/unwicked.so
+solana-verify get-executable-hash target/deploy/unwicked.so
 ```
 
-Build from a clean checkout of the commit you are launching, without the `localnet-debug` feature (it is off by default; do not pass `--features`). Write down the commit and the hash.
+The hash of record is the executable hash: sha256 of the program bytes with trailing zero padding removed. `solana-verify get-executable-hash` prints it, and so does the on-chain read (`solana-verify get-program-hash`, and `pnpm verify:onchain`). A plain `sha256sum` of the `.so` is a different number whenever the file ends in zero bytes, and a deployed program data account is padded to `--max-len`, so never compare that one. Without `solana-verify`: `node -e` over the file, strip trailing zero bytes, sha256. For the current build it is `f7a508e36850ac2946440bcddde136666df9e32ccb19e2046a459985bde874bc`; recompute after every rebuild. Put it in `deployments/mainnet.json` under `executableHash` before launch.
 
-Verifiable build: `solana-verify build` builds in its own container with its own toolchain. This program needs platform-tools v1.52 with `--arch v0`; use `solana-verify` only if its image can be pinned to that, otherwise the hash will not match your local build and it proves nothing. The hash of record is the one you computed from the binary you deploy. `pnpm verify:onchain --program-hash <sha256>` compares it with the on-chain executable (trailing zero padding stripped, the same way `solana-verify get-program-hash` does).
+Build from a clean checkout of the commit you are launching, without the `localnet-debug` feature (it is off by default; do not pass `--features`). Write down the commit and the executable hash.
+
+Verifiable build: `solana-verify build` builds in its own container with its own toolchain. This program needs platform-tools v1.52 with `--arch v0`; use `solana-verify` only if its image can be pinned to that, otherwise the hash will not match your local build and it proves nothing. The hash of record is the executable hash of the binary you deploy. `pnpm verify:onchain` compares `deployments/mainnet.json`'s `executableHash` with the on-chain program (trailing zero padding stripped, the way `solana-verify get-program-hash` does).
 
 ## 3. Deploy
 
@@ -170,22 +174,24 @@ pnpm init:mainnet --send --yes --seed-usdc 150 --collateral-usdc 100 --isolated-
 
 What it does, in order, each step skipped if the chain already shows it done:
 
-1. `init_config` with the deployer as admin, `KEEPER_PUBKEY` as keeper and `RISK_AUTHORITY_PUBKEY` as risk authority.
+1. `init_config` with the deployer as admin, `KEEPER_PUBKEY` as keeper and `RISK_AUTHORITY_PUBKEY` as risk authority. Both are permanent (no instruction rotates them), so the script refuses unless `KEEPER_KEYPAIR_PATH` and `RISK_AUTHORITY_KEYPAIR_PATH` both exist, their public keys equal the two pubkeys you gave, the keeper, the risk authority and the deployer are three different keys, and both are ordinary on-curve wallets.
 2. `init_vault`: vault, vault USDC account and the Token-2022 share mint. This also stores the hedger bump, so `init_hedger` has nothing left to do and is reported as done.
 3. Seed deposit from the deployer.
 4. `move_collateral` of the cross amount to Phoenix.
-5. `add_market` for each of the ten markets.
+5. `add_market` for each of the ten markets. Before each one the script reads Phoenix's on-chain PerpAssetMap, finds the market's slot, and refuses unless the entry's market account, symbol, tick size, lot decimals and asset id all match what it is about to register (market identity is immutable). The slot, not Phoenix's REST `assetId`, is what the program stores as `asset_index`; the two differ for GOLD (slot 20, id 65556) and EURUSD (slot 105, id 65641).
 6. `move_collateral` to isolated subaccounts 1 (GOLD) and 2 (WTIOIL), which creates them.
 7. The first `set_risk_params` per market, computed with the keeper's own oracle code (30 days of hourly Phoenix candles, Deribit IV for BTC, ETH and SOL). If an input is missing the market keeps its starting params and the keeper takes over on its first cycle.
 8. The first daily and the first weekly series per market.
 9. The address lookup table, owned by the keeper wallet so the keeper can extend it, filled with every address `refresh_nav` needs.
 10. The demo wallet: creates `demo.json` if absent (mode 600), then funds its SOL and USDC.
 
-The seed deposit runs before the markets on purpose: the deposit transaction carries `refresh_nav`, which needs the isolated Phoenix subaccounts once any market uses one, and those do not exist until step 6.
+The seed deposit runs before the markets so the first deposit is trivial: with no market registered, its `refresh_nav` has nothing to price. The order is otherwise harmless, since `refresh_nav` counts a not-yet-created isolated subaccount trader as zero. The seed deposit asks for at least 99% of the shares it should mint, and counts as done once the deployer holds shares.
+
+Every init transaction carries a priority fee (`--priority-fee`, micro-lamports per compute unit, default 5000, `0` for none).
 
 It refuses to send while any step is blocked (missing flag, hedger not registered, program not deployed, Phoenix identity mismatch) or the wallet is short. A failed step stops the run; fix the cause and re-run the same command. The state checks are exact except one: whether the cross collateral already moved is judged from the Phoenix trader header and the vault's USDC balance. Do not re-run `init:mainnet --send` after the keeper has started trading unless you pass `--only` for a single step.
 
-The record `scripts/out/deploy-<timestamp>.json` holds every address, every signature and an explorer link per transaction. `scripts/out/latest.json` remembers the lookup table address.
+The record `scripts/out/deploy-<timestamp>.json` holds every address, every signature and an explorer link per transaction. `scripts/out/latest.json` remembers the lookup table address. On `--send` the script also updates the tracked `deployments/mainnet.json` (executable hash, program id, config keys, lookup table, init signatures): commit it. Add the deploy, `register:hedger` and smoke-trade signatures to it by hand. RPC URLs are never written: only the host is printed or recorded.
 
 ## 5. Keeper
 
@@ -212,16 +218,13 @@ Point the web app at the cluster and the keeper API: the program ID above, the R
 
 ## 7. Verify
 
-Read-only; works against any cluster. It prints PASS, FAIL or SKIP per line and exits non-zero on any FAIL.
+Read-only; works against any cluster. It prints PASS, FAIL or SKIP per line and exits non-zero on any FAIL. It reads the launch facts from the tracked `deployments/mainnet.json` (executable hash, keeper, risk authority, lookup table, init and smoke signatures); flags override it. A missing hash, key, lookup table or signature list is a FAIL, not a skip.
 
 ```sh
-pnpm verify:onchain --rpc "$RPC_URL" \
-  --program-hash <sha256 of the deployed binary> \
-  --keeper "$KEEPER_PUBKEY" --risk-authority "$RISK_AUTHORITY_PUBKEY" \
-  --deploy-file scripts/out/deploy-<timestamp>.json
+pnpm verify:onchain --rpc "$RPC_URL"
 ```
 
-It checks the program account, its upgrade authority and executable hash; Config (admin, keeper, risk authority, paused false, defaults, ten markets); each market's parameters against the launch table and against Phoenix's live identity; risk params fresh; the vault, share mint and seed; the hedger's Phoenix trader account and its capabilities; the isolated subaccounts; at least one live open series per market; and that every signature in the deploy record exists and succeeded. Run it again after the keeper has been up a few minutes: params and series keep rolling.
+It checks the program account, its upgrade authority and executable hash; Config (admin, keeper, risk authority, paused false, defaults, ten markets); each market's parameters against the launch table, its `asset_index` against the market's slot in Phoenix's PerpAssetMap, and its identity against Phoenix's live list; risk params fresh; the vault, share mint and seed; the hedger's Phoenix trader account (owned by Phoenix, authority, capabilities); the isolated subaccounts; the recorded lookup table; at least one live open series per market; and that every recorded signature exists and succeeded. Run it again after the keeper has been up a few minutes: params and series keep rolling.
 
 Before deploy, `pnpm verify:onchain --expect-undeployed` passes if the program is absent (and says so), and fails if it is already there.
 

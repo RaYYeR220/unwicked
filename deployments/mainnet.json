@@ -1,0 +1,22 @@
+{
+  "status": "pre-launch",
+  "cluster": "mainnet-beta",
+  "programId": "uWeaZE11ceKe4bGXEYf8iLDVEWLQsczn3U7mHA7LKyG",
+  "deployer": "4jT49J3RBwYCAQCCaLPDLZGW7xt21CiaY83giuvfuFgT",
+  "hedger": "FifMA3hxCWRdKY1geJkWgEEN1EV54RQXQ9EDQ2JTPe6A",
+  "hedgerTrader": "HoQZrTxPQprVxwDoH3wcMuWXue5uUc2AjoVAUjMTq3hR",
+  "executableHash": null,
+  "config": {
+    "admin": "4jT49J3RBwYCAQCCaLPDLZGW7xt21CiaY83giuvfuFgT",
+    "keeper": null,
+    "riskAuthority": null
+  },
+  "lookupTable": null,
+  "signatures": {
+    "deploy": null,
+    "registerHedger": null,
+    "init": [],
+    "smoke": []
+  },
+  "notes": "Placeholders until launch. executableHash is the sha256 of the deployed program data with trailing zero padding removed (solana-verify get-executable-hash); init-mainnet --send fills it, the keys, the lookup table and the init signatures. Add the deploy, register and smoke signatures by hand. pnpm verify:onchain reads this file."
+}

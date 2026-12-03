@@ -23,6 +23,8 @@ export interface PlanOptions {
   rows: readonly LaunchMarket[];
   keeper?: string;
   riskAuthority?: string;
+  /** Why the keeper / risk authority keys are not acceptable for init_config (see keys.ts); empty = fine. */
+  authorityProblems?: readonly string[];
   deployer: string;
   /** micro-USDC; 0 = step off. */
   seedUsdc: bigint;
@@ -78,6 +80,7 @@ export function planSteps(s: OnchainState, o: PlanOptions): PlannedStep[] {
   else if (!deployed) add("init_config", "init_config", "blocked", noProgram);
   else if (s.program.upgradeAuthority !== o.deployer) add("init_config", "init_config", "blocked", `upgrade authority is ${s.program.upgradeAuthority ?? "none"}, not the deployer`);
   else if (!o.keeper || !o.riskAuthority) add("init_config", "init_config", "blocked", "set KEEPER_PUBKEY and RISK_AUTHORITY_PUBKEY (or --keeper / --risk-authority)");
+  else if (o.authorityProblems?.length) add("init_config", "init_config", "blocked", o.authorityProblems.join("; "));
   else add("init_config", "init_config", "todo");
 
   // init_vault
@@ -91,7 +94,7 @@ export function planSteps(s: OnchainState, o: PlanOptions): PlannedStep[] {
   else add("init_hedger", "init_hedger", "todo");
 
   // seed deposit
-  if (s.shareSupply > 0n) add("seed_deposit", "seed deposit", "done", `${s.shareSupply} share units exist`);
+  if (s.deployerShares > 0n) add("seed_deposit", "seed deposit", "done", `deployer holds ${s.deployerShares} share units`);
   else if (o.seedUsdc === 0n) add("seed_deposit", "seed deposit", "blocked", "pass --seed-usdc <amount>");
   else if (!deployed) add("seed_deposit", "seed deposit", "blocked", noProgram);
   else if (!traderReady) add("seed_deposit", "seed deposit", "blocked", "hedger is not registered on Phoenix with trading capability (run register:hedger)");

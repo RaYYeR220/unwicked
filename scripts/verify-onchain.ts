@@ -3,16 +3,23 @@
  *
  *   pnpm verify:onchain --rpc <url> [--program-hash <sha256>] [--keeper <pubkey>] [--risk-authority <pubkey>]
  *                       [--upgrade-authority <pubkey|none>] [--txs <sig,sig,...>] [--deploy-file scripts/out/deploy-....json]
- *                       [--expect-undeployed] [--no-phoenix]
+ *                       [--deployments deployments/mainnet.json] [--expect-undeployed] [--no-phoenix]
  *
- * Env fallbacks: RPC_URL, PROGRAM_HASH, KEEPER_PUBKEY, RISK_AUTHORITY_PUBKEY, PHOENIX_API_BASE.
+ * Launch facts (executable hash, keeper, risk authority, lookup table, init + smoke signatures) come from the tracked
+ * deployments/mainnet.json; flags and env (RPC_URL, PROGRAM_HASH, KEEPER_PUBKEY, RISK_AUTHORITY_PUBKEY, PHOENIX_API_BASE)
+ * override it. A missing hash, key or signature list is a FAIL, not a skip.
  * `--expect-undeployed` is the pre-launch mode: a missing program passes, a present one fails.
  * It sends nothing and works against any cluster.
  */
 import { readFileSync } from "node:fs";
 import { UNWICKED_PROGRAM_ID } from "@unwicked/sdk";
-import { has, parseArgs, str } from "./lib/args.ts";
-import { createRpc } from "./lib/chain.ts";
+import { has, parseArgs, rpcHost, str } from "./lib/args.ts";
+import { createRpc, getAccount } from "./lib/chain.ts";
+import { fetchPhoenixContext } from "@unwicked/sdk";
+import { findEntryByMarket } from "./lib/perp-map.ts";
+import { parseLookupTable } from "../services/keeper/src/alt.ts";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { DEFAULT_RPC, DEPLOYER, PHOENIX_API, USDC_MINT } from "./lib/constants.ts";
 import { LAUNCH_MARKETS, type PhoenixMarketInfo, isolatedSubsOf, launchSymbols } from "./lib/markets.ts";
 import { fetchPhoenixMarkets } from "./lib/phoenix.ts";
@@ -20,11 +27,23 @@ import { readOnchain } from "./lib/state.ts";
 import { type TxCheck, evaluate, exitCode, formatLine, summarize } from "./lib/verify-lines.ts";
 
 const args = parseArgs(process.argv.slice(2));
+const here = dirname(fileURLToPath(import.meta.url));
+
+interface Deployments {
+  programId?: string;
+  executableHash?: string | null;
+  config?: { keeper?: string | null; riskAuthority?: string | null };
+  lookupTable?: string | null;
+  signatures?: { deploy?: string | null; registerHedger?: string | null; init?: string[]; smoke?: string[] };
+}
 
 async function main() {
   const rpcUrl = str(args, "rpc", "RPC_URL", DEFAULT_RPC)!;
   const rpc = createRpc(rpcUrl);
   const expectUndeployed = has(args, "expect-undeployed");
+  const depPath = resolve(str(args, "deployments") ?? join(here, "..", "deployments", "mainnet.json"));
+  const dep = JSON.parse(readFileSync(depPath, "utf8")) as Deployments;
+  if (dep.programId && dep.programId !== UNWICKED_PROGRAM_ID) throw new Error(`${depPath} is for program ${dep.programId}, this repo's program is ${UNWICKED_PROGRAM_ID}`);
 
   const state = await readOnchain(rpc, { symbols: launchSymbols, isolatedSubs: isolatedSubsOf(LAUNCH_MARKETS).map((x) => x.sub) });
 
@@ -37,7 +56,8 @@ async function main() {
     }
   }
 
-  const sigs = new Set<string>((str(args, "txs") ?? "").split(",").map((s) => s.trim()).filter(Boolean));
+  const sigs = new Set<string>([...(dep.signatures?.deploy ? [dep.signatures.deploy] : []), ...(dep.signatures?.registerHedger ? [dep.signatures.registerHedger] : []), ...(dep.signatures?.init ?? []), ...(dep.signatures?.smoke ?? [])]);
+  for (const t of (str(args, "txs") ?? "").split(",").map((x) => x.trim()).filter(Boolean)) sigs.add(t);
   const deployFile = str(args, "deploy-file");
   if (deployFile) {
     const j = JSON.parse(readFileSync(deployFile, "utf8")) as { steps?: { signatures?: string[] }[] };
@@ -55,21 +75,43 @@ async function main() {
     });
   }
 
+  // Phoenix PerpAssetMap slot of each market on chain (what Market.asset_index must hold)
+  const mapSlots: Record<string, number> = {};
+  if (state.program.deployed && state.markets.some((m) => m.market)) {
+    try {
+      const phCtx = await fetchPhoenixContext(rpc as any);
+      const mapAcc = await getAccount(rpc, phCtx.perpAssetMap);
+      if (mapAcc) for (const m of state.markets) if (m.market) { const e = findEntryByMarket(mapAcc.data, m.market.phoenixMarket); if (e) mapSlots[m.symbol] = e.slot; }
+    } catch {
+      /* slots stay unknown: the market lines say so */
+    }
+  }
+  let lookupTable: { address?: string; exists: boolean; addressCount: number } | undefined;
+  if (dep.lookupTable) {
+    const acc = await getAccount(rpc, dep.lookupTable as any);
+    let count = 0;
+    try { if (acc) count = parseLookupTable(acc.data).addresses.length; } catch { /* not a table */ }
+    lookupTable = { address: dep.lookupTable, exists: !!acc, addressCount: count };
+  }
+
   const lines = evaluate(state, {
     expectUndeployed,
     deployer: DEPLOYER,
-    keeper: str(args, "keeper", "KEEPER_PUBKEY"),
-    riskAuthority: str(args, "risk-authority", "RISK_AUTHORITY_PUBKEY"),
+    keeper: str(args, "keeper", "KEEPER_PUBKEY") ?? dep.config?.keeper ?? undefined,
+    riskAuthority: str(args, "risk-authority", "RISK_AUTHORITY_PUBKEY") ?? dep.config?.riskAuthority ?? undefined,
     upgradeAuthority: str(args, "upgrade-authority"),
-    programHash: str(args, "program-hash", "PROGRAM_HASH"),
+    programHash: str(args, "program-hash", "PROGRAM_HASH") ?? dep.executableHash ?? undefined,
     usdcMint: USDC_MINT,
     markets: LAUNCH_MARKETS,
     phoenix,
     txs,
     programId: UNWICKED_PROGRAM_ID,
+    lookupTable,
+    mapSlots,
   });
 
-  console.log(`cluster rpc: ${rpcUrl.replace(/(api[-_]?key|token)=[^&]+/gi, "$1=***")}`);
+  console.log(`cluster rpc: ${rpcHost(rpcUrl)}`);
+  console.log(`launch facts: ${depPath}`);
   console.log(`program:     ${UNWICKED_PROGRAM_ID}${expectUndeployed ? "   (expecting NOT deployed)" : ""}`);
   console.log("");
   for (const l of lines) console.log(formatLine(l));

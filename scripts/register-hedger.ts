@@ -17,10 +17,11 @@ import {
   setTransactionMessageFeePayerSigner,
   setTransactionMessageLifetimeUsingBlockhash,
 } from "@solana/kit";
-import { PHOENIX_PROD, phoenixTraderPda } from "@unwicked/sdk";
+import { PHOENIX_PROD, associatedTokenPda, phoenixTraderPda } from "@unwicked/sdk";
+import { checkRegisterResponse, checkSimDelta } from "./lib/register-guard.ts";
 import { fmtSol, has, parseArgs, str } from "./lib/args.ts";
-import { createRpc, explorerAcct, explorerTx, getAccount, getSolBalance, loadSigner, waitForSignature } from "./lib/chain.ts";
-import { DEFAULT_DEPLOYER_KEYPAIR, DEFAULT_RPC, DEPLOYER, HEDGER_PDA, PHOENIX_API, rentExempt } from "./lib/constants.ts";
+import { createRpc, explorerAcct, explorerTx, getAccount, getAccounts, getSolBalance, loadSigner, simulateAccounts, tokenAmount, waitForSignature } from "./lib/chain.ts";
+import { DEFAULT_DEPLOYER_KEYPAIR, DEFAULT_RPC, DEPLOYER, HEDGER_PDA, PHOENIX_API, USDC_MINT, rentExempt } from "./lib/constants.ts";
 import {
   type BuildRegisterResponse,
   capabilityNames,
@@ -39,6 +40,10 @@ const yes = has(args, "yes");
 const rpcUrl = str(args, "rpc", "RPC_URL", DEFAULT_RPC)!;
 const phoenixApi = (str(args, "phoenix-api", "PHOENIX_API_BASE", PHOENIX_API) ?? PHOENIX_API).replace(/\/$/, "");
 const maxPositions = Number(str(args, "max-positions", undefined, "128"));
+if (!Number.isInteger(maxPositions) || maxPositions < 32 || maxPositions > 128) {
+  console.error("ERROR: --max-positions must be an integer in 32..=128");
+  process.exit(1);
+}
 const keypairPath = str(args, "deployer-keypair", "DEPLOYER_KEYPAIR_PATH", DEFAULT_DEPLOYER_KEYPAIR)!;
 
 const out = (s = "") => console.log(s);
@@ -73,6 +78,10 @@ async function main() {
   const [expectedTrader] = await phoenixTraderPda(PHOENIX_PROD.program, HEDGER_PDA, 0);
   out(`derived trader PDA (seeds trader, hedger, [0,0]): ${expectedTrader}${expectedTrader === built.traderPda ? "  matches" : "  MISMATCH"}`);
   if (expectedTrader !== built.traderPda) throw new Error(`Phoenix trader PDA ${built.traderPda} is not the PDA derived from the hedger (${expectedTrader}); stop.`);
+  const guardProblems = checkRegisterResponse(built, { deployer: DEPLOYER, hedger: HEDGER_PDA, expectedTrader, maxPositions });
+  out(`allowlist:       ${guardProblems.length ? "REFUSED" : "ok (2 Phoenix instructions: register_trader, set_trader_capabilities_delegated; deployer pays, onboarder co-signs)"}`);
+  for (const g of guardProblems) out(`  ! ${g}`);
+  if (guardProblems.length) throw new Error("Phoenix's response is not the expected registration; nothing will be signed.");
 
   const decoded = built.instructions.map(decodeApiInstruction);
   let totalRent = 0n;
@@ -134,6 +143,25 @@ async function main() {
     const bal = await getSolBalance(rpc, DEPLOYER);
     if (bal < totalRent + 50_000n) throw new Error(`deployer holds ${fmtSol(bal)} SOL, needs about ${fmtSol(totalRent + 50_000n)}. Nothing was sent.`);
     const ixs: Instruction[] = built.instructions.map(toKitInstruction);
+    // simulate first: SOL out must stay within rent + fee, USDC must not move
+    const [usdcAta] = await associatedTokenPda(DEPLOYER, USDC_MINT);
+    const [preAcc] = await getAccounts(rpc, [usdcAta]);
+    const preSol = await getSolBalance(rpc, DEPLOYER);
+    const sim = await simulateAccounts(rpc, ixs, DEPLOYER, [DEPLOYER, usdcAta]);
+    if (!sim.ok) throw new Error(`simulation failed: ${sim.err}. Nothing was signed.`);
+    const postSol = sim.accounts[0]?.lamports ?? 0n;
+    const postUsdcAcc = sim.accounts[1];
+    const simProblems = checkSimDelta({
+      preSol,
+      postSol,
+      preUsdc: preAcc ? tokenAmount(preAcc) : null,
+      postUsdc: postUsdcAcc ? tokenAmount({ lamports: postUsdcAcc.lamports, owner: DEPLOYER, executable: false, data: postUsdcAcc.data }) : null,
+      expectedRent: (totalRent * 11n) / 10n,
+      feeAllowance: 50_000n,
+    });
+    out(`simulation:      ${simProblems.length ? "REFUSED" : `ok (SOL out ${fmtSol(preSol - postSol)}, USDC unchanged)`}`);
+    for (const g of simProblems) out(`  ! ${g}`);
+    if (simProblems.length) throw new Error("Simulation moves more than the registration should; nothing was signed.");
     const { value: blockhash } = await rpc.getLatestBlockhash({ commitment: "confirmed" }).send();
     const message = pipe(
       createTransactionMessage({ version: 0 }),

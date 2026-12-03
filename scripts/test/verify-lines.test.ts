@@ -32,6 +32,7 @@ const undeployed = (over: Partial<OnchainState> = {}): OnchainState => ({
   program: { deployed: false },
   vaultUsdcBalance: 0n,
   shareSupply: 0n,
+  deployerShares: 0n,
   hedger: A("hedger"),
   derived: { vaultUsdc: A("vu"), shareMint: A("sm") },
   trader: { address: A("trader") },
@@ -119,6 +120,18 @@ function launched(): { state: OnchainState; phoenix: ReturnType<typeof parsePhoe
   return { state, phoenix };
 }
 
+const full = (phoenix: ReturnType<typeof parsePhoenixMarkets>, over: Partial<Expect> = {}): Expect =>
+  expectBase({
+    phoenix,
+    keeper: "K",
+    riskAuthority: "R",
+    programHash: "ab".repeat(32),
+    mapSlots: Object.fromEntries(LAUNCH_MARKETS.map((r, i) => [r.symbol, i + 1])),
+    lookupTable: { address: "lut", exists: true, addressCount: 90 },
+    txs: [{ signature: "sigOK-aaaaaaaaaaaaaaaa", status: "ok" }],
+    ...over,
+  });
+
 const fails = (lines: ReturnType<typeof evaluate>) => lines.filter((l) => l.status === "FAIL").map((l) => l.text);
 
 describe("pre-launch (--expect-undeployed)", () => {
@@ -153,7 +166,7 @@ describe("pre-launch (--expect-undeployed)", () => {
 describe("launched cluster", () => {
   it("is all PASS (no FAIL) when everything matches", () => {
     const { state, phoenix } = launched();
-    const lines = evaluate(state, expectBase({ phoenix, keeper: "K", riskAuthority: "R", programHash: "ab".repeat(32) }));
+    const lines = evaluate(state, full(phoenix));
     expect(fails(lines)).toEqual([]);
     expect(exitCode(lines)).toBe(0);
     expect(lines.filter((l) => l.status === "PASS").length).toBeGreaterThan(60);
@@ -165,7 +178,7 @@ describe("launched cluster", () => {
     state.config!.paused = true;
     state.config!.admin = A("evil");
     state.program.upgradeAuthority = A("evil");
-    const f = fails(evaluate(state, expectBase({ phoenix, keeper: "other", programHash: "00".repeat(32) }))).join("\n");
+    const f = fails(evaluate(state, full(phoenix, { keeper: "other", programHash: "00".repeat(32) }))).join("\n");
     expect(f).toMatch(/executable hash/);
     expect(f).toMatch(/upgrade authority is evil/);
     expect(f).toMatch(/config admin is evil/);
@@ -176,15 +189,15 @@ describe("launched cluster", () => {
   it("accepts an immutable program when none is expected", () => {
     const { state, phoenix } = launched();
     state.program.upgradeAuthority = null;
-    expect(fails(evaluate(state, expectBase({ phoenix, upgradeAuthority: "none" })))).toEqual([]);
-    expect(fails(evaluate(state, expectBase({ phoenix }))).join()).toMatch(/upgrade authority is none/);
+    expect(fails(evaluate(state, full(phoenix, { upgradeAuthority: "none" })))).toEqual([]);
+    expect(fails(evaluate(state, full(phoenix))).join()).toMatch(/upgrade authority is none/);
   });
 
   it("fails a market whose params drifted or whose Phoenix identity changed", () => {
     const { state, phoenix } = launched();
     state.markets.find((m) => m.symbol === "GOLD")!.market!.maxLev = 25;
     const moved = phoenix.map((p) => (p.symbol === "SOL" ? { ...p, marketPubkey: "PHNEW" } : p));
-    const f = fails(evaluate(state, expectBase({ phoenix: moved }))).join("\n");
+    const f = fails(evaluate(state, full(moved))).join("\n");
     expect(f).toMatch(/GOLD: market params differ.*maxLev 25!=10/);
     expect(f).toMatch(/SOL: Phoenix identity differs/);
   });
@@ -193,7 +206,7 @@ describe("launched cluster", () => {
     const { state, phoenix } = launched();
     state.markets.find((m) => m.symbol === "BTC")!.market!.paramsTs = BigInt(NOW - 20_000);
     state.series = state.series.filter((s) => s.address !== A("s-ETH"));
-    const f = fails(evaluate(state, expectBase({ phoenix }))).join("\n");
+    const f = fails(evaluate(state, full(phoenix))).join("\n");
     expect(f).toMatch(/BTC: risk params are 20000 s old/);
     expect(f).toMatch(/ETH: no live open series/);
   });
@@ -202,7 +215,7 @@ describe("launched cluster", () => {
     const { state, phoenix } = launched();
     state.series.find((s) => s.address === A("s-SPY"))!.series.expiryTs = BigInt(NOW - 1);
     state.series.find((s) => s.address === A("s-QQQ"))!.series.status = 1;
-    const f = fails(evaluate(state, expectBase({ phoenix }))).join("\n");
+    const f = fails(evaluate(state, full(phoenix))).join("\n");
     expect(f).toMatch(/SPY: no live open series/);
     expect(f).toMatch(/QQQ: no live open series/);
   });
@@ -211,11 +224,11 @@ describe("launched cluster", () => {
     const { state, phoenix } = launched();
     state.trader.header!.flags = 1;
     state.isolated[1]!.exists = false;
-    let f = fails(evaluate(state, expectBase({ phoenix }))).join("\n");
+    let f = fails(evaluate(state, full(phoenix))).join("\n");
     expect(f).toMatch(/lack place-market, deposit or withdraw/);
     expect(f).toMatch(/isolated Phoenix subaccount 2 \(WTIOIL\) does not exist/);
     state.trader = { address: A("trader") };
-    f = fails(evaluate(state, expectBase({ phoenix }))).join("\n");
+    f = fails(evaluate(state, full(phoenix))).join("\n");
     expect(f).toMatch(/hedger is not registered on Phoenix/);
   });
 
@@ -223,17 +236,36 @@ describe("launched cluster", () => {
     const { state, phoenix } = launched();
     state.shareSupply = 0n;
     state.shareMintOwner = A("TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA");
-    const f = fails(evaluate(state, expectBase({ phoenix }))).join("\n");
+    const f = fails(evaluate(state, full(phoenix))).join("\n");
     expect(f).toMatch(/not seeded/);
     expect(f).toMatch(/Token-2022/);
   });
 
-  it("skips (does not fail) Phoenix comparison when the API is down and the hash when none is given", () => {
+  it("skips Phoenix comparison when the API is down but FAILS on a missing hash, keys, lookup table and signatures", () => {
     const { state } = launched();
     const lines = evaluate(state, expectBase());
-    expect(fails(lines)).toEqual([]);
-    expect(lines.filter((l) => l.status === "SKIP").map((l) => l.text).join("\n")).toMatch(/Phoenix identity not compared/);
-    expect(lines.some((l) => l.status === "SKIP" && /executable hash not compared/.test(l.text))).toBe(true);
+    const f = fails(lines).join(String.fromCharCode(10));
+    expect(f).toMatch(/no executable hash recorded/);
+    expect(f).toMatch(/no expected keeper recorded/);
+    expect(f).toMatch(/no expected risk authority recorded/);
+    expect(f).toMatch(/no lookup table address recorded/);
+    expect(f).toMatch(/no transaction signatures recorded/);
+    expect(lines.filter((l) => l.status === "SKIP").map((l) => l.text).join(String.fromCharCode(10))).toMatch(/Phoenix identity not compared/);
+  });
+
+  it("fails an asset index that is not the PerpAssetMap slot, and a trader owned by someone else", () => {
+    const { state, phoenix } = launched();
+    state.markets.find((m) => m.symbol === "GOLD")!.market!.assetIndex = 65556;
+    state.trader.account!.owner = A("11111111111111111111111111111111");
+    const f = fails(evaluate(state, full(phoenix))).join(String.fromCharCode(10));
+    expect(f).toMatch(/GOLD: Phoenix identity differs: asset index 65556 vs PerpAssetMap slot 8/);
+    expect(f).toMatch(/not the Phoenix program/);
+  });
+
+  it("fails a missing lookup table", () => {
+    const { state, phoenix } = launched();
+    const f = fails(evaluate(state, full(phoenix, { lookupTable: { address: "lut", exists: false, addressCount: 0 } }))).join(String.fromCharCode(10));
+    expect(f).toMatch(/lookup table lut does not exist/);
   });
 
   it("checks listed transactions", () => {
