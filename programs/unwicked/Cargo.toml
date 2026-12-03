@@ -25,3 +25,6 @@ anchor-lang = "1.2"
 anchor-spl = { version = "1.2", features = ["token_2022", "token_2022_extensions", "metadata"] }
 phoenix-rise = { version = "0.12", default-features = false, features = ["accounts", "ix", "math"] }
 phoenix-rise-ix = { version = "0.12", features = ["solana"] }
+
+[dev-dependencies]
+libm = "0.2"

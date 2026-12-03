@@ -1,1 +1,31 @@
+use anchor_lang::prelude::*;
 
+#[error_code]
+pub enum UnwickedError {
+    Paused,
+    MarkStale,
+    ParamsStale,
+    SeriesNotOpen,
+    InsideSaleCutoff,
+    StrikeOffGrid,
+    LeverageOutOfBounds,
+    StrikeSlotsFull,
+    BelowMinNotional,
+    NotionalCapExceeded,
+    StressCapExceeded,
+    SlippageExceeded,
+    CacheStale,
+    NavStale,
+    InvalidSeriesSet,
+    InsufficientLiquidity,
+    SettlementNotReady,
+    SampleTooSoon,
+    NotEnoughSamples,
+    AlreadySettled,
+    ParamOutOfBounds,
+    ParamStepTooLarge,
+    ExpiryOutOfRange,
+    HedgeBandNotExceeded,
+    Unauthorized,
+    MathOverflow,
+}
