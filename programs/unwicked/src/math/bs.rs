@@ -1,17 +1,22 @@
 //! On-chain Black-Scholes (zero rates, no dividends) on the FP = 1e12 scale.
 //!
-//! Exact integer recipe (the TS SDK / Python backtest reproduce it):
-//! * `sigma_at`: `r = fp_div(k, s)`, `l = |ln_fp(r)|`, `sigma = sigma_atm_ppm * 1e6
-//!   + skew_ppm * l / 1e6` (floor), skew = put skew when `k < s`, else call skew.
-//! * `total_variance`: `w = sigma * sigma * secs / (FP * YEAR)` (single floor),
-//!   plus `event_var_ppm * 1e6` when the event flag is set. 0 when `secs <= 0`
-//!   (the event term is dropped too: an expired option has no variance).
-//! * prices: `sw = sqrt_fp(w)`, `d1 = (ln_fp(fp_div(s, k)) + w/2) * FP / sw`
-//!   (signed division truncates toward zero), `d2 = d1 - sw`,
-//!   `call = floor(s*N(d1)/FP) - floor(k*N(d2)/FP)`,
-//!   `put  = floor(k*(FP-N(d2))/FP) - floor(s*(FP-N(d1))/FP)`, each clamped to
-//!   `[intrinsic, upper bound]` (call <= s, put <= k).
-//! * deltas: `N(d1)` and `N(d1) - FP`. With `w == 0` everything is intrinsic.
+//! Exact integer recipe (the TS SDK / Python backtest reproduce it bit-for-bit):
+//! * `ln_ks = 0` if `k == s`, else `ln_fp(fp_div(k, s))` (signed). This single
+//!   log is used for both the skew and d1 (d1 uses its negation; there is no
+//!   separate `ln_fp(fp_div(s, k))`).
+//! * `sigma = sigma_atm_ppm * 1e6 + skew_ppm * |ln_ks| / 1e6` (floor); skew is
+//!   the put skew when `ln_ks < 0`, else the call skew.
+//! * `w = sigma * sigma * secs / (FP * YEAR)` (single floor), plus
+//!   `event_var_ppm * 1e6` when the event flag is set; `w = 0` if `secs <= 0`
+//!   (the event term is dropped too).
+//! * `sw = sqrt_fp(w)`, `d1 = ((w / 2) - ln_ks) * FP / sw` (signed `/`
+//!   truncates toward zero), `d2 = d1 - sw`.
+//! * `call = clamp(floor((s*N(d1) - k*N(d2)) / FP), [max(s-k,0), s])`: the
+//!   difference is taken first (saturating at 0) and floored ONCE.
+//!   `put = clamp(floor((k*(FP-N(d2)) - s*(FP-N(d1))) / FP), [max(k-s,0), k])`.
+//! * `call_delta = N(d1)`, `put_delta = N(d1) - FP`. With `w == 0` everything
+//!   is intrinsic: call_delta = FP if s > k else 0; put_delta = -FP if s < k
+//!   else 0.
 use anchor_lang::prelude::*;
 
 use super::fixed::{fp_div, ln_fp, norm_cdf_fp, sqrt_fp, FP};
@@ -35,8 +40,10 @@ pub struct VolParams {
 #[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
 pub enum Side {
-    Long,  // 0
-    Short, // 1
+    // Discriminants are Long = 0, Short = 1 (pinned by `side_discriminants`);
+    // explicit `= n` values break `anchor idl build` for borsh enums.
+    Long,
+    Short,
 }
 
 /// ln(k/s) in FP (signed); 0 when k == s. Canonical log used by both the
@@ -468,7 +475,7 @@ mod tests {
             let sigma = sigma_at(&p, s, k).unwrap();
             let w = total_variance(sigma, secs, event_var_ppm, event_before_expiry).unwrap();
             pricing.push(format!(
-                "    {{ \"S\": {}, \"K\": {}, \"secs\": {secs}, \"sigma_atm\": {atm}, \"skew_put\": {skp}, \"skew_call\": {skc}, \"event_var_ppm\": {event_var_ppm}, \"event_before_expiry\": {event_before_expiry}, \"sigma\": {}, \"w\": {}, \"call\": {}, \"put\": {}, \"call_delta\": {}, \"put_delta\": \"{}\" }}",
+                "    {{ \"S\": {}, \"K\": {}, \"secs\": \"{secs}\", \"sigma_atm\": \"{atm}\", \"skew_put\": \"{skp}\", \"skew_call\": \"{skc}\", \"event_var_ppm\": \"{event_var_ppm}\", \"event_before_expiry\": {event_before_expiry}, \"sigma\": {}, \"w\": {}, \"call\": {}, \"put\": {}, \"call_delta\": {}, \"put_delta\": \"{}\" }}",
                 q(s), q(k), q(sigma), q(w),
                 q(call_price(s, k, w).unwrap()), q(put_price(s, k, w).unwrap()),
                 q(call_delta(s, k, w).unwrap()), put_delta(s, k, w).unwrap()
@@ -481,7 +488,7 @@ mod tests {
             (100 * FP, 100 * FP),
         ] {
             pricing.push(format!(
-                "    {{ \"S\": {}, \"K\": {}, \"secs\": 0, \"sigma_atm\": 500000, \"skew_put\": 0, \"skew_call\": 0, \"event_var_ppm\": 10000, \"event_before_expiry\": true, \"sigma\": {}, \"w\": \"0\", \"call\": {}, \"put\": {}, \"call_delta\": {}, \"put_delta\": \"{}\" }}",
+                "    {{ \"S\": {}, \"K\": {}, \"secs\": \"0\", \"sigma_atm\": \"500000\", \"skew_put\": \"0\", \"skew_call\": \"0\", \"event_var_ppm\": \"10000\", \"event_before_expiry\": true, \"sigma\": {}, \"w\": \"0\", \"call\": {}, \"put\": {}, \"call_delta\": {}, \"put_delta\": \"{}\" }}",
                 q(s), q(k), q(500_000_000_000), q(call_price(s, k, 0).unwrap()), q(put_price(s, k, 0).unwrap()),
                 q(call_delta(s, k, 0).unwrap()), put_delta(s, k, 0).unwrap()
             ));
@@ -501,10 +508,10 @@ mod tests {
         ] {
             let o = match strike_at(r, idx, sp) {
                 Ok(v) => format!("\"out\": \"{v}\""),
-                Err(_) => "\"err\": \"LeverageOutOfBounds\"".into(),
+                Err(_) => "\"err\": \"StrikeOffGrid\"".into(),
             };
             strike.push(format!(
-                "    {{ \"ref_price\": {}, \"idx\": {idx}, \"spacing_bps\": {sp}, {o} }}",
+                "    {{ \"ref_price\": {}, \"idx\": \"{idx}\", \"spacing_bps\": \"{sp}\", {o} }}",
                 q(r)
             ));
         }
@@ -529,7 +536,7 @@ mod tests {
             ] {
                 let r = check_leverage(side, s * FP, k * FP, l).is_ok();
                 lev.push(format!(
-                    "    {{ \"side\": {}, \"S\": {}, \"K\": {}, \"max_lev\": {l}, \"ok\": {r} }}",
+                    "    {{ \"side\": \"{}\", \"S\": {}, \"K\": {}, \"max_lev\": \"{l}\", \"ok\": {r} }}",
                     side as u8,
                     q(s * FP),
                     q(k * FP)
@@ -542,8 +549,6 @@ mod tests {
         let mut fund = Vec::new();
         let mut pay = Vec::new();
         for i in 0..60usize {
-            let c = &pricing[i * 4];
-            let _ = c;
             let s = spots[i % spots.len()];
             let k = if i % 2 == 0 {
                 s * 9_000 / 10_000
@@ -565,7 +570,7 @@ mod tests {
                 Err(_) => "\"err\": \"MathOverflow\"".into(),
             };
             mv.push(format!(
-                "    {{ \"side\": {}, \"S\": {}, \"K\": {}, \"w\": {}, \"qty\": \"{qty}\", {o} }}",
+                "    {{ \"side\": \"{}\", \"S\": {}, \"K\": {}, \"w\": {}, \"qty\": \"{qty}\", {o} }}",
                 side as u8,
                 q(s),
                 q(k),
@@ -576,19 +581,19 @@ mod tests {
             let spread = [0u16, 25, 100, 300, 2_500][i % 5];
             let minfee = [0u16, 5, 20, 50][i % 4];
             let fa = [0u64, 1, 777, 123_456][i % 4];
-            ask.push(format!("    {{ \"model\": \"{model}\", \"notional_usdc\": \"{notional}\", \"spread_bps\": {spread}, \"min_fee_bps\": {minfee}, \"funding_addon_usdc\": \"{fa}\", \"out\": \"{}\" }}",
+            ask.push(format!("    {{ \"model\": \"{model}\", \"notional_usdc\": \"{notional}\", \"spread_bps\": \"{spread}\", \"min_fee_bps\": \"{minfee}\", \"funding_addon_usdc\": \"{fa}\", \"out\": \"{}\" }}",
                 ask_usdc(model, notional, spread, minfee, fa)));
             bid.push(format!(
-                "    {{ \"model\": \"{model}\", \"spread_bps\": {spread}, \"out\": \"{}\" }}",
+                "    {{ \"model\": \"{model}\", \"spread_bps\": \"{spread}\", \"out\": \"{}\" }}",
                 bid_usdc(model, spread)
             ));
             let delta = (rnd() as u128) % (FP + 1);
             let rate = [0u64, 10, 100, 2_500][i % 4];
             let fsecs = [0i64, 3_600, 86_400, 1_209_600, -5][i % 5];
-            fund.push(format!("    {{ \"notional_usdc\": \"{notional}\", \"delta_abs\": {}, \"rate_ppm_per_hour\": \"{rate}\", \"secs\": {fsecs}, \"out\": \"{}\" }}",
+            fund.push(format!("    {{ \"notional_usdc\": \"{notional}\", \"delta_abs\": {}, \"rate_ppm_per_hour\": \"{rate}\", \"secs\": \"{fsecs}\", \"out\": \"{}\" }}",
                 q(delta), funding_addon_usdc(notional, delta, rate, fsecs)));
             let settle = s * (5_000 + rnd() as u128 % 10_001) / 10_000;
-            pay.push(format!("    {{ \"side\": {}, \"K\": {}, \"settle\": {}, \"qty\": \"{qty}\", \"out\": \"{}\" }}",
+            pay.push(format!("    {{ \"side\": \"{}\", \"K\": {}, \"settle\": {}, \"qty\": \"{qty}\", \"out\": \"{}\" }}",
                 side as u8, q(k), q(settle), payoff_usdc(side, k, settle, qty)));
         }
         let arr =
@@ -607,5 +612,159 @@ mod tests {
         let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/vectors/bs.json");
         std::fs::create_dir_all(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/vectors")).unwrap();
         std::fs::write(path, json).unwrap();
+    }
+
+    #[test]
+    fn side_discriminants() {
+        assert_eq!(Side::Long as u8, 0);
+        assert_eq!(Side::Short as u8, 1);
+    }
+
+    /// Replays tests/vectors/bs.json (all arrays) against the Rust functions.
+    #[test]
+    fn replay_vectors() {
+        use crate::math::quote::*;
+        use std::collections::HashMap;
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/vectors/bs.json");
+        let Ok(text) = std::fs::read_to_string(path) else {
+            return;
+        };
+        let mut rows: HashMap<String, Vec<HashMap<String, String>>> = HashMap::new();
+        let mut cur = String::new();
+        for line in text.lines() {
+            let l = line.trim();
+            if l.ends_with("[") {
+                cur = l.split('"').nth(1).unwrap().to_string();
+            } else if l.starts_with('{') && l.len() > 1 {
+                let body = l
+                    .trim_end_matches(',')
+                    .trim_start_matches('{')
+                    .trim_end_matches('}');
+                let mut m = HashMap::new();
+                for kv in body.split(", ") {
+                    let (k, v) = kv.trim().split_once(": ").unwrap();
+                    m.insert(
+                        k.trim_matches('"').to_string(),
+                        v.trim_matches('"').to_string(),
+                    );
+                }
+                rows.entry(cur.clone()).or_default().push(m);
+            }
+        }
+        let u = |m: &HashMap<String, String>, k: &str| m[k].parse::<u128>().unwrap();
+        let side = |m: &HashMap<String, String>| {
+            if m["side"] == "0" {
+                Side::Long
+            } else {
+                Side::Short
+            }
+        };
+        let out_or_err = |m: &HashMap<String, String>, r: Result<String>| match (m.get("out"), r) {
+            (Some(o), Ok(v)) => assert_eq!(*o, v, "{m:?}"),
+            (None, Err(_)) => assert!(m.contains_key("err"), "{m:?}"),
+            (o, r) => panic!("mismatch {m:?} {o:?} {:?}", r.is_ok()),
+        };
+        let g = |n: &str| rows.get(n).unwrap_or_else(|| panic!("missing array {n}"));
+        assert!(g("vectors").len() >= 300);
+        for m in g("vectors") {
+            let p = VolParams {
+                sigma_atm_ppm: u(m, "sigma_atm") as u64,
+                skew_put_ppm: u(m, "skew_put") as u64,
+                skew_call_ppm: u(m, "skew_call") as u64,
+            };
+            let (s, k) = (u(m, "S"), u(m, "K"));
+            let secs: i64 = m["secs"].parse().unwrap();
+            let sigma = sigma_at(&p, s, k).unwrap();
+            assert_eq!(sigma.to_string(), m["sigma"], "{m:?}");
+            let w = total_variance(
+                sigma,
+                secs,
+                u(m, "event_var_ppm") as u64,
+                m["event_before_expiry"] == "true",
+            )
+            .unwrap();
+            assert_eq!(w.to_string(), m["w"], "{m:?}");
+            assert_eq!(call_price(s, k, w).unwrap().to_string(), m["call"], "{m:?}");
+            assert_eq!(put_price(s, k, w).unwrap().to_string(), m["put"], "{m:?}");
+            assert_eq!(
+                call_delta(s, k, w).unwrap().to_string(),
+                m["call_delta"],
+                "{m:?}"
+            );
+            assert_eq!(
+                put_delta(s, k, w).unwrap().to_string(),
+                m["put_delta"],
+                "{m:?}"
+            );
+            let e = call_eval(
+                &p,
+                s,
+                k,
+                secs,
+                u(m, "event_var_ppm") as u64,
+                m["event_before_expiry"] == "true",
+            )
+            .unwrap();
+            assert_eq!(
+                (e.price.to_string(), e.delta.to_string()),
+                (m["call"].clone(), m["call_delta"].clone())
+            );
+        }
+        for m in g("strike_at") {
+            out_or_err(
+                m,
+                strike_at(
+                    u(m, "ref_price"),
+                    m["idx"].parse().unwrap(),
+                    m["spacing_bps"].parse().unwrap(),
+                )
+                .map(|v| v.to_string()),
+            );
+        }
+        for m in g("leverage") {
+            let r = check_leverage(side(m), u(m, "S"), u(m, "K"), m["max_lev"].parse().unwrap())
+                .is_ok();
+            assert_eq!(r, m["ok"] == "true", "{m:?}");
+        }
+        for m in g("model_value_usdc") {
+            out_or_err(
+                m,
+                model_value_usdc(side(m), u(m, "S"), u(m, "K"), u(m, "w"), u(m, "qty") as u64)
+                    .map(|v| v.to_string()),
+            );
+        }
+        for m in g("ask_usdc") {
+            let v = ask_usdc(
+                u(m, "model") as u64,
+                u(m, "notional_usdc") as u64,
+                u(m, "spread_bps") as u16,
+                u(m, "min_fee_bps") as u16,
+                u(m, "funding_addon_usdc") as u64,
+            );
+            assert_eq!(v.to_string(), m["out"], "{m:?}");
+        }
+        for m in g("bid_usdc") {
+            assert_eq!(
+                bid_usdc(u(m, "model") as u64, u(m, "spread_bps") as u16).to_string(),
+                m["out"],
+                "{m:?}"
+            );
+        }
+        for m in g("funding_addon_usdc") {
+            let v = funding_addon_usdc(
+                u(m, "notional_usdc") as u64,
+                u(m, "delta_abs"),
+                u(m, "rate_ppm_per_hour") as u64,
+                m["secs"].parse().unwrap(),
+            );
+            assert_eq!(v.to_string(), m["out"], "{m:?}");
+        }
+        for m in g("payoff_usdc") {
+            assert_eq!(
+                payoff_usdc(side(m), u(m, "K"), u(m, "settle"), u(m, "qty") as u64).to_string(),
+                m["out"],
+                "{m:?}"
+            );
+        }
     }
 }

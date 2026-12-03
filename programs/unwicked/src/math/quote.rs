@@ -4,8 +4,9 @@
 //! Rounding is always in the protocol's favour: model value floors, ask
 //! ceils, bid floors, funding ceils, payoff floors. The u64-returning
 //! functions without `Result` saturate at `u64::MAX` on (unreachable in
-//! practice) overflow; saturation never makes a quote cheaper for the buyer
-//! or the payoff larger than the true value by more than the cap.
+//! practice) overflow: the true value then exceeds `u64::MAX`, so a saturated
+//! payoff is never more than the true payoff, and a saturated ask only makes
+//! the quote more expensive for the buyer.
 use anchor_lang::prelude::*;
 
 use super::bs::{call_price, put_price, Side};
@@ -84,7 +85,7 @@ fn sat_u64(x: u128) -> u64 {
 pub fn strike_at(ref_price: u128, idx: i16, spacing_bps: u16) -> Result<u128> {
     let factor = 10_000i64 + (idx as i64) * (spacing_bps as i64);
     if factor <= 0 {
-        return Err(error!(UnwickedError::LeverageOutOfBounds));
+        return Err(error!(UnwickedError::StrikeOffGrid));
     }
     mul_div(ref_price, factor as u128, BPS, Rounding::Floor)
 }
@@ -129,7 +130,7 @@ pub fn model_value_usdc(side: Side, s: u128, k: u128, w: u128, qty: u64) -> Resu
     )?)
 }
 
-/// ask = model + max(ceil(model * spread / 1e4), ceil(notional * min_fee / 1e4))
+/// ask = model + ceil(model * spread / 1e4) + ceil(notional * min_fee / 1e4)
 /// + funding add-on. Saturates at u64::MAX.
 pub fn ask_usdc(
     model: u64,
@@ -139,7 +140,7 @@ pub fn ask_usdc(
     funding_addon_usdc: u64,
 ) -> u64 {
     let c = |x: u64, bps: u16| (x as u128 * bps as u128).div_ceil(BPS as u128);
-    let fee = c(model, spread_bps).max(c(notional_usdc, min_fee_bps));
+    let fee = c(model, spread_bps) + c(notional_usdc, min_fee_bps);
     sat_u64(model as u128 + fee + funding_addon_usdc as u128)
 }
 
@@ -229,7 +230,11 @@ mod tests {
         assert_eq!(bid_usdc(1_000, 300), 970);
         assert_eq!(ask_usdc(1_000, 0, 300, 0, 0), 1_030);
         assert_eq!(ask_usdc(1, 0, 1, 0, 0), 2); // ceil
-        assert_eq!(ask_usdc(100, 1_000_000, 10, 20, 5), 100 + 2_000 + 5); // min fee dominates
+        assert_eq!(ask_usdc(100, 1_000_000, 10, 20, 5), 100 + 1 + 2_000 + 5); // fees add
+                                                                              // rounding direction pins
+        assert_eq!(ask_usdc(0, 1, 0, 1, 0), 1); // min fee ceils
+        assert_eq!(bid_usdc(7, 1), 6); // bid floors
+        assert_eq!(bid_usdc(1, 1), 0);
     }
 
     #[test]
@@ -293,6 +298,16 @@ mod tests {
 
     #[test]
     fn model_value_basic_and_extreme() {
+        // fractional USDC floors: qty 1 (1e-8) of a $10 option = 0.1 micro-USDC -> 0
+        assert_eq!(
+            model_value_usdc(Side::Long, 100 * FP, 90 * FP, 0, 1).unwrap(),
+            0
+        );
+        // qty 150 (1.5e-6) of a $1 option = 1.5 micro-USDC -> 1 (floor, not 2)
+        assert_eq!(
+            model_value_usdc(Side::Long, 100 * FP, 99 * FP, 0, 150).unwrap(),
+            1
+        );
         let s = 100 * FP;
         let w = FP / 100;
         let v = model_value_usdc(Side::Long, s, 90 * FP, w, 100_000_000).unwrap();
