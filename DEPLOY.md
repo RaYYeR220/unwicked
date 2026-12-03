@@ -33,7 +33,7 @@ Install once: `pnpm install`, then `pnpm --filter @unwicked/sdk build` (the scri
 
 ## Funding
 
-Send both to the deployer, `4jT49J3R...vuFgT`. Numbers come from mainnet's `getMinimumBalanceForRentExemption` (5,080 lamports per byte plus the 128-byte header) and the size of `target/deploy/unwicked.so` (876,904 bytes with the size-optimised release profile; the hash goes in `deployments/mainnet.json`). Re-run the arithmetic after a rebuild: `solana rent` reads whatever cluster your CLI points at (devnet by default here), so use `--url https://api.mainnet-beta.solana.com` or ask `pnpm init:mainnet`, which prints its own estimate. The figures below are the read-only RPC call `getMinimumBalanceForRentExemption` on mainnet-beta for 963,045 bytes (program data account: 45-byte header + `--max-len 963000`, the binary plus about 10%), 876,941 bytes (upload buffer: 37-byte header + binary) and 36 bytes (program account):
+Send both to the deployer, `4jT49J3R...vuFgT`. Numbers come from mainnet's `getMinimumBalanceForRentExemption` (5,080 lamports per byte plus the 128-byte header) and the size of `target/deploy/unwicked.so` (877,128 bytes with the size-optimised release profile; the hash goes in `deployments/mainnet.json`). Re-run the arithmetic after a rebuild: `solana rent` reads whatever cluster your CLI points at (devnet by default here), so use `--url https://api.mainnet-beta.solana.com` or ask `pnpm init:mainnet`, which prints its own estimate. The figures below are the read-only RPC call `getMinimumBalanceForRentExemption` on mainnet-beta for 963,045 bytes (program data account: 45-byte header + `--max-len 963000`, the binary plus about 10%), 877,165 bytes (upload buffer: 37-byte header + binary) and 36 bytes (program account):
 
 ```sh
 curl -s https://api.mainnet-beta.solana.com -H 'content-type: application/json'   -d '{"jsonrpc":"2.0","id":1,"method":"getMinimumBalanceForRentExemption","params":[963045]}'   # 4,892,918,840 lamports
@@ -44,7 +44,7 @@ curl -s https://api.mainnet-beta.solana.com -H 'content-type: application/json' 
 | Item | SOL |
 | - | - |
 | Program data account, `--max-len 963000` (permanent) | 4.893 |
-| Upload buffer, same size as the binary (refunded when the deploy finishes) | 4.456 |
+| Upload buffer, same size as the binary (refunded when the deploy finishes) | 4.457 |
 | Program account | 0.001 |
 | **Conservative peak during `solana program deploy`**: buffer and data account both funded at once (rent only; about 0.01 more for the roughly 900 write transactions, more with a priority fee) | **9.35** |
 | Init: Config, Vault, 10 markets, 20 series, token accounts, Phoenix trader accounts, lookup table, demo SOL, fees | 0.21 (0.25 with buffer) |
@@ -53,24 +53,24 @@ curl -s https://api.mainnet-beta.solana.com -H 'content-type: application/json' 
 
 Two honest numbers for the peak. If the upgradeable loader funds the data account from the buffer's lamports when it finishes, the real peak is about the locked 4.89 SOL plus fees. If it creates the data account from the payer and only refunds the buffer afterwards, the peak is the 9.35 above. I have not run a deploy to tell which, so fund the conservative figure; whatever the loader does not need comes straight back.
 
-`--max-len 963000` leaves about 10% room for a bigger upgrade. Without it the data account is exactly the binary's size (4.456 SOL, peak 8.91 SOL) and any larger build needs `solana program extend`. Your call; the table above assumes the headroom.
+`--max-len 963000` leaves about 10% room for a bigger upgrade. Without it the data account is exactly the binary's size (4.457 SOL, peak 8.91 SOL) and any larger build needs `solana program extend`. Your call; the table above assumes the headroom.
 
-**Keeper wallet.** It pays for every keeper transaction. The estimate below is computed from the job plan (`services/keeper/README.md`) for a realistic launch: 10 markets, about 14 live series, about 5 of them holding positions, spread over 4 markets with a hedge. Each transaction pays 5,000 lamports per signature. The keeper sets no compute-unit price, so its priority fee is 0 (`--priority-fee` applies to `init:mainnet` only). Empty series (no open position) cost nothing between creation and expiry: they are never updated or sampled.
+**Keeper wallet.** It pays for every keeper transaction. The estimate below is computed from the job plan (`services/keeper/README.md`) for a realistic launch: 10 markets, about 14 live series, about 5 of them holding positions, spread over 4 markets with a hedge. Each transaction pays 5,000 lamports per signature. The keeper sets no compute-unit price, so its priority fee is 0 (`--priority-fee` applies to `init:mainnet` only). Empty series (no open position) cost nothing between creation and expiry: they are never updated or sampled, and the first buy into one writes its cache itself.
 
 | Job | What it sends | Transactions a day | Signatures a day |
 | - | - | - | - |
 | `update_series` | every 10 s, series with positions only; 5 series of up to 3 used strike slots pack into 2 transactions (at most 4 per transaction and 1M CU) | 8,640 passes x 2 = 17,280 | 17,280 |
-| `refresh_nav` | every 45 s | 1,920 | 1,920 |
-| `sync_hedge` | every 5 min, markets with a recorded hedge (4) | 1,152 | 1,152 |
-| `hedge` | simulated every 20 s, sent only past the $25 band; assumed one send per hedged market per 10 min | 576 | 576 |
+| `refresh_nav` | every 45 s, with `update_series` in front for any series with positions whose cache aged (same transaction, no extra signature) | 1,920 | 1,920 |
+| `sync_hedge` | every 60 s, markets with a recorded hedge (4); markets recorded flat are skipped | 5,760 | 5,760 |
+| `hedge` | simulated every 20 s (free), sent only past the $25 band; assumed one send per hedged market per 10 min | 576 | 576 |
 | `oracle` (`set_risk_params`) | every 15 min, a push when params moved over 1% or are an hour old; assumed 2 pushes an hour per market | 480 | 960 (keeper pays, risk authority signs) |
 | `settle` | about 10.4 expiries a day (73 a week); about 4 with positions: 15 samples + finalize; about 6.4 empty: one finalize at the expiry | 70 | 70 |
 | `scheduler` (`create_series`) | about 10.4 a day | 11 | 11 |
 | lookup table extend | at most one per new series | 11 | 11 |
 | `move_collateral`, `sweep_collateral` | only when the margin band or a payout needs it | about 6 | about 6 |
-| **Total** | | **about 21,500** | **about 22,000 = 0.110 SOL** |
+| **Total** | | **about 26,100** | **about 26,600 = 0.133 SOL** |
 
-Not a fee, but also out of the keeper wallet: series rent, 3,322,320 lamports (526 bytes) per `create_series`, about 0.035 SOL a day and never refunded (no instruction closes a settled series); lookup-table growth, 162,560 lamports per address, about 0.002 SOL a day. **About 0.15 SOL a day in all.** The largest line is `update_series`: each series with positions that does not fit a shared transaction adds 8,640 transactions (0.043 SOL) a day, and one with 9 or more used strike slots always goes alone. For comparison, the earlier plan (every live series updated every 10 s, every market synced every 60 s, every expiry sampled) came to about 61,000 transactions, 0.31 SOL a day, on the same launch. Put 3 SOL on the keeper for the first two weeks (2.1 SOL at this rate) and watch `/health`.
+Not a fee, but also out of the keeper wallet: series rent, 3,322,320 lamports (526 bytes) per `create_series`, about 0.035 SOL a day and never refunded (no instruction closes a settled series); lookup-table growth, 162,560 lamports per address, about 0.002 SOL a day. **About 0.17 SOL a day in all.** The largest line is `update_series`: each series with positions that does not fit a shared transaction adds 8,640 transactions (0.043 SOL) a day, and one with 9 or more used strike slots always goes alone. For comparison, the earlier plan (every live series updated every 10 s, every market synced every 60 s, every expiry sampled) came to about 61,000 transactions, 0.31 SOL a day, on the same launch. Put 3 SOL on the keeper for the first two weeks (2.4 SOL at this rate) and watch `/health`.
 
 **USDC** (mainnet USDC, `EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v`, in the deployer's associated token account)
 
@@ -135,7 +135,7 @@ ls -l target/deploy/unwicked.so
 solana-verify get-executable-hash target/deploy/unwicked.so
 ```
 
-The hash of record is the executable hash: sha256 of the program bytes with trailing zero padding removed. `solana-verify get-executable-hash` prints it, and so does the on-chain read (`solana-verify get-program-hash`, and `pnpm verify:onchain`). A plain `sha256sum` of the `.so` is a different number whenever the file ends in zero bytes, and a deployed program data account is padded to `--max-len`, so never compare that one. Without `solana-verify`: `node -e` over the file, strip trailing zero bytes, sha256. For the current build it is `8d797a2afb6c699eb3344bddf4f21b2d6bcfc67efb3b56ffab08c64784d2f477` (876,889 bytes once trimmed); recompute after every rebuild. Put it in `deployments/mainnet.json` under `executableHash` before launch.
+The hash of record is the executable hash: sha256 of the program bytes with trailing zero padding removed. `solana-verify get-executable-hash` prints it, and so does the on-chain read (`solana-verify get-program-hash`, and `pnpm verify:onchain`). A plain `sha256sum` of the `.so` is a different number whenever the file ends in zero bytes, and a deployed program data account is padded to `--max-len`, so never compare that one. Without `solana-verify`: `node -e` over the file, strip trailing zero bytes, sha256. For the current build it is `394616601db30a39aba6572e76bd69a8cd4002a5004d21bfe19509a3261f437d` (877,113 bytes once trimmed); recompute after every rebuild. Put it in `deployments/mainnet.json` under `executableHash` before launch.
 
 Build from a clean checkout of the commit you are launching, without the `localnet-debug` feature (it is off by default; do not pass `--features`). Write down the commit and the executable hash.
 
