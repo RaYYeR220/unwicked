@@ -2,7 +2,11 @@
   "name": "unwicked",
   "private": true,
   "packageManager": "pnpm@9.15.0",
+  "engines": {
+    "node": ">=22.18"
+  },
   "scripts": {
+    "render:numbers": "node scripts/render-numbers.ts",
     "build:program": "anchor build --tools-version v1.52 --arch v0"
   }
 }

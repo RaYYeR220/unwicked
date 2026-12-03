@@ -1,0 +1,3651 @@
+{
+  "address": "uWeaZE11ceKe4bGXEYf8iLDVEWLQsczn3U7mHA7LKyG",
+  "metadata": {
+    "name": "unwicked",
+    "version": "0.1.0",
+    "spec": "0.1.0",
+    "description": "Protected perp tokens hedged on Phoenix perps"
+  },
+  "instructions": [
+    {
+      "name": "add_market",
+      "discriminator": [
+        41,
+        137,
+        185,
+        126,
+        69,
+        139,
+        254,
+        55
+      ],
+      "accounts": [
+        {
+          "name": "admin",
+          "writable": true,
+          "signer": true,
+          "relations": [
+            "config"
+          ]
+        },
+        {
+          "name": "config",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "market",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  109,
+                  97,
+                  114,
+                  107,
+                  101,
+                  116
+                ]
+              },
+              {
+                "kind": "arg",
+                "path": "args.symbol"
+              }
+            ]
+          }
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": [
+        {
+          "name": "args",
+          "type": {
+            "defined": {
+              "name": "AddMarketArgs"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "bench_math",
+      "docs": [
+        "Compute-cost probe: one pricing bundle (ln + sqrt + 2x norm_cdf).",
+        "Only exists in `localnet-debug` builds."
+      ],
+      "discriminator": [
+        158,
+        231,
+        243,
+        254,
+        132,
+        1,
+        141,
+        235
+      ],
+      "accounts": [],
+      "args": [
+        {
+          "name": "x",
+          "type": "i128"
+        }
+      ]
+    },
+    {
+      "name": "bench_math_part",
+      "docs": [
+        "Per-function probe: which = 1 ln, 2 sqrt, 3 cdf, 4 exp, other = empty."
+      ],
+      "discriminator": [
+        184,
+        89,
+        56,
+        0,
+        244,
+        120,
+        52,
+        87
+      ],
+      "accounts": [],
+      "args": [
+        {
+          "name": "x",
+          "type": "i128"
+        },
+        {
+          "name": "which",
+          "type": "u8"
+        }
+      ]
+    },
+    {
+      "name": "bench_price_delta",
+      "docs": [
+        "\"Price + delta\" probe for one strike: sigma_at + total_variance +",
+        "call price + call delta. `combined` uses the shared-d1 path."
+      ],
+      "discriminator": [
+        238,
+        24,
+        80,
+        7,
+        43,
+        204,
+        146,
+        251
+      ],
+      "accounts": [],
+      "args": [
+        {
+          "name": "s",
+          "type": "u128"
+        },
+        {
+          "name": "k",
+          "type": "u128"
+        },
+        {
+          "name": "secs",
+          "type": "i64"
+        },
+        {
+          "name": "sigma_atm_ppm",
+          "type": "u64"
+        },
+        {
+          "name": "skew_put_ppm",
+          "type": "u64"
+        },
+        {
+          "name": "skew_call_ppm",
+          "type": "u64"
+        },
+        {
+          "name": "combined",
+          "type": "bool"
+        }
+      ]
+    },
+    {
+      "name": "buy",
+      "docs": [
+        "Buy `qty` protected tokens of (series, strike, side) at the ask; the",
+        "whole cost (margin + fee) is paid up front."
+      ],
+      "discriminator": [
+        102,
+        6,
+        61,
+        18,
+        1,
+        218,
+        235,
+        234
+      ],
+      "accounts": [
+        {
+          "name": "buyer",
+          "docs": [
+            "Pays the cost, and the position account's rent if it is new."
+          ],
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "vault",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  97,
+                  117,
+                  108,
+                  116
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "vault_usdc",
+          "writable": true
+        },
+        {
+          "name": "market",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  109,
+                  97,
+                  114,
+                  107,
+                  101,
+                  116
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "market.symbol",
+                "account": "Market"
+              }
+            ]
+          }
+        },
+        {
+          "name": "series",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  115,
+                  101,
+                  114,
+                  105,
+                  101,
+                  115
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "series.market",
+                "account": "Series"
+              },
+              {
+                "kind": "account",
+                "path": "series.expiry_ts",
+                "account": "Series"
+              }
+            ]
+          }
+        },
+        {
+          "name": "position_mint",
+          "writable": true
+        },
+        {
+          "name": "buyer_position",
+          "docs": [
+            "(address pinned); the handler creates it if it doesn't exist yet"
+          ],
+          "writable": true
+        },
+        {
+          "name": "buyer_usdc",
+          "writable": true
+        },
+        {
+          "name": "perp_asset_map"
+        },
+        {
+          "name": "global_config"
+        },
+        {
+          "name": "token_program",
+          "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+        },
+        {
+          "name": "token_2022_program",
+          "address": "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb"
+        },
+        {
+          "name": "associated_token_program",
+          "address": "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL"
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": [
+        {
+          "name": "strike_idx",
+          "type": "i16"
+        },
+        {
+          "name": "side",
+          "type": {
+            "defined": {
+              "name": "Side"
+            }
+          }
+        },
+        {
+          "name": "qty",
+          "type": "u64"
+        },
+        {
+          "name": "max_cost_usdc",
+          "type": "u64"
+        }
+      ]
+    },
+    {
+      "name": "close",
+      "docs": [
+        "Sell `qty` protected tokens back to the vault at the bid (burned)."
+      ],
+      "discriminator": [
+        98,
+        165,
+        201,
+        177,
+        108,
+        65,
+        206,
+        96
+      ],
+      "accounts": [
+        {
+          "name": "holder",
+          "docs": [
+            "Owner of the tokens being sold back."
+          ],
+          "signer": true
+        },
+        {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "vault",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  97,
+                  117,
+                  108,
+                  116
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "vault_usdc",
+          "writable": true
+        },
+        {
+          "name": "market",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  109,
+                  97,
+                  114,
+                  107,
+                  101,
+                  116
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "market.symbol",
+                "account": "Market"
+              }
+            ]
+          }
+        },
+        {
+          "name": "series",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  115,
+                  101,
+                  114,
+                  105,
+                  101,
+                  115
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "series.market",
+                "account": "Series"
+              },
+              {
+                "kind": "account",
+                "path": "series.expiry_ts",
+                "account": "Series"
+              }
+            ]
+          }
+        },
+        {
+          "name": "position_mint",
+          "writable": true
+        },
+        {
+          "name": "holder_position",
+          "writable": true
+        },
+        {
+          "name": "holder_usdc",
+          "docs": [
+            "Receives the proceeds (any USDC account)."
+          ],
+          "writable": true
+        },
+        {
+          "name": "perp_asset_map"
+        },
+        {
+          "name": "global_config"
+        },
+        {
+          "name": "token_program",
+          "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+        },
+        {
+          "name": "token_2022_program",
+          "address": "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb"
+        }
+      ],
+      "args": [
+        {
+          "name": "strike_idx",
+          "type": "i16"
+        },
+        {
+          "name": "side",
+          "type": {
+            "defined": {
+              "name": "Side"
+            }
+          }
+        },
+        {
+          "name": "qty",
+          "type": "u64"
+        },
+        {
+          "name": "min_proceeds_usdc",
+          "type": "u64"
+        }
+      ]
+    },
+    {
+      "name": "create_series",
+      "discriminator": [
+        181,
+        9,
+        52,
+        120,
+        197,
+        221,
+        42,
+        142
+      ],
+      "accounts": [
+        {
+          "name": "signer",
+          "docs": [
+            "Keeper or admin (checked in the handler); pays the series rent."
+          ],
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "config",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "market",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  109,
+                  97,
+                  114,
+                  107,
+                  101,
+                  116
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "market.symbol",
+                "account": "Market"
+              }
+            ]
+          }
+        },
+        {
+          "name": "series",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  115,
+                  101,
+                  114,
+                  105,
+                  101,
+                  115
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "market"
+              },
+              {
+                "kind": "arg",
+                "path": "expiry_ts"
+              }
+            ]
+          }
+        },
+        {
+          "name": "perp_asset_map"
+        },
+        {
+          "name": "global_config"
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": [
+        {
+          "name": "expiry_ts",
+          "type": "i64"
+        },
+        {
+          "name": "kind",
+          "type": "u8"
+        },
+        {
+          "name": "label",
+          "type": {
+            "array": [
+              "u8",
+              24
+            ]
+          }
+        },
+        {
+          "name": "event_ts",
+          "type": "i64"
+        },
+        {
+          "name": "event_var_ppm",
+          "type": "u64"
+        },
+        {
+          "name": "sale_cutoff_secs",
+          "type": "i64"
+        }
+      ]
+    },
+    {
+      "name": "debug_deposit",
+      "docs": [
+        "Hedger PDA deposits USDC -> Ember -> Phoenix collateral by CPI."
+      ],
+      "discriminator": [
+        152,
+        165,
+        123,
+        153,
+        202,
+        123,
+        98,
+        241
+      ],
+      "accounts": [
+        {
+          "name": "admin",
+          "signer": true,
+          "relations": [
+            "config"
+          ]
+        },
+        {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "vault",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  97,
+                  117,
+                  108,
+                  116
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "hedger",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  104,
+                  101,
+                  100,
+                  103,
+                  101,
+                  114
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "trader_account",
+          "writable": true
+        },
+        {
+          "name": "hedger_usdc",
+          "writable": true
+        },
+        {
+          "name": "hedger_collateral",
+          "writable": true
+        },
+        {
+          "name": "usdc_mint"
+        },
+        {
+          "name": "collateral_mint",
+          "writable": true
+        },
+        {
+          "name": "ember_state"
+        },
+        {
+          "name": "ember_vault",
+          "writable": true
+        },
+        {
+          "name": "global_vault",
+          "writable": true
+        },
+        {
+          "name": "global_config",
+          "writable": true
+        },
+        {
+          "name": "log_authority"
+        },
+        {
+          "name": "perp_asset_map",
+          "writable": true
+        },
+        {
+          "name": "withdraw_queue",
+          "writable": true
+        },
+        {
+          "name": "phoenix_program"
+        },
+        {
+          "name": "ember_program"
+        },
+        {
+          "name": "token_program",
+          "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+        }
+      ],
+      "args": [
+        {
+          "name": "amount",
+          "type": "u64"
+        }
+      ]
+    },
+    {
+      "name": "debug_hedge",
+      "docs": [
+        "Hedger PDA places an IOC market order by CPI."
+      ],
+      "discriminator": [
+        161,
+        75,
+        47,
+        144,
+        46,
+        92,
+        214,
+        90
+      ],
+      "accounts": [
+        {
+          "name": "admin",
+          "signer": true,
+          "relations": [
+            "config"
+          ]
+        },
+        {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "vault",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  97,
+                  117,
+                  108,
+                  116
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "market",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  109,
+                  97,
+                  114,
+                  107,
+                  101,
+                  116
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "market.symbol",
+                "account": "Market"
+              }
+            ]
+          }
+        },
+        {
+          "name": "hedger",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  104,
+                  101,
+                  100,
+                  103,
+                  101,
+                  114
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "trader_account",
+          "writable": true
+        },
+        {
+          "name": "perp_asset_map",
+          "writable": true
+        },
+        {
+          "name": "orderbook",
+          "writable": true
+        },
+        {
+          "name": "spline_collection",
+          "writable": true
+        },
+        {
+          "name": "global_config",
+          "writable": true
+        },
+        {
+          "name": "log_authority"
+        },
+        {
+          "name": "phoenix_program"
+        }
+      ],
+      "args": [
+        {
+          "name": "asset",
+          "type": "u32"
+        },
+        {
+          "name": "side",
+          "type": "u8"
+        },
+        {
+          "name": "lots",
+          "type": "u64"
+        }
+      ]
+    },
+    {
+      "name": "debug_open_isolated",
+      "docs": [
+        "Hedger PDA opens isolated subaccount `sub` and trades from it by CPI."
+      ],
+      "discriminator": [
+        38,
+        167,
+        91,
+        201,
+        101,
+        158,
+        33,
+        78
+      ],
+      "accounts": [
+        {
+          "name": "admin",
+          "writable": true,
+          "signer": true,
+          "relations": [
+            "config"
+          ]
+        },
+        {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "vault",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  97,
+                  117,
+                  108,
+                  116
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "market",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  109,
+                  97,
+                  114,
+                  107,
+                  101,
+                  116
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "market.symbol",
+                "account": "Market"
+              }
+            ]
+          }
+        },
+        {
+          "name": "hedger",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  104,
+                  101,
+                  100,
+                  103,
+                  101,
+                  114
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "parent_trader_account",
+          "writable": true
+        },
+        {
+          "name": "child_trader_account",
+          "writable": true
+        },
+        {
+          "name": "perp_asset_map",
+          "writable": true
+        },
+        {
+          "name": "orderbook",
+          "writable": true
+        },
+        {
+          "name": "spline_collection",
+          "writable": true
+        },
+        {
+          "name": "global_config",
+          "writable": true
+        },
+        {
+          "name": "log_authority"
+        },
+        {
+          "name": "phoenix_program"
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": [
+        {
+          "name": "sub",
+          "type": "u8"
+        },
+        {
+          "name": "amount",
+          "type": "u64"
+        },
+        {
+          "name": "asset",
+          "type": "u32"
+        },
+        {
+          "name": "side",
+          "type": "u8"
+        },
+        {
+          "name": "lots",
+          "type": "u64"
+        }
+      ]
+    },
+    {
+      "name": "debug_read",
+      "docs": [
+        "Mark, Hawkeye position and equity of the hedger, as return data."
+      ],
+      "discriminator": [
+        191,
+        111,
+        217,
+        193,
+        233,
+        168,
+        112,
+        107
+      ],
+      "accounts": [
+        {
+          "name": "admin",
+          "signer": true,
+          "relations": [
+            "config"
+          ]
+        },
+        {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "vault",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  97,
+                  117,
+                  108,
+                  116
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "market",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  109,
+                  97,
+                  114,
+                  107,
+                  101,
+                  116
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "market.symbol",
+                "account": "Market"
+              }
+            ]
+          }
+        },
+        {
+          "name": "trader_account"
+        },
+        {
+          "name": "perp_asset_map"
+        },
+        {
+          "name": "global_config"
+        },
+        {
+          "name": "phoenix_program"
+        },
+        {
+          "name": "hawkeye_program"
+        }
+      ],
+      "args": [
+        {
+          "name": "asset",
+          "type": "u32"
+        },
+        {
+          "name": "sub",
+          "type": "u8"
+        }
+      ]
+    },
+    {
+      "name": "debug_withdraw",
+      "docs": [
+        "Hedger PDA withdraws Phoenix collateral -> Ember -> USDC by CPI."
+      ],
+      "discriminator": [
+        7,
+        187,
+        94,
+        6,
+        140,
+        203,
+        93,
+        55
+      ],
+      "accounts": [
+        {
+          "name": "admin",
+          "signer": true,
+          "relations": [
+            "config"
+          ]
+        },
+        {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "vault",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  97,
+                  117,
+                  108,
+                  116
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "hedger",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  104,
+                  101,
+                  100,
+                  103,
+                  101,
+                  114
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "trader_account",
+          "writable": true
+        },
+        {
+          "name": "hedger_usdc",
+          "writable": true
+        },
+        {
+          "name": "hedger_collateral",
+          "writable": true
+        },
+        {
+          "name": "usdc_mint"
+        },
+        {
+          "name": "collateral_mint",
+          "writable": true
+        },
+        {
+          "name": "ember_state"
+        },
+        {
+          "name": "ember_vault",
+          "writable": true
+        },
+        {
+          "name": "global_vault",
+          "writable": true
+        },
+        {
+          "name": "global_config",
+          "writable": true
+        },
+        {
+          "name": "log_authority"
+        },
+        {
+          "name": "perp_asset_map",
+          "writable": true
+        },
+        {
+          "name": "withdraw_queue",
+          "writable": true
+        },
+        {
+          "name": "phoenix_program"
+        },
+        {
+          "name": "ember_program"
+        },
+        {
+          "name": "token_program",
+          "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+        }
+      ],
+      "args": [
+        {
+          "name": "amount",
+          "type": "u64"
+        }
+      ]
+    },
+    {
+      "name": "deposit",
+      "discriminator": [
+        242,
+        35,
+        198,
+        137,
+        82,
+        225,
+        242,
+        182
+      ],
+      "accounts": [
+        {
+          "name": "user",
+          "signer": true
+        },
+        {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "vault",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  97,
+                  117,
+                  108,
+                  116
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "vault_usdc",
+          "writable": true
+        },
+        {
+          "name": "share_mint",
+          "writable": true,
+          "relations": [
+            "vault"
+          ]
+        },
+        {
+          "name": "user_usdc",
+          "writable": true
+        },
+        {
+          "name": "user_shares",
+          "writable": true
+        },
+        {
+          "name": "token_program",
+          "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+        },
+        {
+          "name": "token_2022_program",
+          "address": "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb"
+        }
+      ],
+      "args": [
+        {
+          "name": "usdc_amount",
+          "type": "u64"
+        },
+        {
+          "name": "min_shares",
+          "type": "u64"
+        }
+      ]
+    },
+    {
+      "name": "init_config",
+      "discriminator": [
+        23,
+        235,
+        115,
+        232,
+        168,
+        96,
+        1,
+        231
+      ],
+      "accounts": [
+        {
+          "name": "admin",
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "config",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "usdc_mint"
+        },
+        {
+          "name": "program",
+          "docs": [
+            "This program; its upgrade authority is the only party allowed to init."
+          ],
+          "address": "uWeaZE11ceKe4bGXEYf8iLDVEWLQsczn3U7mHA7LKyG"
+        },
+        {
+          "name": "program_data"
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": [
+        {
+          "name": "params",
+          "type": {
+            "defined": {
+              "name": "InitConfigParams"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "init_hedger",
+      "discriminator": [
+        185,
+        79,
+        237,
+        154,
+        181,
+        157,
+        40,
+        28
+      ],
+      "accounts": [
+        {
+          "name": "admin",
+          "signer": true,
+          "relations": [
+            "config"
+          ]
+        },
+        {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "vault",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  97,
+                  117,
+                  108,
+                  116
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "hedger",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  104,
+                  101,
+                  100,
+                  103,
+                  101,
+                  114
+                ]
+              }
+            ]
+          }
+        }
+      ],
+      "args": []
+    },
+    {
+      "name": "init_position_mint",
+      "discriminator": [
+        183,
+        170,
+        210,
+        142,
+        202,
+        143,
+        188,
+        90
+      ],
+      "accounts": [
+        {
+          "name": "payer",
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "series",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  115,
+                  101,
+                  114,
+                  105,
+                  101,
+                  115
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "series.market",
+                "account": "Series"
+              },
+              {
+                "kind": "account",
+                "path": "series.expiry_ts",
+                "account": "Series"
+              }
+            ]
+          }
+        },
+        {
+          "name": "market",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  109,
+                  97,
+                  114,
+                  107,
+                  101,
+                  116
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "market.symbol",
+                "account": "Market"
+              }
+            ]
+          }
+        },
+        {
+          "name": "position_mint",
+          "writable": true
+        },
+        {
+          "name": "token_2022_program",
+          "address": "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb"
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": [
+        {
+          "name": "strike_idx",
+          "type": "i16"
+        },
+        {
+          "name": "side",
+          "type": {
+            "defined": {
+              "name": "Side"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "init_vault",
+      "discriminator": [
+        77,
+        79,
+        85,
+        150,
+        33,
+        217,
+        52,
+        106
+      ],
+      "accounts": [
+        {
+          "name": "admin",
+          "writable": true,
+          "signer": true,
+          "relations": [
+            "config"
+          ]
+        },
+        {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "vault",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  97,
+                  117,
+                  108,
+                  116
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "usdc_mint",
+          "relations": [
+            "config"
+          ]
+        },
+        {
+          "name": "vault_usdc",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  97,
+                  117,
+                  108,
+                  116,
+                  45,
+                  117,
+                  115,
+                  100,
+                  99
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "share_mint",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  115,
+                  104,
+                  97,
+                  114,
+                  101,
+                  45,
+                  109,
+                  105,
+                  110,
+                  116
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "token_program",
+          "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+        },
+        {
+          "name": "token_2022_program",
+          "address": "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb"
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": []
+    },
+    {
+      "name": "refresh_nav",
+      "docs": [
+        "Recompute the vault NAV and stress loss from every live series cache",
+        "and the hedger's Phoenix equity (permissionless; account layout in",
+        "`ix::vault`)."
+      ],
+      "discriminator": [
+        226,
+        197,
+        142,
+        96,
+        24,
+        31,
+        108,
+        15
+      ],
+      "accounts": [
+        {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "vault",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  97,
+                  117,
+                  108,
+                  116
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "vault_usdc"
+        },
+        {
+          "name": "trader_account",
+          "docs": [
+            "the read helpers (or as the empty trader PDA)"
+          ]
+        },
+        {
+          "name": "hedger_usdc"
+        },
+        {
+          "name": "hedger_collateral",
+          "docs": [
+            "(address pinned)"
+          ]
+        },
+        {
+          "name": "collateral_mint",
+          "docs": [
+            "decimals must equal USDC's"
+          ]
+        },
+        {
+          "name": "perp_asset_map"
+        },
+        {
+          "name": "global_config"
+        },
+        {
+          "name": "phoenix_program"
+        },
+        {
+          "name": "hawkeye_program"
+        }
+      ],
+      "args": []
+    },
+    {
+      "name": "set_paused",
+      "discriminator": [
+        91,
+        60,
+        125,
+        192,
+        176,
+        225,
+        166,
+        218
+      ],
+      "accounts": [
+        {
+          "name": "admin",
+          "signer": true,
+          "relations": [
+            "config"
+          ]
+        },
+        {
+          "name": "config",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        }
+      ],
+      "args": [
+        {
+          "name": "paused",
+          "type": "bool"
+        }
+      ]
+    },
+    {
+      "name": "set_risk_params",
+      "discriminator": [
+        203,
+        154,
+        198,
+        239,
+        21,
+        242,
+        173,
+        235
+      ],
+      "accounts": [
+        {
+          "name": "signer",
+          "signer": true
+        },
+        {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "market",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  109,
+                  97,
+                  114,
+                  107,
+                  101,
+                  116
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "market.symbol",
+                "account": "Market"
+              }
+            ]
+          }
+        }
+      ],
+      "args": [
+        {
+          "name": "vol",
+          "type": {
+            "defined": {
+              "name": "VolParams"
+            }
+          }
+        },
+        {
+          "name": "spread_bps",
+          "type": "u16"
+        },
+        {
+          "name": "min_fee_bps",
+          "type": "u16"
+        },
+        {
+          "name": "funding_ppm_per_hour",
+          "type": "u64"
+        }
+      ]
+    },
+    {
+      "name": "update_market",
+      "discriminator": [
+        153,
+        39,
+        2,
+        197,
+        179,
+        50,
+        199,
+        217
+      ],
+      "accounts": [
+        {
+          "name": "admin",
+          "signer": true,
+          "relations": [
+            "config"
+          ]
+        },
+        {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "market",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  109,
+                  97,
+                  114,
+                  107,
+                  101,
+                  116
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "market.symbol",
+                "account": "Market"
+              }
+            ]
+          }
+        }
+      ],
+      "args": [
+        {
+          "name": "args",
+          "type": {
+            "defined": {
+              "name": "UpdateMarketArgs"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_series",
+      "docs": [
+        "Recompute a series' delta, mid liability and stress values at the",
+        "fresh mark (permissionless)."
+      ],
+      "discriminator": [
+        148,
+        209,
+        80,
+        169,
+        69,
+        169,
+        103,
+        176
+      ],
+      "accounts": [
+        {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "market",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  109,
+                  97,
+                  114,
+                  107,
+                  101,
+                  116
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "market.symbol",
+                "account": "Market"
+              }
+            ]
+          }
+        },
+        {
+          "name": "series",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  115,
+                  101,
+                  114,
+                  105,
+                  101,
+                  115
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "series.market",
+                "account": "Series"
+              },
+              {
+                "kind": "account",
+                "path": "series.expiry_ts",
+                "account": "Series"
+              }
+            ]
+          }
+        },
+        {
+          "name": "perp_asset_map"
+        },
+        {
+          "name": "global_config"
+        }
+      ],
+      "args": []
+    },
+    {
+      "name": "withdraw",
+      "discriminator": [
+        183,
+        18,
+        70,
+        156,
+        148,
+        109,
+        161,
+        34
+      ],
+      "accounts": [
+        {
+          "name": "user",
+          "signer": true
+        },
+        {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "vault",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  97,
+                  117,
+                  108,
+                  116
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "vault_usdc",
+          "writable": true
+        },
+        {
+          "name": "share_mint",
+          "writable": true,
+          "relations": [
+            "vault"
+          ]
+        },
+        {
+          "name": "user_usdc",
+          "writable": true
+        },
+        {
+          "name": "user_shares",
+          "writable": true
+        },
+        {
+          "name": "token_program",
+          "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+        },
+        {
+          "name": "token_2022_program",
+          "address": "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb"
+        }
+      ],
+      "args": [
+        {
+          "name": "shares",
+          "type": "u64"
+        },
+        {
+          "name": "min_usdc",
+          "type": "u64"
+        }
+      ]
+    }
+  ],
+  "accounts": [
+    {
+      "name": "Config",
+      "discriminator": [
+        155,
+        12,
+        170,
+        224,
+        30,
+        250,
+        204,
+        130
+      ]
+    },
+    {
+      "name": "Market",
+      "discriminator": [
+        219,
+        190,
+        213,
+        55,
+        0,
+        227,
+        198,
+        154
+      ]
+    },
+    {
+      "name": "Series",
+      "discriminator": [
+        240,
+        97,
+        8,
+        183,
+        139,
+        77,
+        250,
+        162
+      ]
+    },
+    {
+      "name": "Vault",
+      "discriminator": [
+        211,
+        8,
+        232,
+        43,
+        2,
+        152,
+        117,
+        119
+      ]
+    }
+  ],
+  "events": [
+    {
+      "name": "Bought",
+      "discriminator": [
+        193,
+        56,
+        215,
+        24,
+        156,
+        76,
+        42,
+        104
+      ]
+    },
+    {
+      "name": "Closed",
+      "discriminator": [
+        50,
+        31,
+        87,
+        155,
+        135,
+        220,
+        195,
+        239
+      ]
+    },
+    {
+      "name": "ConfigInitialized",
+      "discriminator": [
+        181,
+        49,
+        200,
+        156,
+        19,
+        167,
+        178,
+        91
+      ]
+    },
+    {
+      "name": "Deposited",
+      "discriminator": [
+        111,
+        141,
+        26,
+        45,
+        161,
+        35,
+        100,
+        57
+      ]
+    },
+    {
+      "name": "HedgerInitialized",
+      "discriminator": [
+        219,
+        58,
+        171,
+        230,
+        172,
+        187,
+        33,
+        75
+      ]
+    },
+    {
+      "name": "MarketAdded",
+      "discriminator": [
+        170,
+        8,
+        231,
+        175,
+        249,
+        85,
+        111,
+        175
+      ]
+    },
+    {
+      "name": "MarketUpdated",
+      "discriminator": [
+        170,
+        51,
+        74,
+        147,
+        116,
+        168,
+        217,
+        251
+      ]
+    },
+    {
+      "name": "NavRefreshed",
+      "discriminator": [
+        130,
+        234,
+        64,
+        17,
+        9,
+        238,
+        161,
+        40
+      ]
+    },
+    {
+      "name": "PausedSet",
+      "discriminator": [
+        171,
+        125,
+        127,
+        156,
+        233,
+        81,
+        68,
+        66
+      ]
+    },
+    {
+      "name": "PositionMintInitialized",
+      "discriminator": [
+        221,
+        16,
+        51,
+        42,
+        59,
+        148,
+        68,
+        4
+      ]
+    },
+    {
+      "name": "RiskParamsSet",
+      "discriminator": [
+        165,
+        252,
+        180,
+        66,
+        60,
+        251,
+        172,
+        21
+      ]
+    },
+    {
+      "name": "SeriesCreated",
+      "discriminator": [
+        2,
+        164,
+        54,
+        38,
+        24,
+        181,
+        233,
+        180
+      ]
+    },
+    {
+      "name": "SeriesUpdated",
+      "discriminator": [
+        212,
+        174,
+        190,
+        91,
+        113,
+        247,
+        228,
+        63
+      ]
+    },
+    {
+      "name": "VaultInitialized",
+      "discriminator": [
+        180,
+        43,
+        207,
+        2,
+        18,
+        71,
+        3,
+        75
+      ]
+    },
+    {
+      "name": "Withdrawn",
+      "discriminator": [
+        20,
+        89,
+        223,
+        198,
+        194,
+        124,
+        219,
+        13
+      ]
+    }
+  ],
+  "errors": [
+    {
+      "code": 6000,
+      "name": "Paused"
+    },
+    {
+      "code": 6001,
+      "name": "MarkStale"
+    },
+    {
+      "code": 6002,
+      "name": "ParamsStale"
+    },
+    {
+      "code": 6003,
+      "name": "SeriesNotOpen"
+    },
+    {
+      "code": 6004,
+      "name": "InsideSaleCutoff"
+    },
+    {
+      "code": 6005,
+      "name": "StrikeOffGrid"
+    },
+    {
+      "code": 6006,
+      "name": "LeverageOutOfBounds"
+    },
+    {
+      "code": 6007,
+      "name": "StrikeSlotsFull"
+    },
+    {
+      "code": 6008,
+      "name": "BelowMinNotional"
+    },
+    {
+      "code": 6009,
+      "name": "NotionalCapExceeded"
+    },
+    {
+      "code": 6010,
+      "name": "StressCapExceeded"
+    },
+    {
+      "code": 6011,
+      "name": "SlippageExceeded"
+    },
+    {
+      "code": 6012,
+      "name": "CacheStale"
+    },
+    {
+      "code": 6013,
+      "name": "NavStale"
+    },
+    {
+      "code": 6014,
+      "name": "InvalidSeriesSet"
+    },
+    {
+      "code": 6015,
+      "name": "InsufficientLiquidity"
+    },
+    {
+      "code": 6016,
+      "name": "SettlementNotReady"
+    },
+    {
+      "code": 6017,
+      "name": "SampleTooSoon"
+    },
+    {
+      "code": 6018,
+      "name": "NotEnoughSamples"
+    },
+    {
+      "code": 6019,
+      "name": "AlreadySettled"
+    },
+    {
+      "code": 6020,
+      "name": "ParamOutOfBounds"
+    },
+    {
+      "code": 6021,
+      "name": "ParamStepTooLarge"
+    },
+    {
+      "code": 6022,
+      "name": "ExpiryOutOfRange"
+    },
+    {
+      "code": 6023,
+      "name": "HedgeBandNotExceeded"
+    },
+    {
+      "code": 6024,
+      "name": "Unauthorized"
+    },
+    {
+      "code": 6025,
+      "name": "MathOverflow"
+    }
+  ],
+  "types": [
+    {
+      "name": "AddMarketArgs",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "symbol",
+            "type": {
+              "array": [
+                "u8",
+                16
+              ]
+            }
+          },
+          {
+            "name": "phoenix_market",
+            "type": "pubkey"
+          },
+          {
+            "name": "asset_index",
+            "type": "u32"
+          },
+          {
+            "name": "tick_size",
+            "type": "u64"
+          },
+          {
+            "name": "base_lots_decimals",
+            "type": "u8"
+          },
+          {
+            "name": "isolated_sub",
+            "type": "u8"
+          },
+          {
+            "name": "hedge_band_usdc",
+            "type": "u64"
+          },
+          {
+            "name": "max_hedge_step_lots",
+            "type": "u64"
+          },
+          {
+            "name": "slippage_bps",
+            "type": "u16"
+          },
+          {
+            "name": "max_lev",
+            "type": "u8"
+          },
+          {
+            "name": "spacing_bps",
+            "type": "u16"
+          },
+          {
+            "name": "gap_bps",
+            "type": "u16"
+          },
+          {
+            "name": "max_open_notional_usdc",
+            "type": "u64"
+          },
+          {
+            "name": "vol",
+            "type": {
+              "defined": {
+                "name": "VolParams"
+              }
+            }
+          },
+          {
+            "name": "sigma_min_ppm",
+            "type": "u64"
+          },
+          {
+            "name": "sigma_max_ppm",
+            "type": "u64"
+          },
+          {
+            "name": "spread_bps",
+            "type": "u16"
+          },
+          {
+            "name": "min_fee_bps",
+            "type": "u16"
+          },
+          {
+            "name": "funding_ppm_per_hour",
+            "type": "u64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "Bought",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "series",
+            "type": "pubkey"
+          },
+          {
+            "name": "idx",
+            "type": "i16"
+          },
+          {
+            "name": "side",
+            "type": "u8"
+          },
+          {
+            "name": "qty",
+            "type": "u64"
+          },
+          {
+            "name": "cost",
+            "type": "u64"
+          },
+          {
+            "name": "model",
+            "type": "u64"
+          },
+          {
+            "name": "mark",
+            "type": "u128"
+          }
+        ]
+      }
+    },
+    {
+      "name": "Closed",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "series",
+            "type": "pubkey"
+          },
+          {
+            "name": "idx",
+            "type": "i16"
+          },
+          {
+            "name": "side",
+            "type": "u8"
+          },
+          {
+            "name": "qty",
+            "type": "u64"
+          },
+          {
+            "name": "proceeds",
+            "type": "u64"
+          },
+          {
+            "name": "model",
+            "type": "u64"
+          },
+          {
+            "name": "mark",
+            "type": "u128"
+          }
+        ]
+      }
+    },
+    {
+      "name": "Config",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "admin",
+            "type": "pubkey"
+          },
+          {
+            "name": "risk_authority",
+            "type": "pubkey"
+          },
+          {
+            "name": "keeper",
+            "type": "pubkey"
+          },
+          {
+            "name": "usdc_mint",
+            "type": "pubkey"
+          },
+          {
+            "name": "paused",
+            "type": "bool"
+          },
+          {
+            "name": "mark_fresh_slots",
+            "type": "u64"
+          },
+          {
+            "name": "cache_fresh_slots",
+            "type": "u64"
+          },
+          {
+            "name": "nav_fresh_slots",
+            "type": "u64"
+          },
+          {
+            "name": "params_stale_secs",
+            "type": "i64"
+          },
+          {
+            "name": "stress_cap_bps",
+            "type": "u16"
+          },
+          {
+            "name": "markets",
+            "docs": [
+              "`Pubkey::default()` means empty slot."
+            ],
+            "type": {
+              "array": [
+                "pubkey",
+                12
+              ]
+            }
+          },
+          {
+            "name": "market_count",
+            "type": "u8"
+          },
+          {
+            "name": "total_live_series",
+            "docs": [
+              "Live series across all markets (`create_series` increments it;",
+              "settlement must decrement it when it frees the market's slot)."
+            ],
+            "type": "u16"
+          },
+          {
+            "name": "bump",
+            "type": "u8"
+          }
+        ]
+      }
+    },
+    {
+      "name": "ConfigInitialized",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "admin",
+            "type": "pubkey"
+          },
+          {
+            "name": "usdc_mint",
+            "type": "pubkey"
+          }
+        ]
+      }
+    },
+    {
+      "name": "Deposited",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "user",
+            "type": "pubkey"
+          },
+          {
+            "name": "usdc_amount",
+            "type": "u64"
+          },
+          {
+            "name": "shares",
+            "type": "u64"
+          },
+          {
+            "name": "nav_usdc",
+            "type": "u64"
+          },
+          {
+            "name": "share_supply",
+            "type": "u64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "HedgerInitialized",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "hedger",
+            "type": "pubkey"
+          },
+          {
+            "name": "bump",
+            "type": "u8"
+          }
+        ]
+      }
+    },
+    {
+      "name": "InitConfigParams",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "risk_authority",
+            "type": "pubkey"
+          },
+          {
+            "name": "keeper",
+            "type": "pubkey"
+          },
+          {
+            "name": "mark_fresh_slots",
+            "type": "u64"
+          },
+          {
+            "name": "cache_fresh_slots",
+            "type": "u64"
+          },
+          {
+            "name": "nav_fresh_slots",
+            "type": "u64"
+          },
+          {
+            "name": "params_stale_secs",
+            "type": "i64"
+          },
+          {
+            "name": "stress_cap_bps",
+            "type": "u16"
+          }
+        ]
+      }
+    },
+    {
+      "name": "Market",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "symbol",
+            "type": {
+              "array": [
+                "u8",
+                16
+              ]
+            }
+          },
+          {
+            "name": "phoenix_market",
+            "type": "pubkey"
+          },
+          {
+            "name": "asset_index",
+            "type": "u32"
+          },
+          {
+            "name": "tick_size",
+            "type": "u64"
+          },
+          {
+            "name": "base_lots_decimals",
+            "type": "u8"
+          },
+          {
+            "name": "isolated_sub",
+            "type": "u8"
+          },
+          {
+            "name": "hedge_band_usdc",
+            "type": "u64"
+          },
+          {
+            "name": "max_hedge_step_lots",
+            "type": "u64"
+          },
+          {
+            "name": "slippage_bps",
+            "type": "u16"
+          },
+          {
+            "name": "hedge_base_lots",
+            "docs": [
+              "The hedger's position in this market after the last `hedge` (signed",
+              "base lots, long > 0) and the slot it was written. Stress uses it."
+            ],
+            "type": "i64"
+          },
+          {
+            "name": "hedge_slot",
+            "type": "u64"
+          },
+          {
+            "name": "max_lev",
+            "type": "u8"
+          },
+          {
+            "name": "spacing_bps",
+            "type": "u16"
+          },
+          {
+            "name": "gap_bps",
+            "type": "u16"
+          },
+          {
+            "name": "max_open_notional_usdc",
+            "type": "u64"
+          },
+          {
+            "name": "open_notional_usdc",
+            "type": "u64"
+          },
+          {
+            "name": "vol",
+            "type": {
+              "defined": {
+                "name": "VolParams"
+              }
+            }
+          },
+          {
+            "name": "sigma_min_ppm",
+            "type": "u64"
+          },
+          {
+            "name": "sigma_max_ppm",
+            "type": "u64"
+          },
+          {
+            "name": "spread_bps",
+            "type": "u16"
+          },
+          {
+            "name": "min_fee_bps",
+            "type": "u16"
+          },
+          {
+            "name": "funding_ppm_per_hour",
+            "type": "u64"
+          },
+          {
+            "name": "params_ts",
+            "type": "i64"
+          },
+          {
+            "name": "live_series",
+            "docs": [
+              "`Pubkey::default()` means empty slot."
+            ],
+            "type": {
+              "array": [
+                "pubkey",
+                4
+              ]
+            }
+          },
+          {
+            "name": "bump",
+            "type": "u8"
+          }
+        ]
+      }
+    },
+    {
+      "name": "MarketAdded",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "market",
+            "type": "pubkey"
+          },
+          {
+            "name": "symbol",
+            "type": {
+              "array": [
+                "u8",
+                16
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "MarketUpdated",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "market",
+            "type": "pubkey"
+          }
+        ]
+      }
+    },
+    {
+      "name": "NavRefreshed",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "nav_usdc",
+            "type": "u64"
+          },
+          {
+            "name": "idle_usdc",
+            "type": "u64"
+          },
+          {
+            "name": "phoenix_equity_usdc",
+            "type": "u64"
+          },
+          {
+            "name": "liability_usdc",
+            "type": "u64"
+          },
+          {
+            "name": "pending_payouts",
+            "type": "u64"
+          },
+          {
+            "name": "stress_loss_usdc",
+            "type": "u64"
+          },
+          {
+            "name": "slot",
+            "type": "u64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "PausedSet",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "paused",
+            "type": "bool"
+          }
+        ]
+      }
+    },
+    {
+      "name": "PositionMintInitialized",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "series",
+            "type": "pubkey"
+          },
+          {
+            "name": "mint",
+            "type": "pubkey"
+          },
+          {
+            "name": "strike_idx",
+            "type": "i16"
+          },
+          {
+            "name": "side",
+            "type": "u8"
+          },
+          {
+            "name": "strike",
+            "type": "u128"
+          }
+        ]
+      }
+    },
+    {
+      "name": "RiskParamsSet",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "market",
+            "type": "pubkey"
+          },
+          {
+            "name": "sigma_atm_ppm",
+            "type": "u64"
+          },
+          {
+            "name": "spread_bps",
+            "type": "u16"
+          },
+          {
+            "name": "min_fee_bps",
+            "type": "u16"
+          },
+          {
+            "name": "params_ts",
+            "type": "i64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "Series",
+      "docs": [
+        "Plain Borsh account (502 bytes + 8 discriminator). Borsh avoids the 16-byte alignment",
+        "traps of u128/i128 in zero-copy; load it as `Box<Account<Series>>`."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "market",
+            "type": "pubkey"
+          },
+          {
+            "name": "expiry_ts",
+            "type": "i64"
+          },
+          {
+            "name": "kind",
+            "docs": [
+              "0 daily, 1 weekly, 2 event"
+            ],
+            "type": "u8"
+          },
+          {
+            "name": "label",
+            "type": {
+              "array": [
+                "u8",
+                24
+              ]
+            }
+          },
+          {
+            "name": "event_ts",
+            "type": "i64"
+          },
+          {
+            "name": "event_var_ppm",
+            "type": "u64"
+          },
+          {
+            "name": "ref_price",
+            "type": "u128"
+          },
+          {
+            "name": "sale_cutoff_secs",
+            "type": "i64"
+          },
+          {
+            "name": "status",
+            "docs": [
+              "0 open, 1 settling, 2 settled"
+            ],
+            "type": "u8"
+          },
+          {
+            "name": "slots",
+            "type": {
+              "array": [
+                {
+                  "defined": {
+                    "name": "StrikeSlot"
+                  }
+                },
+                16
+              ]
+            }
+          },
+          {
+            "name": "net_delta_fp",
+            "type": "i128"
+          },
+          {
+            "name": "liability_usdc",
+            "type": "u64"
+          },
+          {
+            "name": "stress_up_usdc",
+            "type": "u64"
+          },
+          {
+            "name": "stress_down_usdc",
+            "type": "u64"
+          },
+          {
+            "name": "cache_slot",
+            "type": "u64"
+          },
+          {
+            "name": "samples_sum",
+            "type": "u128"
+          },
+          {
+            "name": "sample_count",
+            "type": "u8"
+          },
+          {
+            "name": "last_sample_ts",
+            "type": "i64"
+          },
+          {
+            "name": "settle_price",
+            "type": "u128"
+          },
+          {
+            "name": "spacing_bps",
+            "docs": [
+              "The market's strike spacing when the series was created: strikes of",
+              "a series never move when the market's spacing changes."
+            ],
+            "type": "u16"
+          },
+          {
+            "name": "bump",
+            "type": "u8"
+          }
+        ]
+      }
+    },
+    {
+      "name": "SeriesCreated",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "series",
+            "type": "pubkey"
+          },
+          {
+            "name": "market",
+            "type": "pubkey"
+          },
+          {
+            "name": "expiry_ts",
+            "type": "i64"
+          },
+          {
+            "name": "kind",
+            "type": "u8"
+          },
+          {
+            "name": "ref_price",
+            "type": "u128"
+          }
+        ]
+      }
+    },
+    {
+      "name": "SeriesUpdated",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "series",
+            "type": "pubkey"
+          },
+          {
+            "name": "mark",
+            "type": "u128"
+          },
+          {
+            "name": "net_delta_fp",
+            "type": "i128"
+          },
+          {
+            "name": "liability_usdc",
+            "type": "u64"
+          },
+          {
+            "name": "stress_up_usdc",
+            "type": "u64"
+          },
+          {
+            "name": "stress_down_usdc",
+            "type": "u64"
+          },
+          {
+            "name": "slot",
+            "type": "u64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "Side",
+      "repr": {
+        "kind": "rust"
+      },
+      "type": {
+        "kind": "enum",
+        "variants": [
+          {
+            "name": "Long"
+          },
+          {
+            "name": "Short"
+          }
+        ]
+      }
+    },
+    {
+      "name": "StrikeSlot",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "idx",
+            "type": "i16"
+          },
+          {
+            "name": "used",
+            "type": "bool"
+          },
+          {
+            "name": "long_qty",
+            "type": "u64"
+          },
+          {
+            "name": "short_qty",
+            "type": "u64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "UpdateMarketArgs",
+      "docs": [
+        "Mutable-after-creation market knobs (identity stays fixed)."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "isolated_sub",
+            "type": "u8"
+          },
+          {
+            "name": "hedge_band_usdc",
+            "type": "u64"
+          },
+          {
+            "name": "max_hedge_step_lots",
+            "type": "u64"
+          },
+          {
+            "name": "slippage_bps",
+            "type": "u16"
+          },
+          {
+            "name": "max_lev",
+            "type": "u8"
+          },
+          {
+            "name": "spacing_bps",
+            "type": "u16"
+          },
+          {
+            "name": "gap_bps",
+            "type": "u16"
+          },
+          {
+            "name": "max_open_notional_usdc",
+            "type": "u64"
+          },
+          {
+            "name": "sigma_min_ppm",
+            "type": "u64"
+          },
+          {
+            "name": "sigma_max_ppm",
+            "type": "u64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "Vault",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "usdc",
+            "type": "pubkey"
+          },
+          {
+            "name": "share_mint",
+            "type": "pubkey"
+          },
+          {
+            "name": "nav_usdc",
+            "type": "u64"
+          },
+          {
+            "name": "nav_slot",
+            "type": "u64"
+          },
+          {
+            "name": "nav_min_cache_slot",
+            "docs": [
+              "Oldest series cache behind `nav_usdc` (= `nav_slot` with no live",
+              "series). Deposits and withdrawals need it within the mark window."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "pending_payouts",
+            "type": "u64"
+          },
+          {
+            "name": "stress_loss_usdc",
+            "docs": [
+              "Worst-case loss under the per-market stress gaps, hedges held fixed",
+              "(stored by `refresh_nav`, checked by withdraw and buy)."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "hedger_bump",
+            "type": "u8"
+          },
+          {
+            "name": "bump",
+            "type": "u8"
+          }
+        ]
+      }
+    },
+    {
+      "name": "VaultInitialized",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "vault",
+            "type": "pubkey"
+          },
+          {
+            "name": "share_mint",
+            "type": "pubkey"
+          }
+        ]
+      }
+    },
+    {
+      "name": "VolParams",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "sigma_atm_ppm",
+            "type": "u64"
+          },
+          {
+            "name": "skew_put_ppm",
+            "type": "u64"
+          },
+          {
+            "name": "skew_call_ppm",
+            "type": "u64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "Withdrawn",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "user",
+            "type": "pubkey"
+          },
+          {
+            "name": "shares",
+            "type": "u64"
+          },
+          {
+            "name": "usdc_amount",
+            "type": "u64"
+          },
+          {
+            "name": "nav_usdc",
+            "type": "u64"
+          },
+          {
+            "name": "share_supply",
+            "type": "u64"
+          }
+        ]
+      }
+    }
+  ]
+}

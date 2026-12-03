@@ -1,5 +1,31 @@
 {
   "name": "@unwicked/sdk",
   "version": "0.1.0",
-  "private": true
+  "description": "Quote engine, account decoders and transaction builders for Unwicked protected perps on Solana.",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "sideEffects": false,
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" },
+    "./math": { "types": "./dist/math/index.d.ts", "default": "./dist/math/index.js" },
+    "./idl": "./dist/idl/unwicked.json"
+  },
+  "files": ["dist", "README.md"],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json && node scripts/copy-idl.mjs",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@solana/kit": "^8.4.0"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "typescript": "^5.9.0",
+    "vitest": "^3.2.0"
+  },
+  "engines": { "node": ">=20.18.0" }
 }

@@ -1,0 +1,1493 @@
+{
+ "assumptions": {
+  "entry": "close of each hourly bar",
+  "hold_hours": 168,
+  "vol": "trailing 720h realised, sqrt(24*365)",
+  "skew_put_call": {
+   "crypto": 0.25,
+   "equity": 0.2
+  },
+  "spread_bps_on_time_value": 2000,
+  "fee_rule": "ask = model + time_value*spread_bps/1e4 + notional*5bps/1e4 (funding 0)",
+  "notional_fee": 0.0005,
+  "funding": "none (perp funding and Unwicked funding add-on both 0)",
+  "grid_bps": {
+   "BTC": 50,
+   "ETH": 50,
+   "SOL": 50,
+   "NVDA": 50,
+   "TSLA": 50,
+   "SPY": 25
+  },
+  "max_lev_tier": {
+   "BTC": 40,
+   "ETH": 25,
+   "SOL": 25,
+   "NVDA": 20,
+   "TSLA": 20,
+   "SPY": 20
+  },
+  "perp_taker_fee": 0.00035,
+  "crypto_range": "2023-01-01..2026-11-30 (Binance spot as proxy for Phoenix perp)",
+  "equities_range": {
+   "NVDA": [
+    "2025-11-14 06:00:00",
+    "2026-12-03 09:00:00"
+   ],
+   "TSLA": [
+    "2025-11-21 09:00:00",
+    "2026-12-03 09:00:00"
+   ],
+   "SPY": [
+    "2026-01-22 16:00:00",
+    "2026-12-03 09:00:00"
+   ]
+  },
+  "n_positions": {
+   "crypto_pooled": 100296,
+   "equities_pooled": 23159
+  }
+ },
+ "metrics": [
+  {
+   "id": "crypto_pooled.L5_long.perp.liq_rate_pct",
+   "value": 5.70212171970966,
+   "definition": "Positions opened at the close of every hourly bar (first entry after 720 bars of history), held 168 h, settled at the close 168 bars later. Margin normalised to 1. No funding anywhere. Phoenix isolated perp liquidated if the hourly low (long) / high (short) crosses E*(1-1/L+0.5/maxLevTier) (short mirror) at any point in the 168 h."
+  },
+  {
+   "id": "crypto_pooled.L5_long.perp.liq_then_close_beyond_liq_price_in_favour_pct",
+   "value": 73.3170134638923,
+   "definition": "Among liquidated perp positions: share whose 168 h close is on the trader's side of the liquidation price (long: close > liq price; short: close < liq price)."
+  },
+  {
+   "id": "crypto_pooled.L5_long.perp.liq_then_close_in_profit_vs_entry_pct",
+   "value": 4.773561811505508,
+   "definition": "Among liquidated perp positions: share whose 168 h close is in profit vs entry (long: close > E; short: close < E)."
+  },
+  {
+   "id": "crypto_pooled.L5_long.perp.mean_loss_pct_of_margin",
+   "value": 15.686933168381355,
+   "definition": "Mean over ALL positions of max(0, -PnL)/margin (percent). Perp: liquidation realised at the liq price, no liquidation penalty, taker fee 3.5 bps/side on notional L*margin. Unwicked: PnL = q*max(0,S_T-K) - ask, ask = model + time_value*spread + 5bps*notional (funding add-on 0; spread chosen on 2023-24, see underwriter.json), margin = X, so the all-in outlay is >100% of X."
+  },
+  {
+   "id": "crypto_pooled.L5_long.perp.p95_loss_pct_of_margin",
+   "value": 90.17500000000001,
+   "definition": "95th percentile over ALL positions of max(0, -PnL)/margin (percent), same PnL definitions as mean_loss."
+  },
+  {
+   "id": "crypto_pooled.L5_long.stop_loss.stop_rate_pct",
+   "value": 4.236460078168621,
+   "definition": "Stop at the same grid-snapped floor K as Unwicked (short: ceiling), triggered when the hourly low (high) crosses K; fill = K if that hour opened on the safe side of K, else that hour's open. Perp liquidation ignored (stop assumed to execute before liquidation)."
+  },
+  {
+   "id": "crypto_pooled.L5_long.stop_loss.stopped_then_close_beyond_stop_in_favour_pct",
+   "value": 74.95881383855024,
+   "definition": "Stop at the same grid-snapped floor K as Unwicked (short: ceiling), triggered when the hourly low (high) crosses K; fill = K if that hour opened on the safe side of K, else that hour's open. Perp liquidation ignored (stop assumed to execute before liquidation). Share of stopped whose 168 h close is beyond K in the trader's favour."
+  },
+  {
+   "id": "crypto_pooled.L5_long.stop_loss.mean_loss_pct_of_margin",
+   "value": 15.63497303017408,
+   "definition": "Mean over ALL positions of max(0, -PnL)/margin (percent). Perp: liquidation realised at the liq price, no liquidation penalty, taker fee 3.5 bps/side on notional L*margin. Unwicked: PnL = q*max(0,S_T-K) - ask, ask = model + time_value*spread + 5bps*notional (funding add-on 0; spread chosen on 2023-24, see underwriter.json), margin = X, so the all-in outlay is >100% of X. Stop-loss variant: Stop at the same grid-snapped floor K as Unwicked (short: ceiling), triggered when the hourly low (high) crosses K; fill = K if that hour opened on the safe side of K, else that hour's open. Perp liquidation ignored (stop assumed to execute before liquidation)."
+  },
+  {
+   "id": "crypto_pooled.L5_long.stop_loss.p95_loss_pct_of_margin",
+   "value": 74.70547009901313,
+   "definition": "95th percentile over ALL positions of max(0, -PnL)/margin (percent), same PnL definitions as mean_loss."
+  },
+  {
+   "id": "crypto_pooled.L5_long.unwicked.mean_loss_pct_of_margin",
+   "value": 14.774618716521253,
+   "definition": "Mean over ALL positions of max(0, -PnL)/margin (percent). Perp: liquidation realised at the liq price, no liquidation penalty, taker fee 3.5 bps/side on notional L*margin. Unwicked: PnL = q*max(0,S_T-K) - ask, ask = model + time_value*spread + 5bps*notional (funding add-on 0; spread chosen on 2023-24, see underwriter.json), margin = X, so the all-in outlay is >100% of X."
+  },
+  {
+   "id": "crypto_pooled.L5_long.unwicked.p95_loss_pct_of_margin",
+   "value": 65.3576087066947,
+   "definition": "95th percentile over ALL positions of max(0, -PnL)/margin (percent), same PnL definitions as mean_loss."
+  },
+  {
+   "id": "crypto_pooled.L5_long.unwicked.max_loss_pct_of_margin",
+   "value": 106.28596696544254,
+   "definition": "Maximum over positions of (ask - payoff)/X in percent; bounded by the ask."
+  },
+  {
+   "id": "crypto_pooled.L5_long.unwicked.mean_fee_over_intrinsic_pct_of_margin",
+   "value": 0.7865124891067468,
+   "definition": "Mean of (ask - X)/X in percent: what Unwicked costs per week over the margin X (= the intrinsic value of the option at entry)."
+  },
+  {
+   "id": "crypto_pooled.L5_long.unwicked.floor_touched_intrahold_rate_pct",
+   "value": 4.236460078168621,
+   "definition": "Share of positions whose hourly low (high) crossed K within the 168 h (Unwicked is European: only the expiry close matters)."
+  },
+  {
+   "id": "crypto_pooled.L5_long.unwicked.touched_then_close_beyond_floor_in_favour_pct",
+   "value": 74.95881383855024,
+   "definition": "Among positions that touched K intra-hold: share finishing on the favourable side of K (option pays)."
+  },
+  {
+   "id": "crypto_pooled.L5_short.perp.liq_rate_pct",
+   "value": 7.013240807210656,
+   "definition": "Positions opened at the close of every hourly bar (first entry after 720 bars of history), held 168 h, settled at the close 168 bars later. Margin normalised to 1. No funding anywhere. Phoenix isolated perp liquidated if the hourly low (long) / high (short) crosses E*(1-1/L+0.5/maxLevTier) (short mirror) at any point in the 168 h."
+  },
+  {
+   "id": "crypto_pooled.L5_short.perp.liq_then_close_beyond_liq_price_in_favour_pct",
+   "value": 39.735570088143305,
+   "definition": "Among liquidated perp positions: share whose 168 h close is on the trader's side of the liquidation price (long: close > liq price; short: close < liq price)."
+  },
+  {
+   "id": "crypto_pooled.L5_short.perp.liq_then_close_in_profit_vs_entry_pct",
+   "value": 1.350582883139039,
+   "definition": "Among liquidated perp positions: share whose 168 h close is in profit vs entry (long: close > E; short: close < E)."
+  },
+  {
+   "id": "crypto_pooled.L5_short.perp.mean_loss_pct_of_margin",
+   "value": 17.549367680749416,
+   "definition": "Mean over ALL positions of max(0, -PnL)/margin (percent). Perp: liquidation realised at the liq price, no liquidation penalty, taker fee 3.5 bps/side on notional L*margin. Unwicked: PnL = q*max(0,S_T-K) - ask, ask = model + time_value*spread + 5bps*notional (funding add-on 0; spread chosen on 2023-24, see underwriter.json), margin = X, so the all-in outlay is >100% of X."
+  },
+  {
+   "id": "crypto_pooled.L5_short.perp.p95_loss_pct_of_margin",
+   "value": 90.17500000000001,
+   "definition": "95th percentile over ALL positions of max(0, -PnL)/margin (percent), same PnL definitions as mean_loss."
+  },
+  {
+   "id": "crypto_pooled.L5_short.stop_loss.stop_rate_pct",
+   "value": 5.697136476030948,
+   "definition": "Stop at the same grid-snapped floor K as Unwicked (short: ceiling), triggered when the hourly low (high) crosses K; fill = K if that hour opened on the safe side of K, else that hour's open. Perp liquidation ignored (stop assumed to execute before liquidation)."
+  },
+  {
+   "id": "crypto_pooled.L5_short.stop_loss.stopped_then_close_beyond_stop_in_favour_pct",
+   "value": 39.796989849492476,
+   "definition": "Stop at the same grid-snapped floor K as Unwicked (short: ceiling), triggered when the hourly low (high) crosses K; fill = K if that hour opened on the safe side of K, else that hour's open. Perp liquidation ignored (stop assumed to execute before liquidation). Share of stopped whose 168 h close is beyond K in the trader's favour."
+  },
+  {
+   "id": "crypto_pooled.L5_short.stop_loss.mean_loss_pct_of_margin",
+   "value": 17.80100082435367,
+   "definition": "Mean over ALL positions of max(0, -PnL)/margin (percent). Perp: liquidation realised at the liq price, no liquidation penalty, taker fee 3.5 bps/side on notional L*margin. Unwicked: PnL = q*max(0,S_T-K) - ask, ask = model + time_value*spread + 5bps*notional (funding add-on 0; spread chosen on 2023-24, see underwriter.json), margin = X, so the all-in outlay is >100% of X. Stop-loss variant: Stop at the same grid-snapped floor K as Unwicked (short: ceiling), triggered when the hourly low (high) crosses K; fill = K if that hour opened on the safe side of K, else that hour's open. Perp liquidation ignored (stop assumed to execute before liquidation)."
+  },
+  {
+   "id": "crypto_pooled.L5_short.stop_loss.p95_loss_pct_of_margin",
+   "value": 100.34999999999994,
+   "definition": "95th percentile over ALL positions of max(0, -PnL)/margin (percent), same PnL definitions as mean_loss."
+  },
+  {
+   "id": "crypto_pooled.L5_short.unwicked.mean_loss_pct_of_margin",
+   "value": 17.771284119682043,
+   "definition": "Mean over ALL positions of max(0, -PnL)/margin (percent). Perp: liquidation realised at the liq price, no liquidation penalty, taker fee 3.5 bps/side on notional L*margin. Unwicked: PnL = q*max(0,S_T-K) - ask, ask = model + time_value*spread + 5bps*notional (funding add-on 0; spread chosen on 2023-24, see underwriter.json), margin = X, so the all-in outlay is >100% of X."
+  },
+  {
+   "id": "crypto_pooled.L5_short.unwicked.p95_loss_pct_of_margin",
+   "value": 84.80373394334444,
+   "definition": "95th percentile over ALL positions of max(0, -PnL)/margin (percent), same PnL definitions as mean_loss."
+  },
+  {
+   "id": "crypto_pooled.L5_short.unwicked.max_loss_pct_of_margin",
+   "value": 110.5871082667203,
+   "definition": "Maximum over positions of (ask - payoff)/X in percent; bounded by the ask."
+  },
+  {
+   "id": "crypto_pooled.L5_short.unwicked.mean_fee_over_intrinsic_pct_of_margin",
+   "value": 1.5040098242346915,
+   "definition": "Mean of (ask - X)/X in percent: what Unwicked costs per week over the margin X (= the intrinsic value of the option at entry)."
+  },
+  {
+   "id": "crypto_pooled.L5_short.unwicked.floor_touched_intrahold_rate_pct",
+   "value": 5.697136476030948,
+   "definition": "Share of positions whose hourly low (high) crossed K within the 168 h (Unwicked is European: only the expiry close matters)."
+  },
+  {
+   "id": "crypto_pooled.L5_short.unwicked.touched_then_close_beyond_floor_in_favour_pct",
+   "value": 39.796989849492476,
+   "definition": "Among positions that touched K intra-hold: share finishing on the favourable side of K (option pays)."
+  },
+  {
+   "id": "crypto_pooled.L10_long.perp.liq_rate_pct",
+   "value": 28.672130493738536,
+   "definition": "Positions opened at the close of every hourly bar (first entry after 720 bars of history), held 168 h, settled at the close 168 bars later. Margin normalised to 1. No funding anywhere. Phoenix isolated perp liquidated if the hourly low (long) / high (short) crosses E*(1-1/L+0.5/maxLevTier) (short mirror) at any point in the 168 h."
+  },
+  {
+   "id": "crypto_pooled.L10_long.perp.liq_then_close_beyond_liq_price_in_favour_pct",
+   "value": 55.304795354174644,
+   "definition": "Among liquidated perp positions: share whose 168 h close is on the trader's side of the liquidation price (long: close > liq price; short: close < liq price)."
+  },
+  {
+   "id": "crypto_pooled.L10_long.perp.liq_then_close_in_profit_vs_entry_pct",
+   "value": 12.25093020829711,
+   "definition": "Among liquidated perp positions: share whose 168 h close is in profit vs entry (long: close > E; short: close < E)."
+  },
+  {
+   "id": "crypto_pooled.L10_long.perp.mean_loss_pct_of_margin",
+   "value": 29.928718304300137,
+   "definition": "Mean over ALL positions of max(0, -PnL)/margin (percent). Perp: liquidation realised at the liq price, no liquidation penalty, taker fee 3.5 bps/side on notional L*margin. Unwicked: PnL = q*max(0,S_T-K) - ask, ask = model + time_value*spread + 5bps*notional (funding add-on 0; spread chosen on 2023-24, see underwriter.json), margin = X, so the all-in outlay is >100% of X."
+  },
+  {
+   "id": "crypto_pooled.L10_long.perp.p95_loss_pct_of_margin",
+   "value": 80.35,
+   "definition": "95th percentile over ALL positions of max(0, -PnL)/margin (percent), same PnL definitions as mean_loss."
+  },
+  {
+   "id": "crypto_pooled.L10_long.stop_loss.stop_rate_pct",
+   "value": 21.776541437345458,
+   "definition": "Stop at the same grid-snapped floor K as Unwicked (short: ceiling), triggered when the hourly low (high) crosses K; fill = K if that hour opened on the safe side of K, else that hour's open. Perp liquidation ignored (stop assumed to execute before liquidation)."
+  },
+  {
+   "id": "crypto_pooled.L10_long.stop_loss.stopped_then_close_beyond_stop_in_favour_pct",
+   "value": 57.86822947667232,
+   "definition": "Stop at the same grid-snapped floor K as Unwicked (short: ceiling), triggered when the hourly low (high) crosses K; fill = K if that hour opened on the safe side of K, else that hour's open. Perp liquidation ignored (stop assumed to execute before liquidation). Share of stopped whose 168 h close is beyond K in the trader's favour."
+  },
+  {
+   "id": "crypto_pooled.L10_long.stop_loss.mean_loss_pct_of_margin",
+   "value": 31.221691787951894,
+   "definition": "Mean over ALL positions of max(0, -PnL)/margin (percent). Perp: liquidation realised at the liq price, no liquidation penalty, taker fee 3.5 bps/side on notional L*margin. Unwicked: PnL = q*max(0,S_T-K) - ask, ask = model + time_value*spread + 5bps*notional (funding add-on 0; spread chosen on 2023-24, see underwriter.json), margin = X, so the all-in outlay is >100% of X. Stop-loss variant: Stop at the same grid-snapped floor K as Unwicked (short: ceiling), triggered when the hourly low (high) crosses K; fill = K if that hour opened on the safe side of K, else that hour's open. Perp liquidation ignored (stop assumed to execute before liquidation)."
+  },
+  {
+   "id": "crypto_pooled.L10_long.stop_loss.p95_loss_pct_of_margin",
+   "value": 100.70000000000002,
+   "definition": "95th percentile over ALL positions of max(0, -PnL)/margin (percent), same PnL definitions as mean_loss."
+  },
+  {
+   "id": "crypto_pooled.L10_long.unwicked.mean_loss_pct_of_margin",
+   "value": 29.239360309503454,
+   "definition": "Mean over ALL positions of max(0, -PnL)/margin (percent). Perp: liquidation realised at the liq price, no liquidation penalty, taker fee 3.5 bps/side on notional L*margin. Unwicked: PnL = q*max(0,S_T-K) - ask, ask = model + time_value*spread + 5bps*notional (funding add-on 0; spread chosen on 2023-24, see underwriter.json), margin = X, so the all-in outlay is >100% of X."
+  },
+  {
+   "id": "crypto_pooled.L10_long.unwicked.p95_loss_pct_of_margin",
+   "value": 108.63145763245184,
+   "definition": "95th percentile over ALL positions of max(0, -PnL)/margin (percent), same PnL definitions as mean_loss."
+  },
+  {
+   "id": "crypto_pooled.L10_long.unwicked.max_loss_pct_of_margin",
+   "value": 138.9309757106855,
+   "definition": "Maximum over positions of (ask - payoff)/X in percent; bounded by the ask."
+  },
+  {
+   "id": "crypto_pooled.L10_long.unwicked.mean_fee_over_intrinsic_pct_of_margin",
+   "value": 7.984455277896009,
+   "definition": "Mean of (ask - X)/X in percent: what Unwicked costs per week over the margin X (= the intrinsic value of the option at entry)."
+  },
+  {
+   "id": "crypto_pooled.L10_long.unwicked.floor_touched_intrahold_rate_pct",
+   "value": 21.776541437345458,
+   "definition": "Share of positions whose hourly low (high) crossed K within the 168 h (Unwicked is European: only the expiry close matters)."
+  },
+  {
+   "id": "crypto_pooled.L10_long.unwicked.touched_then_close_beyond_floor_in_favour_pct",
+   "value": 57.86822947667232,
+   "definition": "Among positions that touched K intra-hold: share finishing on the favourable side of K (option pays)."
+  },
+  {
+   "id": "crypto_pooled.L10_short.perp.liq_rate_pct",
+   "value": 30.78986200845497,
+   "definition": "Positions opened at the close of every hourly bar (first entry after 720 bars of history), held 168 h, settled at the close 168 bars later. Margin normalised to 1. No funding anywhere. Phoenix isolated perp liquidated if the hourly low (long) / high (short) crosses E*(1-1/L+0.5/maxLevTier) (short mirror) at any point in the 168 h."
+  },
+  {
+   "id": "crypto_pooled.L10_short.perp.liq_then_close_beyond_liq_price_in_favour_pct",
+   "value": 47.45960299213108,
+   "definition": "Among liquidated perp positions: share whose 168 h close is on the trader's side of the liquidation price (long: close > liq price; short: close < liq price)."
+  },
+  {
+   "id": "crypto_pooled.L10_short.perp.liq_then_close_in_profit_vs_entry_pct",
+   "value": 9.675852465917554,
+   "definition": "Among liquidated perp positions: share whose 168 h close is in profit vs entry (long: close > E; short: close < E)."
+  },
+  {
+   "id": "crypto_pooled.L10_short.perp.mean_loss_pct_of_margin",
+   "value": 31.11489222459008,
+   "definition": "Mean over ALL positions of max(0, -PnL)/margin (percent). Perp: liquidation realised at the liq price, no liquidation penalty, taker fee 3.5 bps/side on notional L*margin. Unwicked: PnL = q*max(0,S_T-K) - ask, ask = model + time_value*spread + 5bps*notional (funding add-on 0; spread chosen on 2023-24, see underwriter.json), margin = X, so the all-in outlay is >100% of X."
+  },
+  {
+   "id": "crypto_pooled.L10_short.perp.p95_loss_pct_of_margin",
+   "value": 87.85,
+   "definition": "95th percentile over ALL positions of max(0, -PnL)/margin (percent), same PnL definitions as mean_loss."
+  },
+  {
+   "id": "crypto_pooled.L10_short.stop_loss.stop_rate_pct",
+   "value": 23.26314110233708,
+   "definition": "Stop at the same grid-snapped floor K as Unwicked (short: ceiling), triggered when the hourly low (high) crosses K; fill = K if that hour opened on the safe side of K, else that hour's open. Perp liquidation ignored (stop assumed to execute before liquidation)."
+  },
+  {
+   "id": "crypto_pooled.L10_short.stop_loss.stopped_then_close_beyond_stop_in_favour_pct",
+   "value": 47.02983027601577,
+   "definition": "Stop at the same grid-snapped floor K as Unwicked (short: ceiling), triggered when the hourly low (high) crosses K; fill = K if that hour opened on the safe side of K, else that hour's open. Perp liquidation ignored (stop assumed to execute before liquidation). Share of stopped whose 168 h close is beyond K in the trader's favour."
+  },
+  {
+   "id": "crypto_pooled.L10_short.stop_loss.mean_loss_pct_of_margin",
+   "value": 32.52171148368828,
+   "definition": "Mean over ALL positions of max(0, -PnL)/margin (percent). Perp: liquidation realised at the liq price, no liquidation penalty, taker fee 3.5 bps/side on notional L*margin. Unwicked: PnL = q*max(0,S_T-K) - ask, ask = model + time_value*spread + 5bps*notional (funding add-on 0; spread chosen on 2023-24, see underwriter.json), margin = X, so the all-in outlay is >100% of X. Stop-loss variant: Stop at the same grid-snapped floor K as Unwicked (short: ceiling), triggered when the hourly low (high) crosses K; fill = K if that hour opened on the safe side of K, else that hour's open. Perp liquidation ignored (stop assumed to execute before liquidation)."
+  },
+  {
+   "id": "crypto_pooled.L10_short.stop_loss.p95_loss_pct_of_margin",
+   "value": 100.70000000000012,
+   "definition": "95th percentile over ALL positions of max(0, -PnL)/margin (percent), same PnL definitions as mean_loss."
+  },
+  {
+   "id": "crypto_pooled.L10_short.unwicked.mean_loss_pct_of_margin",
+   "value": 32.90448205062077,
+   "definition": "Mean over ALL positions of max(0, -PnL)/margin (percent). Perp: liquidation realised at the liq price, no liquidation penalty, taker fee 3.5 bps/side on notional L*margin. Unwicked: PnL = q*max(0,S_T-K) - ask, ask = model + time_value*spread + 5bps*notional (funding add-on 0; spread chosen on 2023-24, see underwriter.json), margin = X, so the all-in outlay is >100% of X."
+  },
+  {
+   "id": "crypto_pooled.L10_short.unwicked.p95_loss_pct_of_margin",
+   "value": 114.43322392649311,
+   "definition": "95th percentile over ALL positions of max(0, -PnL)/margin (percent), same PnL definitions as mean_loss."
+  },
+  {
+   "id": "crypto_pooled.L10_short.unwicked.max_loss_pct_of_margin",
+   "value": 148.02394038736776,
+   "definition": "Maximum over positions of (ask - payoff)/X in percent; bounded by the ask."
+  },
+  {
+   "id": "crypto_pooled.L10_short.unwicked.mean_fee_over_intrinsic_pct_of_margin",
+   "value": 10.235088820221776,
+   "definition": "Mean of (ask - X)/X in percent: what Unwicked costs per week over the margin X (= the intrinsic value of the option at entry)."
+  },
+  {
+   "id": "crypto_pooled.L10_short.unwicked.floor_touched_intrahold_rate_pct",
+   "value": 23.26314110233708,
+   "definition": "Share of positions whose hourly low (high) crossed K within the 168 h (Unwicked is European: only the expiry close matters)."
+  },
+  {
+   "id": "crypto_pooled.L10_short.unwicked.touched_then_close_beyond_floor_in_favour_pct",
+   "value": 47.02983027601577,
+   "definition": "Among positions that touched K intra-hold: share finishing on the favourable side of K (option pays)."
+  },
+  {
+   "id": "crypto_pooled.L20_long.perp.liq_rate_pct",
+   "value": 63.67352636196857,
+   "definition": "Positions opened at the close of every hourly bar (first entry after 720 bars of history), held 168 h, settled at the close 168 bars later. Margin normalised to 1. No funding anywhere. Phoenix isolated perp liquidated if the hourly low (long) / high (short) crosses E*(1-1/L+0.5/maxLevTier) (short mirror) at any point in the 168 h."
+  },
+  {
+   "id": "crypto_pooled.L20_long.perp.liq_then_close_beyond_liq_price_in_favour_pct",
+   "value": 52.58526197112524,
+   "definition": "Among liquidated perp positions: share whose 168 h close is on the trader's side of the liquidation price (long: close > liq price; short: close < liq price)."
+  },
+  {
+   "id": "crypto_pooled.L20_long.perp.liq_then_close_in_profit_vs_entry_pct",
+   "value": 29.693714572045977,
+   "definition": "Among liquidated perp positions: share whose 168 h close is in profit vs entry (long: close > E; short: close < E)."
+  },
+  {
+   "id": "crypto_pooled.L20_long.perp.mean_loss_pct_of_margin",
+   "value": 42.17588783967545,
+   "definition": "Mean over ALL positions of max(0, -PnL)/margin (percent). Perp: liquidation realised at the liq price, no liquidation penalty, taker fee 3.5 bps/side on notional L*margin. Unwicked: PnL = q*max(0,S_T-K) - ask, ask = model + time_value*spread + 5bps*notional (funding add-on 0; spread chosen on 2023-24, see underwriter.json), margin = X, so the all-in outlay is >100% of X."
+  },
+  {
+   "id": "crypto_pooled.L20_long.perp.p95_loss_pct_of_margin",
+   "value": 75.7,
+   "definition": "95th percentile over ALL positions of max(0, -PnL)/margin (percent), same PnL definitions as mean_loss."
+  },
+  {
+   "id": "crypto_pooled.L20_long.stop_loss.stop_rate_pct",
+   "value": 48.25217356624392,
+   "definition": "Stop at the same grid-snapped floor K as Unwicked (short: ceiling), triggered when the hourly low (high) crosses K; fill = K if that hour opened on the safe side of K, else that hour's open. Perp liquidation ignored (stop assumed to execute before liquidation)."
+  },
+  {
+   "id": "crypto_pooled.L20_long.stop_loss.stopped_then_close_beyond_stop_in_favour_pct",
+   "value": 53.0839962806075,
+   "definition": "Stop at the same grid-snapped floor K as Unwicked (short: ceiling), triggered when the hourly low (high) crosses K; fill = K if that hour opened on the safe side of K, else that hour's open. Perp liquidation ignored (stop assumed to execute before liquidation). Share of stopped whose 168 h close is beyond K in the trader's favour."
+  },
+  {
+   "id": "crypto_pooled.L20_long.stop_loss.mean_loss_pct_of_margin",
+   "value": 52.66111985158615,
+   "definition": "Mean over ALL positions of max(0, -PnL)/margin (percent). Perp: liquidation realised at the liq price, no liquidation penalty, taker fee 3.5 bps/side on notional L*margin. Unwicked: PnL = q*max(0,S_T-K) - ask, ask = model + time_value*spread + 5bps*notional (funding add-on 0; spread chosen on 2023-24, see underwriter.json), margin = X, so the all-in outlay is >100% of X. Stop-loss variant: Stop at the same grid-snapped floor K as Unwicked (short: ceiling), triggered when the hourly low (high) crosses K; fill = K if that hour opened on the safe side of K, else that hour's open. Perp liquidation ignored (stop assumed to execute before liquidation)."
+  },
+  {
+   "id": "crypto_pooled.L20_long.stop_loss.p95_loss_pct_of_margin",
+   "value": 101.4000000000002,
+   "definition": "95th percentile over ALL positions of max(0, -PnL)/margin (percent), same PnL definitions as mean_loss."
+  },
+  {
+   "id": "crypto_pooled.L20_long.unwicked.mean_loss_pct_of_margin",
+   "value": 56.00679796945564,
+   "definition": "Mean over ALL positions of max(0, -PnL)/margin (percent). Perp: liquidation realised at the liq price, no liquidation penalty, taker fee 3.5 bps/side on notional L*margin. Unwicked: PnL = q*max(0,S_T-K) - ask, ask = model + time_value*spread + 5bps*notional (funding add-on 0; spread chosen on 2023-24, see underwriter.json), margin = X, so the all-in outlay is >100% of X."
+  },
+  {
+   "id": "crypto_pooled.L20_long.unwicked.p95_loss_pct_of_margin",
+   "value": 163.4181108823882,
+   "definition": "95th percentile over ALL positions of max(0, -PnL)/margin (percent), same PnL definitions as mean_loss."
+  },
+  {
+   "id": "crypto_pooled.L20_long.unwicked.max_loss_pct_of_margin",
+   "value": 223.63112553631132,
+   "definition": "Maximum over positions of (ask - payoff)/X in percent; bounded by the ask."
+  },
+  {
+   "id": "crypto_pooled.L20_long.unwicked.mean_fee_over_intrinsic_pct_of_margin",
+   "value": 37.684645888781674,
+   "definition": "Mean of (ask - X)/X in percent: what Unwicked costs per week over the margin X (= the intrinsic value of the option at entry)."
+  },
+  {
+   "id": "crypto_pooled.L20_long.unwicked.floor_touched_intrahold_rate_pct",
+   "value": 48.25217356624392,
+   "definition": "Share of positions whose hourly low (high) crossed K within the 168 h (Unwicked is European: only the expiry close matters)."
+  },
+  {
+   "id": "crypto_pooled.L20_long.unwicked.touched_then_close_beyond_floor_in_favour_pct",
+   "value": 53.0839962806075,
+   "definition": "Among positions that touched K intra-hold: share finishing on the favourable side of K (option pays)."
+  },
+  {
+   "id": "crypto_pooled.L20_short.perp.liq_rate_pct",
+   "value": 63.49405758953498,
+   "definition": "Positions opened at the close of every hourly bar (first entry after 720 bars of history), held 168 h, settled at the close 168 bars later. Margin normalised to 1. No funding anywhere. Phoenix isolated perp liquidated if the hourly low (long) / high (short) crosses E*(1-1/L+0.5/maxLevTier) (short mirror) at any point in the 168 h."
+  },
+  {
+   "id": "crypto_pooled.L20_short.perp.liq_then_close_beyond_liq_price_in_favour_pct",
+   "value": 49.591721365535,
+   "definition": "Among liquidated perp positions: share whose 168 h close is on the trader's side of the liquidation price (long: close > liq price; short: close < liq price)."
+  },
+  {
+   "id": "crypto_pooled.L20_short.perp.liq_then_close_in_profit_vs_entry_pct",
+   "value": 28.40991174900286,
+   "definition": "Among liquidated perp positions: share whose 168 h close is in profit vs entry (long: close > E; short: close < E)."
+  },
+  {
+   "id": "crypto_pooled.L20_short.perp.mean_loss_pct_of_margin",
+   "value": 42.16108635452358,
+   "definition": "Mean over ALL positions of max(0, -PnL)/margin (percent). Perp: liquidation realised at the liq price, no liquidation penalty, taker fee 3.5 bps/side on notional L*margin. Unwicked: PnL = q*max(0,S_T-K) - ask, ask = model + time_value*spread + 5bps*notional (funding add-on 0; spread chosen on 2023-24, see underwriter.json), margin = X, so the all-in outlay is >100% of X."
+  },
+  {
+   "id": "crypto_pooled.L20_short.perp.p95_loss_pct_of_margin",
+   "value": 75.7,
+   "definition": "95th percentile over ALL positions of max(0, -PnL)/margin (percent), same PnL definitions as mean_loss."
+  },
+  {
+   "id": "crypto_pooled.L20_short.stop_loss.stop_rate_pct",
+   "value": 49.24324000957167,
+   "definition": "Stop at the same grid-snapped floor K as Unwicked (short: ceiling), triggered when the hourly low (high) crosses K; fill = K if that hour opened on the safe side of K, else that hour's open. Perp liquidation ignored (stop assumed to execute before liquidation)."
+  },
+  {
+   "id": "crypto_pooled.L20_short.stop_loss.stopped_then_close_beyond_stop_in_favour_pct",
+   "value": 48.78819170260584,
+   "definition": "Stop at the same grid-snapped floor K as Unwicked (short: ceiling), triggered when the hourly low (high) crosses K; fill = K if that hour opened on the safe side of K, else that hour's open. Perp liquidation ignored (stop assumed to execute before liquidation). Share of stopped whose 168 h close is beyond K in the trader's favour."
+  },
+  {
+   "id": "crypto_pooled.L20_short.stop_loss.mean_loss_pct_of_margin",
+   "value": 53.37363260510046,
+   "definition": "Mean over ALL positions of max(0, -PnL)/margin (percent). Perp: liquidation realised at the liq price, no liquidation penalty, taker fee 3.5 bps/side on notional L*margin. Unwicked: PnL = q*max(0,S_T-K) - ask, ask = model + time_value*spread + 5bps*notional (funding add-on 0; spread chosen on 2023-24, see underwriter.json), margin = X, so the all-in outlay is >100% of X. Stop-loss variant: Stop at the same grid-snapped floor K as Unwicked (short: ceiling), triggered when the hourly low (high) crosses K; fill = K if that hour opened on the safe side of K, else that hour's open. Perp liquidation ignored (stop assumed to execute before liquidation)."
+  },
+  {
+   "id": "crypto_pooled.L20_short.stop_loss.p95_loss_pct_of_margin",
+   "value": 101.40000000000022,
+   "definition": "95th percentile over ALL positions of max(0, -PnL)/margin (percent), same PnL definitions as mean_loss."
+  },
+  {
+   "id": "crypto_pooled.L20_short.unwicked.mean_loss_pct_of_margin",
+   "value": 59.95257497859118,
+   "definition": "Mean over ALL positions of max(0, -PnL)/margin (percent). Perp: liquidation realised at the liq price, no liquidation penalty, taker fee 3.5 bps/side on notional L*margin. Unwicked: PnL = q*max(0,S_T-K) - ask, ask = model + time_value*spread + 5bps*notional (funding add-on 0; spread chosen on 2023-24, see underwriter.json), margin = X, so the all-in outlay is >100% of X."
+  },
+  {
+   "id": "crypto_pooled.L20_short.unwicked.p95_loss_pct_of_margin",
+   "value": 169.79446200683697,
+   "definition": "95th percentile over ALL positions of max(0, -PnL)/margin (percent), same PnL definitions as mean_loss."
+  },
+  {
+   "id": "crypto_pooled.L20_short.unwicked.max_loss_pct_of_margin",
+   "value": 233.14773087431328,
+   "definition": "Maximum over positions of (ask - payoff)/X in percent; bounded by the ask."
+  },
+  {
+   "id": "crypto_pooled.L20_short.unwicked.mean_fee_over_intrinsic_pct_of_margin",
+   "value": 41.12454090376689,
+   "definition": "Mean of (ask - X)/X in percent: what Unwicked costs per week over the margin X (= the intrinsic value of the option at entry)."
+  },
+  {
+   "id": "crypto_pooled.L20_short.unwicked.floor_touched_intrahold_rate_pct",
+   "value": 49.24324000957167,
+   "definition": "Share of positions whose hourly low (high) crossed K within the 168 h (Unwicked is European: only the expiry close matters)."
+  },
+  {
+   "id": "crypto_pooled.L20_short.unwicked.touched_then_close_beyond_floor_in_favour_pct",
+   "value": 48.78819170260584,
+   "definition": "Among positions that touched K intra-hold: share finishing on the favourable side of K (option pays)."
+  },
+  {
+   "id": "equities_pooled.L5_long.perp.liq_rate_pct",
+   "value": 1.9085452739755604,
+   "definition": "Positions opened at the close of every hourly bar (first entry after 720 bars of history), held 168 h, settled at the close 168 bars later. Margin normalised to 1. No funding anywhere. Phoenix isolated perp liquidated if the hourly low (long) / high (short) crosses E*(1-1/L+0.5/maxLevTier) (short mirror) at any point in the 168 h."
+  },
+  {
+   "id": "equities_pooled.L5_long.perp.liq_then_close_beyond_liq_price_in_favour_pct",
+   "value": 59.72850678733032,
+   "definition": "Among liquidated perp positions: share whose 168 h close is on the trader's side of the liquidation price (long: close > liq price; short: close < liq price)."
+  },
+  {
+   "id": "equities_pooled.L5_long.perp.liq_then_close_in_profit_vs_entry_pct",
+   "value": 5.88235294117647,
+   "definition": "Among liquidated perp positions: share whose 168 h close is in profit vs entry (long: close > E; short: close < E)."
+  },
+  {
+   "id": "equities_pooled.L5_long.perp.mean_loss_pct_of_margin",
+   "value": 9.646722162395273,
+   "definition": "Mean over ALL positions of max(0, -PnL)/margin (percent). Perp: liquidation realised at the liq price, no liquidation penalty, taker fee 3.5 bps/side on notional L*margin. Unwicked: PnL = q*max(0,S_T-K) - ask, ask = model + time_value*spread + 5bps*notional (funding add-on 0; spread chosen on 2023-24, see underwriter.json), margin = X, so the all-in outlay is >100% of X."
+  },
+  {
+   "id": "equities_pooled.L5_long.perp.p95_loss_pct_of_margin",
+   "value": 39.53437343797387,
+   "definition": "95th percentile over ALL positions of max(0, -PnL)/margin (percent), same PnL definitions as mean_loss."
+  },
+  {
+   "id": "equities_pooled.L5_long.stop_loss.stop_rate_pct",
+   "value": 0.9585906127207565,
+   "definition": "Stop at the same grid-snapped floor K as Unwicked (short: ceiling), triggered when the hourly low (high) crosses K; fill = K if that hour opened on the safe side of K, else that hour's open. Perp liquidation ignored (stop assumed to execute before liquidation)."
+  },
+  {
+   "id": "equities_pooled.L5_long.stop_loss.stopped_then_close_beyond_stop_in_favour_pct",
+   "value": 90.990990990991,
+   "definition": "Stop at the same grid-snapped floor K as Unwicked (short: ceiling), triggered when the hourly low (high) crosses K; fill = K if that hour opened on the safe side of K, else that hour's open. Perp liquidation ignored (stop assumed to execute before liquidation). Share of stopped whose 168 h close is beyond K in the trader's favour."
+  },
+  {
+   "id": "equities_pooled.L5_long.stop_loss.mean_loss_pct_of_margin",
+   "value": 9.595470231008594,
+   "definition": "Mean over ALL positions of max(0, -PnL)/margin (percent). Perp: liquidation realised at the liq price, no liquidation penalty, taker fee 3.5 bps/side on notional L*margin. Unwicked: PnL = q*max(0,S_T-K) - ask, ask = model + time_value*spread + 5bps*notional (funding add-on 0; spread chosen on 2023-24, see underwriter.json), margin = X, so the all-in outlay is >100% of X. Stop-loss variant: Stop at the same grid-snapped floor K as Unwicked (short: ceiling), triggered when the hourly low (high) crosses K; fill = K if that hour opened on the safe side of K, else that hour's open. Perp liquidation ignored (stop assumed to execute before liquidation)."
+  },
+  {
+   "id": "equities_pooled.L5_long.stop_loss.p95_loss_pct_of_margin",
+   "value": 39.10422990932408,
+   "definition": "95th percentile over ALL positions of max(0, -PnL)/margin (percent), same PnL definitions as mean_loss."
+  },
+  {
+   "id": "equities_pooled.L5_long.unwicked.mean_loss_pct_of_margin",
+   "value": 9.289918790136577,
+   "definition": "Mean over ALL positions of max(0, -PnL)/margin (percent). Perp: liquidation realised at the liq price, no liquidation penalty, taker fee 3.5 bps/side on notional L*margin. Unwicked: PnL = q*max(0,S_T-K) - ask, ask = model + time_value*spread + 5bps*notional (funding add-on 0; spread chosen on 2023-24, see underwriter.json), margin = X, so the all-in outlay is >100% of X."
+  },
+  {
+   "id": "equities_pooled.L5_long.unwicked.p95_loss_pct_of_margin",
+   "value": 38.68630364495757,
+   "definition": "95th percentile over ALL positions of max(0, -PnL)/margin (percent), same PnL definitions as mean_loss."
+  },
+  {
+   "id": "equities_pooled.L5_long.unwicked.max_loss_pct_of_margin",
+   "value": 100.35782922173975,
+   "definition": "Maximum over positions of (ask - payoff)/X in percent; bounded by the ask."
+  },
+  {
+   "id": "equities_pooled.L5_long.unwicked.mean_fee_over_intrinsic_pct_of_margin",
+   "value": 0.26138510666949305,
+   "definition": "Mean of (ask - X)/X in percent: what Unwicked costs per week over the margin X (= the intrinsic value of the option at entry)."
+  },
+  {
+   "id": "equities_pooled.L5_long.unwicked.floor_touched_intrahold_rate_pct",
+   "value": 0.9585906127207565,
+   "definition": "Share of positions whose hourly low (high) crossed K within the 168 h (Unwicked is European: only the expiry close matters)."
+  },
+  {
+   "id": "equities_pooled.L5_long.unwicked.touched_then_close_beyond_floor_in_favour_pct",
+   "value": 90.990990990991,
+   "definition": "Among positions that touched K intra-hold: share finishing on the favourable side of K (option pays)."
+  },
+  {
+   "id": "equities_pooled.L5_short.perp.liq_rate_pct",
+   "value": 0.6174705298156224,
+   "definition": "Positions opened at the close of every hourly bar (first entry after 720 bars of history), held 168 h, settled at the close 168 bars later. Margin normalised to 1. No funding anywhere. Phoenix isolated perp liquidated if the hourly low (long) / high (short) crosses E*(1-1/L+0.5/maxLevTier) (short mirror) at any point in the 168 h."
+  },
+  {
+   "id": "equities_pooled.L5_short.perp.liq_then_close_beyond_liq_price_in_favour_pct",
+   "value": 97.2027972027972,
+   "definition": "Among liquidated perp positions: share whose 168 h close is on the trader's side of the liquidation price (long: close > liq price; short: close < liq price)."
+  },
+  {
+   "id": "equities_pooled.L5_short.perp.liq_then_close_in_profit_vs_entry_pct",
+   "value": 0.0,
+   "definition": "Among liquidated perp positions: share whose 168 h close is in profit vs entry (long: close > E; short: close < E)."
+  },
+  {
+   "id": "equities_pooled.L5_short.perp.mean_loss_pct_of_margin",
+   "value": 9.148035055884943,
+   "definition": "Mean over ALL positions of max(0, -PnL)/margin (percent). Perp: liquidation realised at the liq price, no liquidation penalty, taker fee 3.5 bps/side on notional L*margin. Unwicked: PnL = q*max(0,S_T-K) - ask, ask = model + time_value*spread + 5bps*notional (funding add-on 0; spread chosen on 2023-24, see underwriter.json), margin = X, so the all-in outlay is >100% of X."
+  },
+  {
+   "id": "equities_pooled.L5_short.perp.p95_loss_pct_of_margin",
+   "value": 39.29244757042393,
+   "definition": "95th percentile over ALL positions of max(0, -PnL)/margin (percent), same PnL definitions as mean_loss."
+  },
+  {
+   "id": "equities_pooled.L5_short.stop_loss.stop_rate_pct",
+   "value": 0.32384817997322857,
+   "definition": "Stop at the same grid-snapped floor K as Unwicked (short: ceiling), triggered when the hourly low (high) crosses K; fill = K if that hour opened on the safe side of K, else that hour's open. Perp liquidation ignored (stop assumed to execute before liquidation)."
+  },
+  {
+   "id": "equities_pooled.L5_short.stop_loss.stopped_then_close_beyond_stop_in_favour_pct",
+   "value": 100.0,
+   "definition": "Stop at the same grid-snapped floor K as Unwicked (short: ceiling), triggered when the hourly low (high) crosses K; fill = K if that hour opened on the safe side of K, else that hour's open. Perp liquidation ignored (stop assumed to execute before liquidation). Share of stopped whose 168 h close is beyond K in the trader's favour."
+  },
+  {
+   "id": "equities_pooled.L5_short.stop_loss.mean_loss_pct_of_margin",
+   "value": 9.112546279059496,
+   "definition": "Mean over ALL positions of max(0, -PnL)/margin (percent). Perp: liquidation realised at the liq price, no liquidation penalty, taker fee 3.5 bps/side on notional L*margin. Unwicked: PnL = q*max(0,S_T-K) - ask, ask = model + time_value*spread + 5bps*notional (funding add-on 0; spread chosen on 2023-24, see underwriter.json), margin = X, so the all-in outlay is >100% of X. Stop-loss variant: Stop at the same grid-snapped floor K as Unwicked (short: ceiling), triggered when the hourly low (high) crosses K; fill = K if that hour opened on the safe side of K, else that hour's open. Perp liquidation ignored (stop assumed to execute before liquidation)."
+  },
+  {
+   "id": "equities_pooled.L5_short.stop_loss.p95_loss_pct_of_margin",
+   "value": 39.052907498350606,
+   "definition": "95th percentile over ALL positions of max(0, -PnL)/margin (percent), same PnL definitions as mean_loss."
+  },
+  {
+   "id": "equities_pooled.L5_short.unwicked.mean_loss_pct_of_margin",
+   "value": 8.978066173180295,
+   "definition": "Mean over ALL positions of max(0, -PnL)/margin (percent). Perp: liquidation realised at the liq price, no liquidation penalty, taker fee 3.5 bps/side on notional L*margin. Unwicked: PnL = q*max(0,S_T-K) - ask, ask = model + time_value*spread + 5bps*notional (funding add-on 0; spread chosen on 2023-24, see underwriter.json), margin = X, so the all-in outlay is >100% of X."
+  },
+  {
+   "id": "equities_pooled.L5_short.unwicked.p95_loss_pct_of_margin",
+   "value": 38.987936277275296,
+   "definition": "95th percentile over ALL positions of max(0, -PnL)/margin (percent), same PnL definitions as mean_loss."
+  },
+  {
+   "id": "equities_pooled.L5_short.unwicked.max_loss_pct_of_margin",
+   "value": 97.1404023852684,
+   "definition": "Maximum over positions of (ask - payoff)/X in percent; bounded by the ask."
+  },
+  {
+   "id": "equities_pooled.L5_short.unwicked.mean_fee_over_intrinsic_pct_of_margin",
+   "value": 0.2945923171518238,
+   "definition": "Mean of (ask - X)/X in percent: what Unwicked costs per week over the margin X (= the intrinsic value of the option at entry)."
+  },
+  {
+   "id": "equities_pooled.L5_short.unwicked.floor_touched_intrahold_rate_pct",
+   "value": 0.32384817997322857,
+   "definition": "Share of positions whose hourly low (high) crossed K within the 168 h (Unwicked is European: only the expiry close matters)."
+  },
+  {
+   "id": "equities_pooled.L5_short.unwicked.touched_then_close_beyond_floor_in_favour_pct",
+   "value": 100.0,
+   "definition": "Among positions that touched K intra-hold: share finishing on the favourable side of K (option pays)."
+  },
+  {
+   "id": "equities_pooled.L10_long.perp.liq_rate_pct",
+   "value": 13.644803316205362,
+   "definition": "Positions opened at the close of every hourly bar (first entry after 720 bars of history), held 168 h, settled at the close 168 bars later. Margin normalised to 1. No funding anywhere. Phoenix isolated perp liquidated if the hourly low (long) / high (short) crosses E*(1-1/L+0.5/maxLevTier) (short mirror) at any point in the 168 h."
+  },
+  {
+   "id": "equities_pooled.L10_long.perp.liq_then_close_beyond_liq_price_in_favour_pct",
+   "value": 60.63291139240506,
+   "definition": "Among liquidated perp positions: share whose 168 h close is on the trader's side of the liquidation price (long: close > liq price; short: close < liq price)."
+  },
+  {
+   "id": "equities_pooled.L10_long.perp.liq_then_close_in_profit_vs_entry_pct",
+   "value": 6.89873417721519,
+   "definition": "Among liquidated perp positions: share whose 168 h close is in profit vs entry (long: close > E; short: close < E)."
+  },
+  {
+   "id": "equities_pooled.L10_long.perp.mean_loss_pct_of_margin",
+   "value": 19.075157581332835,
+   "definition": "Mean over ALL positions of max(0, -PnL)/margin (percent). Perp: liquidation realised at the liq price, no liquidation penalty, taker fee 3.5 bps/side on notional L*margin. Unwicked: PnL = q*max(0,S_T-K) - ask, ask = model + time_value*spread + 5bps*notional (funding add-on 0; spread chosen on 2023-24, see underwriter.json), margin = X, so the all-in outlay is >100% of X."
+  },
+  {
+   "id": "equities_pooled.L10_long.perp.p95_loss_pct_of_margin",
+   "value": 75.35,
+   "definition": "95th percentile over ALL positions of max(0, -PnL)/margin (percent), same PnL definitions as mean_loss."
+  },
+  {
+   "id": "equities_pooled.L10_long.stop_loss.stop_rate_pct",
+   "value": 5.98903234163824,
+   "definition": "Stop at the same grid-snapped floor K as Unwicked (short: ceiling), triggered when the hourly low (high) crosses K; fill = K if that hour opened on the safe side of K, else that hour's open. Perp liquidation ignored (stop assumed to execute before liquidation)."
+  },
+  {
+   "id": "equities_pooled.L10_long.stop_loss.stopped_then_close_beyond_stop_in_favour_pct",
+   "value": 55.29920692141312,
+   "definition": "Stop at the same grid-snapped floor K as Unwicked (short: ceiling), triggered when the hourly low (high) crosses K; fill = K if that hour opened on the safe side of K, else that hour's open. Perp liquidation ignored (stop assumed to execute before liquidation). Share of stopped whose 168 h close is beyond K in the trader's favour."
+  },
+  {
+   "id": "equities_pooled.L10_long.stop_loss.mean_loss_pct_of_margin",
+   "value": 18.78277206084804,
+   "definition": "Mean over ALL positions of max(0, -PnL)/margin (percent). Perp: liquidation realised at the liq price, no liquidation penalty, taker fee 3.5 bps/side on notional L*margin. Unwicked: PnL = q*max(0,S_T-K) - ask, ask = model + time_value*spread + 5bps*notional (funding add-on 0; spread chosen on 2023-24, see underwriter.json), margin = X, so the all-in outlay is >100% of X. Stop-loss variant: Stop at the same grid-snapped floor K as Unwicked (short: ceiling), triggered when the hourly low (high) crosses K; fill = K if that hour opened on the safe side of K, else that hour's open. Perp liquidation ignored (stop assumed to execute before liquidation)."
+  },
+  {
+   "id": "equities_pooled.L10_long.stop_loss.p95_loss_pct_of_margin",
+   "value": 100.69999999999992,
+   "definition": "95th percentile over ALL positions of max(0, -PnL)/margin (percent), same PnL definitions as mean_loss."
+  },
+  {
+   "id": "equities_pooled.L10_long.unwicked.mean_loss_pct_of_margin",
+   "value": 17.759645858480546,
+   "definition": "Mean over ALL positions of max(0, -PnL)/margin (percent). Perp: liquidation realised at the liq price, no liquidation penalty, taker fee 3.5 bps/side on notional L*margin. Unwicked: PnL = q*max(0,S_T-K) - ask, ask = model + time_value*spread + 5bps*notional (funding add-on 0; spread chosen on 2023-24, see underwriter.json), margin = X, so the all-in outlay is >100% of X."
+  },
+  {
+   "id": "equities_pooled.L10_long.unwicked.p95_loss_pct_of_margin",
+   "value": 78.71276617339433,
+   "definition": "95th percentile over ALL positions of max(0, -PnL)/margin (percent), same PnL definitions as mean_loss."
+  },
+  {
+   "id": "equities_pooled.L10_long.unwicked.max_loss_pct_of_margin",
+   "value": 119.28853946929073,
+   "definition": "Maximum over positions of (ask - payoff)/X in percent; bounded by the ask."
+  },
+  {
+   "id": "equities_pooled.L10_long.unwicked.mean_fee_over_intrinsic_pct_of_margin",
+   "value": 1.4339242566220802,
+   "definition": "Mean of (ask - X)/X in percent: what Unwicked costs per week over the margin X (= the intrinsic value of the option at entry)."
+  },
+  {
+   "id": "equities_pooled.L10_long.unwicked.floor_touched_intrahold_rate_pct",
+   "value": 5.98903234163824,
+   "definition": "Share of positions whose hourly low (high) crossed K within the 168 h (Unwicked is European: only the expiry close matters)."
+  },
+  {
+   "id": "equities_pooled.L10_long.unwicked.touched_then_close_beyond_floor_in_favour_pct",
+   "value": 55.29920692141312,
+   "definition": "Among positions that touched K intra-hold: share finishing on the favourable side of K (option pays)."
+  },
+  {
+   "id": "equities_pooled.L10_short.perp.liq_rate_pct",
+   "value": 12.72075650934842,
+   "definition": "Positions opened at the close of every hourly bar (first entry after 720 bars of history), held 168 h, settled at the close 168 bars later. Margin normalised to 1. No funding anywhere. Phoenix isolated perp liquidated if the hourly low (long) / high (short) crosses E*(1-1/L+0.5/maxLevTier) (short mirror) at any point in the 168 h."
+  },
+  {
+   "id": "equities_pooled.L10_short.perp.liq_then_close_beyond_liq_price_in_favour_pct",
+   "value": 56.44942294636795,
+   "definition": "Among liquidated perp positions: share whose 168 h close is on the trader's side of the liquidation price (long: close > liq price; short: close < liq price)."
+  },
+  {
+   "id": "equities_pooled.L10_short.perp.liq_then_close_in_profit_vs_entry_pct",
+   "value": 5.193482688391039,
+   "definition": "Among liquidated perp positions: share whose 168 h close is in profit vs entry (long: close > E; short: close < E)."
+  },
+  {
+   "id": "equities_pooled.L10_short.perp.mean_loss_pct_of_margin",
+   "value": 18.447247959373883,
+   "definition": "Mean over ALL positions of max(0, -PnL)/margin (percent). Perp: liquidation realised at the liq price, no liquidation penalty, taker fee 3.5 bps/side on notional L*margin. Unwicked: PnL = q*max(0,S_T-K) - ask, ask = model + time_value*spread + 5bps*notional (funding add-on 0; spread chosen on 2023-24, see underwriter.json), margin = X, so the all-in outlay is >100% of X."
+  },
+  {
+   "id": "equities_pooled.L10_short.perp.p95_loss_pct_of_margin",
+   "value": 75.35,
+   "definition": "95th percentile over ALL positions of max(0, -PnL)/margin (percent), same PnL definitions as mean_loss."
+  },
+  {
+   "id": "equities_pooled.L10_short.stop_loss.stop_rate_pct",
+   "value": 6.204931128287059,
+   "definition": "Stop at the same grid-snapped floor K as Unwicked (short: ceiling), triggered when the hourly low (high) crosses K; fill = K if that hour opened on the safe side of K, else that hour's open. Perp liquidation ignored (stop assumed to execute before liquidation)."
+  },
+  {
+   "id": "equities_pooled.L10_short.stop_loss.stopped_then_close_beyond_stop_in_favour_pct",
+   "value": 54.69728601252609,
+   "definition": "Stop at the same grid-snapped floor K as Unwicked (short: ceiling), triggered when the hourly low (high) crosses K; fill = K if that hour opened on the safe side of K, else that hour's open. Perp liquidation ignored (stop assumed to execute before liquidation). Share of stopped whose 168 h close is beyond K in the trader's favour."
+  },
+  {
+   "id": "equities_pooled.L10_short.stop_loss.mean_loss_pct_of_margin",
+   "value": 18.486115423947073,
+   "definition": "Mean over ALL positions of max(0, -PnL)/margin (percent). Perp: liquidation realised at the liq price, no liquidation penalty, taker fee 3.5 bps/side on notional L*margin. Unwicked: PnL = q*max(0,S_T-K) - ask, ask = model + time_value*spread + 5bps*notional (funding add-on 0; spread chosen on 2023-24, see underwriter.json), margin = X, so the all-in outlay is >100% of X. Stop-loss variant: Stop at the same grid-snapped floor K as Unwicked (short: ceiling), triggered when the hourly low (high) crosses K; fill = K if that hour opened on the safe side of K, else that hour's open. Perp liquidation ignored (stop assumed to execute before liquidation)."
+  },
+  {
+   "id": "equities_pooled.L10_short.stop_loss.p95_loss_pct_of_margin",
+   "value": 100.70000000000003,
+   "definition": "95th percentile over ALL positions of max(0, -PnL)/margin (percent), same PnL definitions as mean_loss."
+  },
+  {
+   "id": "equities_pooled.L10_short.unwicked.mean_loss_pct_of_margin",
+   "value": 17.928933308155802,
+   "definition": "Mean over ALL positions of max(0, -PnL)/margin (percent). Perp: liquidation realised at the liq price, no liquidation penalty, taker fee 3.5 bps/side on notional L*margin. Unwicked: PnL = q*max(0,S_T-K) - ask, ask = model + time_value*spread + 5bps*notional (funding add-on 0; spread chosen on 2023-24, see underwriter.json), margin = X, so the all-in outlay is >100% of X."
+  },
+  {
+   "id": "equities_pooled.L10_short.unwicked.p95_loss_pct_of_margin",
+   "value": 80.50444018530453,
+   "definition": "95th percentile over ALL positions of max(0, -PnL)/margin (percent), same PnL definitions as mean_loss."
+  },
+  {
+   "id": "equities_pooled.L10_short.unwicked.max_loss_pct_of_margin",
+   "value": 113.10586791934183,
+   "definition": "Maximum over positions of (ask - payoff)/X in percent; bounded by the ask."
+  },
+  {
+   "id": "equities_pooled.L10_short.unwicked.mean_fee_over_intrinsic_pct_of_margin",
+   "value": 1.9313275683898468,
+   "definition": "Mean of (ask - X)/X in percent: what Unwicked costs per week over the margin X (= the intrinsic value of the option at entry)."
+  },
+  {
+   "id": "equities_pooled.L10_short.unwicked.floor_touched_intrahold_rate_pct",
+   "value": 6.204931128287059,
+   "definition": "Share of positions whose hourly low (high) crossed K within the 168 h (Unwicked is European: only the expiry close matters)."
+  },
+  {
+   "id": "equities_pooled.L10_short.unwicked.touched_then_close_beyond_floor_in_favour_pct",
+   "value": 54.69728601252609,
+   "definition": "Among positions that touched K intra-hold: share finishing on the favourable side of K (option pays)."
+  },
+  {
+   "id": "equities_pooled.L20_long.perp.liq_rate_pct",
+   "value": 51.89343235891014,
+   "definition": "Positions opened at the close of every hourly bar (first entry after 720 bars of history), held 168 h, settled at the close 168 bars later. Margin normalised to 1. No funding anywhere. Phoenix isolated perp liquidated if the hourly low (long) / high (short) crosses E*(1-1/L+0.5/maxLevTier) (short mirror) at any point in the 168 h."
+  },
+  {
+   "id": "equities_pooled.L20_long.perp.liq_then_close_beyond_liq_price_in_favour_pct",
+   "value": 50.29122982193377,
+   "definition": "Among liquidated perp positions: share whose 168 h close is on the trader's side of the liquidation price (long: close > liq price; short: close < liq price)."
+  },
+  {
+   "id": "equities_pooled.L20_long.perp.liq_then_close_in_profit_vs_entry_pct",
+   "value": 24.71293060409386,
+   "definition": "Among liquidated perp positions: share whose 168 h close is in profit vs entry (long: close > E; short: close < E)."
+  },
+  {
+   "id": "equities_pooled.L20_long.perp.mean_loss_pct_of_margin",
+   "value": 28.40433919881795,
+   "definition": "Mean over ALL positions of max(0, -PnL)/margin (percent). Perp: liquidation realised at the liq price, no liquidation penalty, taker fee 3.5 bps/side on notional L*margin. Unwicked: PnL = q*max(0,S_T-K) - ask, ask = model + time_value*spread + 5bps*notional (funding add-on 0; spread chosen on 2023-24, see underwriter.json), margin = X, so the all-in outlay is >100% of X."
+  },
+  {
+   "id": "equities_pooled.L20_long.perp.p95_loss_pct_of_margin",
+   "value": 50.7,
+   "definition": "95th percentile over ALL positions of max(0, -PnL)/margin (percent), same PnL definitions as mean_loss."
+  },
+  {
+   "id": "equities_pooled.L20_long.stop_loss.stop_rate_pct",
+   "value": 28.187745584869813,
+   "definition": "Stop at the same grid-snapped floor K as Unwicked (short: ceiling), triggered when the hourly low (high) crosses K; fill = K if that hour opened on the safe side of K, else that hour's open. Perp liquidation ignored (stop assumed to execute before liquidation)."
+  },
+  {
+   "id": "equities_pooled.L20_long.stop_loss.stopped_then_close_beyond_stop_in_favour_pct",
+   "value": 54.27389705882353,
+   "definition": "Stop at the same grid-snapped floor K as Unwicked (short: ceiling), triggered when the hourly low (high) crosses K; fill = K if that hour opened on the safe side of K, else that hour's open. Perp liquidation ignored (stop assumed to execute before liquidation). Share of stopped whose 168 h close is beyond K in the trader's favour."
+  },
+  {
+   "id": "equities_pooled.L20_long.stop_loss.mean_loss_pct_of_margin",
+   "value": 36.66516620055514,
+   "definition": "Mean over ALL positions of max(0, -PnL)/margin (percent). Perp: liquidation realised at the liq price, no liquidation penalty, taker fee 3.5 bps/side on notional L*margin. Unwicked: PnL = q*max(0,S_T-K) - ask, ask = model + time_value*spread + 5bps*notional (funding add-on 0; spread chosen on 2023-24, see underwriter.json), margin = X, so the all-in outlay is >100% of X. Stop-loss variant: Stop at the same grid-snapped floor K as Unwicked (short: ceiling), triggered when the hourly low (high) crosses K; fill = K if that hour opened on the safe side of K, else that hour's open. Perp liquidation ignored (stop assumed to execute before liquidation)."
+  },
+  {
+   "id": "equities_pooled.L20_long.stop_loss.p95_loss_pct_of_margin",
+   "value": 101.40000000000018,
+   "definition": "95th percentile over ALL positions of max(0, -PnL)/margin (percent), same PnL definitions as mean_loss."
+  },
+  {
+   "id": "equities_pooled.L20_long.unwicked.mean_loss_pct_of_margin",
+   "value": 33.69088829941655,
+   "definition": "Mean over ALL positions of max(0, -PnL)/margin (percent). Perp: liquidation realised at the liq price, no liquidation penalty, taker fee 3.5 bps/side on notional L*margin. Unwicked: PnL = q*max(0,S_T-K) - ask, ask = model + time_value*spread + 5bps*notional (funding add-on 0; spread chosen on 2023-24, see underwriter.json), margin = X, so the all-in outlay is >100% of X."
+  },
+  {
+   "id": "equities_pooled.L20_long.unwicked.p95_loss_pct_of_margin",
+   "value": 116.17097965989225,
+   "definition": "95th percentile over ALL positions of max(0, -PnL)/margin (percent), same PnL definitions as mean_loss."
+  },
+  {
+   "id": "equities_pooled.L20_long.unwicked.max_loss_pct_of_margin",
+   "value": 174.52422537987832,
+   "definition": "Maximum over positions of (ask - payoff)/X in percent; bounded by the ask."
+  },
+  {
+   "id": "equities_pooled.L20_long.unwicked.mean_fee_over_intrinsic_pct_of_margin",
+   "value": 11.336114964807784,
+   "definition": "Mean of (ask - X)/X in percent: what Unwicked costs per week over the margin X (= the intrinsic value of the option at entry)."
+  },
+  {
+   "id": "equities_pooled.L20_long.unwicked.floor_touched_intrahold_rate_pct",
+   "value": 28.187745584869813,
+   "definition": "Share of positions whose hourly low (high) crossed K within the 168 h (Unwicked is European: only the expiry close matters)."
+  },
+  {
+   "id": "equities_pooled.L20_long.unwicked.touched_then_close_beyond_floor_in_favour_pct",
+   "value": 54.27389705882353,
+   "definition": "Among positions that touched K intra-hold: share finishing on the favourable side of K (option pays)."
+  },
+  {
+   "id": "equities_pooled.L20_short.perp.liq_rate_pct",
+   "value": 52.42454337406623,
+   "definition": "Positions opened at the close of every hourly bar (first entry after 720 bars of history), held 168 h, settled at the close 168 bars later. Margin normalised to 1. No funding anywhere. Phoenix isolated perp liquidated if the hourly low (long) / high (short) crosses E*(1-1/L+0.5/maxLevTier) (short mirror) at any point in the 168 h."
+  },
+  {
+   "id": "equities_pooled.L20_short.perp.liq_then_close_beyond_liq_price_in_favour_pct",
+   "value": 51.71732147269582,
+   "definition": "Among liquidated perp positions: share whose 168 h close is on the trader's side of the liquidation price (long: close > liq price; short: close < liq price)."
+  },
+  {
+   "id": "equities_pooled.L20_short.perp.liq_then_close_in_profit_vs_entry_pct",
+   "value": 28.07841199242237,
+   "definition": "Among liquidated perp positions: share whose 168 h close is in profit vs entry (long: close > E; short: close < E)."
+  },
+  {
+   "id": "equities_pooled.L20_short.perp.mean_loss_pct_of_margin",
+   "value": 28.84133336101985,
+   "definition": "Mean over ALL positions of max(0, -PnL)/margin (percent). Perp: liquidation realised at the liq price, no liquidation penalty, taker fee 3.5 bps/side on notional L*margin. Unwicked: PnL = q*max(0,S_T-K) - ask, ask = model + time_value*spread + 5bps*notional (funding add-on 0; spread chosen on 2023-24, see underwriter.json), margin = X, so the all-in outlay is >100% of X."
+  },
+  {
+   "id": "equities_pooled.L20_short.perp.p95_loss_pct_of_margin",
+   "value": 50.7,
+   "definition": "95th percentile over ALL positions of max(0, -PnL)/margin (percent), same PnL definitions as mean_loss."
+  },
+  {
+   "id": "equities_pooled.L20_short.stop_loss.stop_rate_pct",
+   "value": 27.363012219871326,
+   "definition": "Stop at the same grid-snapped floor K as Unwicked (short: ceiling), triggered when the hourly low (high) crosses K; fill = K if that hour opened on the safe side of K, else that hour's open. Perp liquidation ignored (stop assumed to execute before liquidation)."
+  },
+  {
+   "id": "equities_pooled.L20_short.stop_loss.stopped_then_close_beyond_stop_in_favour_pct",
+   "value": 52.94303298090579,
+   "definition": "Stop at the same grid-snapped floor K as Unwicked (short: ceiling), triggered when the hourly low (high) crosses K; fill = K if that hour opened on the safe side of K, else that hour's open. Perp liquidation ignored (stop assumed to execute before liquidation). Share of stopped whose 168 h close is beyond K in the trader's favour."
+  },
+  {
+   "id": "equities_pooled.L20_short.stop_loss.mean_loss_pct_of_margin",
+   "value": 36.3798544186315,
+   "definition": "Mean over ALL positions of max(0, -PnL)/margin (percent). Perp: liquidation realised at the liq price, no liquidation penalty, taker fee 3.5 bps/side on notional L*margin. Unwicked: PnL = q*max(0,S_T-K) - ask, ask = model + time_value*spread + 5bps*notional (funding add-on 0; spread chosen on 2023-24, see underwriter.json), margin = X, so the all-in outlay is >100% of X. Stop-loss variant: Stop at the same grid-snapped floor K as Unwicked (short: ceiling), triggered when the hourly low (high) crosses K; fill = K if that hour opened on the safe side of K, else that hour's open. Perp liquidation ignored (stop assumed to execute before liquidation)."
+  },
+  {
+   "id": "equities_pooled.L20_short.stop_loss.p95_loss_pct_of_margin",
+   "value": 101.40000000000018,
+   "definition": "95th percentile over ALL positions of max(0, -PnL)/margin (percent), same PnL definitions as mean_loss."
+  },
+  {
+   "id": "equities_pooled.L20_short.unwicked.mean_loss_pct_of_margin",
+   "value": 34.398105785533104,
+   "definition": "Mean over ALL positions of max(0, -PnL)/margin (percent). Perp: liquidation realised at the liq price, no liquidation penalty, taker fee 3.5 bps/side on notional L*margin. Unwicked: PnL = q*max(0,S_T-K) - ask, ask = model + time_value*spread + 5bps*notional (funding add-on 0; spread chosen on 2023-24, see underwriter.json), margin = X, so the all-in outlay is >100% of X."
+  },
+  {
+   "id": "equities_pooled.L20_short.unwicked.p95_loss_pct_of_margin",
+   "value": 120.6555549301806,
+   "definition": "95th percentile over ALL positions of max(0, -PnL)/margin (percent), same PnL definitions as mean_loss."
+  },
+  {
+   "id": "equities_pooled.L20_short.unwicked.max_loss_pct_of_margin",
+   "value": 182.91429874571358,
+   "definition": "Maximum over positions of (ask - payoff)/X in percent; bounded by the ask."
+  },
+  {
+   "id": "equities_pooled.L20_short.unwicked.mean_fee_over_intrinsic_pct_of_margin",
+   "value": 12.686996266053105,
+   "definition": "Mean of (ask - X)/X in percent: what Unwicked costs per week over the margin X (= the intrinsic value of the option at entry)."
+  },
+  {
+   "id": "equities_pooled.L20_short.unwicked.floor_touched_intrahold_rate_pct",
+   "value": 27.363012219871326,
+   "definition": "Share of positions whose hourly low (high) crossed K within the 168 h (Unwicked is European: only the expiry close matters)."
+  },
+  {
+   "id": "equities_pooled.L20_short.unwicked.touched_then_close_beyond_floor_in_favour_pct",
+   "value": 52.94303298090579,
+   "definition": "Among positions that touched K intra-hold: share finishing on the favourable side of K (option pays)."
+  },
+  {
+   "id": "crypto_pooled_2025_2026_entries.L5_long.perp.liq_rate_pct",
+   "value": 6.946451509312782,
+   "definition": "Positions opened at the close of every hourly bar (first entry after 720 bars of history), held 168 h, settled at the close 168 bars later. Margin normalised to 1. No funding anywhere. Phoenix isolated perp liquidated if the hourly low (long) / high (short) crosses E*(1-1/L+0.5/maxLevTier) (short mirror) at any point in the 168 h."
+  },
+  {
+   "id": "crypto_pooled_2025_2026_entries.L5_long.perp.liq_then_close_beyond_liq_price_in_favour_pct",
+   "value": 72.86911297312916,
+   "definition": "Among liquidated perp positions: share whose 168 h close is on the trader's side of the liquidation price (long: close > liq price; short: close < liq price)."
+  },
+  {
+   "id": "crypto_pooled_2025_2026_entries.L5_long.perp.liq_then_close_in_profit_vs_entry_pct",
+   "value": 1.7913897717422709,
+   "definition": "Among liquidated perp positions: share whose 168 h close is in profit vs entry (long: close > E; short: close < E)."
+  },
+  {
+   "id": "crypto_pooled_2025_2026_entries.L5_long.perp.mean_loss_pct_of_margin",
+   "value": 17.523101635137294,
+   "definition": "Mean over ALL positions of max(0, -PnL)/margin (percent). Perp: liquidation realised at the liq price, no liquidation penalty, taker fee 3.5 bps/side on notional L*margin. Unwicked: PnL = q*max(0,S_T-K) - ask, ask = model + time_value*spread + 5bps*notional (funding add-on 0; spread chosen on 2023-24, see underwriter.json), margin = X, so the all-in outlay is >100% of X."
+  },
+  {
+   "id": "crypto_pooled_2025_2026_entries.L5_long.perp.p95_loss_pct_of_margin",
+   "value": 90.17500000000001,
+   "definition": "95th percentile over ALL positions of max(0, -PnL)/margin (percent), same PnL definitions as mean_loss."
+  },
+  {
+   "id": "crypto_pooled_2025_2026_entries.L5_long.stop_loss.stop_rate_pct",
+   "value": 5.5415061014772,
+   "definition": "Stop at the same grid-snapped floor K as Unwicked (short: ceiling), triggered when the hourly low (high) crosses K; fill = K if that hour opened on the safe side of K, else that hour's open. Perp liquidation ignored (stop assumed to execute before liquidation)."
+  },
+  {
+   "id": "crypto_pooled_2025_2026_entries.L5_long.stop_loss.stopped_then_close_beyond_stop_in_favour_pct",
+   "value": 78.37739949293734,
+   "definition": "Stop at the same grid-snapped floor K as Unwicked (short: ceiling), triggered when the hourly low (high) crosses K; fill = K if that hour opened on the safe side of K, else that hour's open. Perp liquidation ignored (stop assumed to execute before liquidation). Share of stopped whose 168 h close is beyond K in the trader's favour."
+  },
+  {
+   "id": "crypto_pooled_2025_2026_entries.L5_long.stop_loss.mean_loss_pct_of_margin",
+   "value": 17.696255355398666,
+   "definition": "Mean over ALL positions of max(0, -PnL)/margin (percent). Perp: liquidation realised at the liq price, no liquidation penalty, taker fee 3.5 bps/side on notional L*margin. Unwicked: PnL = q*max(0,S_T-K) - ask, ask = model + time_value*spread + 5bps*notional (funding add-on 0; spread chosen on 2023-24, see underwriter.json), margin = X, so the all-in outlay is >100% of X. Stop-loss variant: Stop at the same grid-snapped floor K as Unwicked (short: ceiling), triggered when the hourly low (high) crosses K; fill = K if that hour opened on the safe side of K, else that hour's open. Perp liquidation ignored (stop assumed to execute before liquidation)."
+  },
+  {
+   "id": "crypto_pooled_2025_2026_entries.L5_long.stop_loss.p95_loss_pct_of_margin",
+   "value": 100.34999999999997,
+   "definition": "95th percentile over ALL positions of max(0, -PnL)/margin (percent), same PnL definitions as mean_loss."
+  },
+  {
+   "id": "crypto_pooled_2025_2026_entries.L5_long.unwicked.mean_loss_pct_of_margin",
+   "value": 16.585546126545363,
+   "definition": "Mean over ALL positions of max(0, -PnL)/margin (percent). Perp: liquidation realised at the liq price, no liquidation penalty, taker fee 3.5 bps/side on notional L*margin. Unwicked: PnL = q*max(0,S_T-K) - ask, ask = model + time_value*spread + 5bps*notional (funding add-on 0; spread chosen on 2023-24, see underwriter.json), margin = X, so the all-in outlay is >100% of X."
+  },
+  {
+   "id": "crypto_pooled_2025_2026_entries.L5_long.unwicked.p95_loss_pct_of_margin",
+   "value": 71.80072349207062,
+   "definition": "95th percentile over ALL positions of max(0, -PnL)/margin (percent), same PnL definitions as mean_loss."
+  },
+  {
+   "id": "crypto_pooled_2025_2026_entries.L5_long.unwicked.max_loss_pct_of_margin",
+   "value": 106.28596696544254,
+   "definition": "Maximum over positions of (ask - payoff)/X in percent; bounded by the ask."
+  },
+  {
+   "id": "crypto_pooled_2025_2026_entries.L5_long.unwicked.mean_fee_over_intrinsic_pct_of_margin",
+   "value": 0.656977994018418,
+   "definition": "Mean of (ask - X)/X in percent: what Unwicked costs per week over the margin X (= the intrinsic value of the option at entry)."
+  },
+  {
+   "id": "crypto_pooled_2025_2026_entries.L5_long.unwicked.floor_touched_intrahold_rate_pct",
+   "value": 5.5415061014772,
+   "definition": "Share of positions whose hourly low (high) crossed K within the 168 h (Unwicked is European: only the expiry close matters)."
+  },
+  {
+   "id": "crypto_pooled_2025_2026_entries.L5_long.unwicked.touched_then_close_beyond_floor_in_favour_pct",
+   "value": 78.37739949293734,
+   "definition": "Among positions that touched K intra-hold: share finishing on the favourable side of K (option pays)."
+  },
+  {
+   "id": "crypto_pooled_2025_2026_entries.L5_short.perp.liq_rate_pct",
+   "value": 4.678468208092486,
+   "definition": "Positions opened at the close of every hourly bar (first entry after 720 bars of history), held 168 h, settled at the close 168 bars later. Margin normalised to 1. No funding anywhere. Phoenix isolated perp liquidated if the hourly low (long) / high (short) crosses E*(1-1/L+0.5/maxLevTier) (short mirror) at any point in the 168 h."
+  },
+  {
+   "id": "crypto_pooled_2025_2026_entries.L5_short.perp.liq_then_close_beyond_liq_price_in_favour_pct",
+   "value": 36.55083655083655,
+   "definition": "Among liquidated perp positions: share whose 168 h close is on the trader's side of the liquidation price (long: close > liq price; short: close < liq price)."
+  },
+  {
+   "id": "crypto_pooled_2025_2026_entries.L5_short.perp.liq_then_close_in_profit_vs_entry_pct",
+   "value": 2.9601029601029603,
+   "definition": "Among liquidated perp positions: share whose 168 h close is in profit vs entry (long: close > E; short: close < E)."
+  },
+  {
+   "id": "crypto_pooled_2025_2026_entries.L5_short.perp.mean_loss_pct_of_margin",
+   "value": 13.930146693293024,
+   "definition": "Mean over ALL positions of max(0, -PnL)/margin (percent). Perp: liquidation realised at the liq price, no liquidation penalty, taker fee 3.5 bps/side on notional L*margin. Unwicked: PnL = q*max(0,S_T-K) - ask, ask = model + time_value*spread + 5bps*notional (funding add-on 0; spread chosen on 2023-24, see underwriter.json), margin = X, so the all-in outlay is >100% of X."
+  },
+  {
+   "id": "crypto_pooled_2025_2026_entries.L5_short.perp.p95_loss_pct_of_margin",
+   "value": 74.33875186053704,
+   "definition": "95th percentile over ALL positions of max(0, -PnL)/margin (percent), same PnL definitions as mean_loss."
+  },
+  {
+   "id": "crypto_pooled_2025_2026_entries.L5_short.stop_loss.stop_rate_pct",
+   "value": 3.6990205523442516,
+   "definition": "Stop at the same grid-snapped floor K as Unwicked (short: ceiling), triggered when the hourly low (high) crosses K; fill = K if that hour opened on the safe side of K, else that hour's open. Perp liquidation ignored (stop assumed to execute before liquidation)."
+  },
+  {
+   "id": "crypto_pooled_2025_2026_entries.L5_short.stop_loss.stopped_then_close_beyond_stop_in_favour_pct",
+   "value": 35.10580575149213,
+   "definition": "Stop at the same grid-snapped floor K as Unwicked (short: ceiling), triggered when the hourly low (high) crosses K; fill = K if that hour opened on the safe side of K, else that hour's open. Perp liquidation ignored (stop assumed to execute before liquidation). Share of stopped whose 168 h close is beyond K in the trader's favour."
+  },
+  {
+   "id": "crypto_pooled_2025_2026_entries.L5_short.stop_loss.mean_loss_pct_of_margin",
+   "value": 14.055369420246107,
+   "definition": "Mean over ALL positions of max(0, -PnL)/margin (percent). Perp: liquidation realised at the liq price, no liquidation penalty, taker fee 3.5 bps/side on notional L*margin. Unwicked: PnL = q*max(0,S_T-K) - ask, ask = model + time_value*spread + 5bps*notional (funding add-on 0; spread chosen on 2023-24, see underwriter.json), margin = X, so the all-in outlay is >100% of X. Stop-loss variant: Stop at the same grid-snapped floor K as Unwicked (short: ceiling), triggered when the hourly low (high) crosses K; fill = K if that hour opened on the safe side of K, else that hour's open. Perp liquidation ignored (stop assumed to execute before liquidation)."
+  },
+  {
+   "id": "crypto_pooled_2025_2026_entries.L5_short.stop_loss.p95_loss_pct_of_margin",
+   "value": 69.44131450950826,
+   "definition": "95th percentile over ALL positions of max(0, -PnL)/margin (percent), same PnL definitions as mean_loss."
+  },
+  {
+   "id": "crypto_pooled_2025_2026_entries.L5_short.unwicked.mean_loss_pct_of_margin",
+   "value": 14.05660049339046,
+   "definition": "Mean over ALL positions of max(0, -PnL)/margin (percent). Perp: liquidation realised at the liq price, no liquidation penalty, taker fee 3.5 bps/side on notional L*margin. Unwicked: PnL = q*max(0,S_T-K) - ask, ask = model + time_value*spread + 5bps*notional (funding add-on 0; spread chosen on 2023-24, see underwriter.json), margin = X, so the all-in outlay is >100% of X."
+  },
+  {
+   "id": "crypto_pooled_2025_2026_entries.L5_short.unwicked.p95_loss_pct_of_margin",
+   "value": 67.36929647321323,
+   "definition": "95th percentile over ALL positions of max(0, -PnL)/margin (percent), same PnL definitions as mean_loss."
+  },
+  {
+   "id": "crypto_pooled_2025_2026_entries.L5_short.unwicked.max_loss_pct_of_margin",
+   "value": 104.31628373258985,
+   "definition": "Maximum over positions of (ask - payoff)/X in percent; bounded by the ask."
+  },
+  {
+   "id": "crypto_pooled_2025_2026_entries.L5_short.unwicked.mean_fee_over_intrinsic_pct_of_margin",
+   "value": 1.2660283418248086,
+   "definition": "Mean of (ask - X)/X in percent: what Unwicked costs per week over the margin X (= the intrinsic value of the option at entry)."
+  },
+  {
+   "id": "crypto_pooled_2025_2026_entries.L5_short.unwicked.floor_touched_intrahold_rate_pct",
+   "value": 3.6990205523442516,
+   "definition": "Share of positions whose hourly low (high) crossed K within the 168 h (Unwicked is European: only the expiry close matters)."
+  },
+  {
+   "id": "crypto_pooled_2025_2026_entries.L5_short.unwicked.touched_then_close_beyond_floor_in_favour_pct",
+   "value": 35.10580575149213,
+   "definition": "Among positions that touched K intra-hold: share finishing on the favourable side of K (option pays)."
+  },
+  {
+   "id": "crypto_pooled_2025_2026_entries.L10_long.perp.liq_rate_pct",
+   "value": 30.278580603725114,
+   "definition": "Positions opened at the close of every hourly bar (first entry after 720 bars of history), held 168 h, settled at the close 168 bars later. Margin normalised to 1. No funding anywhere. Phoenix isolated perp liquidated if the hourly low (long) / high (short) crosses E*(1-1/L+0.5/maxLevTier) (short mirror) at any point in the 168 h."
+  },
+  {
+   "id": "crypto_pooled_2025_2026_entries.L10_long.perp.liq_then_close_beyond_liq_price_in_favour_pct",
+   "value": 49.887312740289005,
+   "definition": "Among liquidated perp positions: share whose 168 h close is on the trader's side of the liquidation price (long: close > liq price; short: close < liq price)."
+  },
+  {
+   "id": "crypto_pooled_2025_2026_entries.L10_long.perp.liq_then_close_in_profit_vs_entry_pct",
+   "value": 9.691104335145168,
+   "definition": "Among liquidated perp positions: share whose 168 h close is in profit vs entry (long: close > E; short: close < E)."
+  },
+  {
+   "id": "crypto_pooled_2025_2026_entries.L10_long.perp.mean_loss_pct_of_margin",
+   "value": 31.716988135193677,
+   "definition": "Mean over ALL positions of max(0, -PnL)/margin (percent). Perp: liquidation realised at the liq price, no liquidation penalty, taker fee 3.5 bps/side on notional L*margin. Unwicked: PnL = q*max(0,S_T-K) - ask, ask = model + time_value*spread + 5bps*notional (funding add-on 0; spread chosen on 2023-24, see underwriter.json), margin = X, so the all-in outlay is >100% of X."
+  },
+  {
+   "id": "crypto_pooled_2025_2026_entries.L10_long.perp.p95_loss_pct_of_margin",
+   "value": 80.35,
+   "definition": "95th percentile over ALL positions of max(0, -PnL)/margin (percent), same PnL definitions as mean_loss."
+  },
+  {
+   "id": "crypto_pooled_2025_2026_entries.L10_long.stop_loss.stop_rate_pct",
+   "value": 23.39033397559409,
+   "definition": "Stop at the same grid-snapped floor K as Unwicked (short: ceiling), triggered when the hourly low (high) crosses K; fill = K if that hour opened on the safe side of K, else that hour's open. Perp liquidation ignored (stop assumed to execute before liquidation)."
+  },
+  {
+   "id": "crypto_pooled_2025_2026_entries.L10_long.stop_loss.stopped_then_close_beyond_stop_in_favour_pct",
+   "value": 50.6092328814141,
+   "definition": "Stop at the same grid-snapped floor K as Unwicked (short: ceiling), triggered when the hourly low (high) crosses K; fill = K if that hour opened on the safe side of K, else that hour's open. Perp liquidation ignored (stop assumed to execute before liquidation). Share of stopped whose 168 h close is beyond K in the trader's favour."
+  },
+  {
+   "id": "crypto_pooled_2025_2026_entries.L10_long.stop_loss.mean_loss_pct_of_margin",
+   "value": 33.35733654618351,
+   "definition": "Mean over ALL positions of max(0, -PnL)/margin (percent). Perp: liquidation realised at the liq price, no liquidation penalty, taker fee 3.5 bps/side on notional L*margin. Unwicked: PnL = q*max(0,S_T-K) - ask, ask = model + time_value*spread + 5bps*notional (funding add-on 0; spread chosen on 2023-24, see underwriter.json), margin = X, so the all-in outlay is >100% of X. Stop-loss variant: Stop at the same grid-snapped floor K as Unwicked (short: ceiling), triggered when the hourly low (high) crosses K; fill = K if that hour opened on the safe side of K, else that hour's open. Perp liquidation ignored (stop assumed to execute before liquidation)."
+  },
+  {
+   "id": "crypto_pooled_2025_2026_entries.L10_long.stop_loss.p95_loss_pct_of_margin",
+   "value": 100.70000000000002,
+   "definition": "95th percentile over ALL positions of max(0, -PnL)/margin (percent), same PnL definitions as mean_loss."
+  },
+  {
+   "id": "crypto_pooled_2025_2026_entries.L10_long.unwicked.mean_loss_pct_of_margin",
+   "value": 31.703001623223113,
+   "definition": "Mean over ALL positions of max(0, -PnL)/margin (percent). Perp: liquidation realised at the liq price, no liquidation penalty, taker fee 3.5 bps/side on notional L*margin. Unwicked: PnL = q*max(0,S_T-K) - ask, ask = model + time_value*spread + 5bps*notional (funding add-on 0; spread chosen on 2023-24, see underwriter.json), margin = X, so the all-in outlay is >100% of X."
+  },
+  {
+   "id": "crypto_pooled_2025_2026_entries.L10_long.unwicked.p95_loss_pct_of_margin",
+   "value": 108.96315974044029,
+   "definition": "95th percentile over ALL positions of max(0, -PnL)/margin (percent), same PnL definitions as mean_loss."
+  },
+  {
+   "id": "crypto_pooled_2025_2026_entries.L10_long.unwicked.max_loss_pct_of_margin",
+   "value": 138.9309757106855,
+   "definition": "Maximum over positions of (ask - payoff)/X in percent; bounded by the ask."
+  },
+  {
+   "id": "crypto_pooled_2025_2026_entries.L10_long.unwicked.mean_fee_over_intrinsic_pct_of_margin",
+   "value": 7.227796950283423,
+   "definition": "Mean of (ask - X)/X in percent: what Unwicked costs per week over the margin X (= the intrinsic value of the option at entry)."
+  },
+  {
+   "id": "crypto_pooled_2025_2026_entries.L10_long.unwicked.floor_touched_intrahold_rate_pct",
+   "value": 23.39033397559409,
+   "definition": "Share of positions whose hourly low (high) crossed K within the 168 h (Unwicked is European: only the expiry close matters)."
+  },
+  {
+   "id": "crypto_pooled_2025_2026_entries.L10_long.unwicked.touched_then_close_beyond_floor_in_favour_pct",
+   "value": 50.6092328814141,
+   "definition": "Among positions that touched K intra-hold: share finishing on the favourable side of K (option pays)."
+  },
+  {
+   "id": "crypto_pooled_2025_2026_entries.L10_short.perp.liq_rate_pct",
+   "value": 26.772238278741167,
+   "definition": "Positions opened at the close of every hourly bar (first entry after 720 bars of history), held 168 h, settled at the close 168 bars later. Margin normalised to 1. No funding anywhere. Phoenix isolated perp liquidated if the hourly low (long) / high (short) crosses E*(1-1/L+0.5/maxLevTier) (short mirror) at any point in the 168 h."
+  },
+  {
+   "id": "crypto_pooled_2025_2026_entries.L10_short.perp.liq_then_close_beyond_liq_price_in_favour_pct",
+   "value": 57.35812279781093,
+   "definition": "Among liquidated perp positions: share whose 168 h close is on the trader's side of the liquidation price (long: close > liq price; short: close < liq price)."
+  },
+  {
+   "id": "crypto_pooled_2025_2026_entries.L10_short.perp.liq_then_close_in_profit_vs_entry_pct",
+   "value": 12.024889421995653,
+   "definition": "Among liquidated perp positions: share whose 168 h close is in profit vs entry (long: close > E; short: close < E)."
+  },
+  {
+   "id": "crypto_pooled_2025_2026_entries.L10_short.perp.mean_loss_pct_of_margin",
+   "value": 27.761529477092825,
+   "definition": "Mean over ALL positions of max(0, -PnL)/margin (percent). Perp: liquidation realised at the liq price, no liquidation penalty, taker fee 3.5 bps/side on notional L*margin. Unwicked: PnL = q*max(0,S_T-K) - ask, ask = model + time_value*spread + 5bps*notional (funding add-on 0; spread chosen on 2023-24, see underwriter.json), margin = X, so the all-in outlay is >100% of X."
+  },
+  {
+   "id": "crypto_pooled_2025_2026_entries.L10_short.perp.p95_loss_pct_of_margin",
+   "value": 80.35,
+   "definition": "95th percentile over ALL positions of max(0, -PnL)/margin (percent), same PnL definitions as mean_loss."
+  },
+  {
+   "id": "crypto_pooled_2025_2026_entries.L10_short.stop_loss.stop_rate_pct",
+   "value": 19.390253692999355,
+   "definition": "Stop at the same grid-snapped floor K as Unwicked (short: ceiling), triggered when the hourly low (high) crosses K; fill = K if that hour opened on the safe side of K, else that hour's open. Perp liquidation ignored (stop assumed to execute before liquidation)."
+  },
+  {
+   "id": "crypto_pooled_2025_2026_entries.L10_short.stop_loss.stopped_then_close_beyond_stop_in_favour_pct",
+   "value": 56.753959217472314,
+   "definition": "Stop at the same grid-snapped floor K as Unwicked (short: ceiling), triggered when the hourly low (high) crosses K; fill = K if that hour opened on the safe side of K, else that hour's open. Perp liquidation ignored (stop assumed to execute before liquidation). Share of stopped whose 168 h close is beyond K in the trader's favour."
+  },
+  {
+   "id": "crypto_pooled_2025_2026_entries.L10_short.stop_loss.mean_loss_pct_of_margin",
+   "value": 28.307872339782957,
+   "definition": "Mean over ALL positions of max(0, -PnL)/margin (percent). Perp: liquidation realised at the liq price, no liquidation penalty, taker fee 3.5 bps/side on notional L*margin. Unwicked: PnL = q*max(0,S_T-K) - ask, ask = model + time_value*spread + 5bps*notional (funding add-on 0; spread chosen on 2023-24, see underwriter.json), margin = X, so the all-in outlay is >100% of X. Stop-loss variant: Stop at the same grid-snapped floor K as Unwicked (short: ceiling), triggered when the hourly low (high) crosses K; fill = K if that hour opened on the safe side of K, else that hour's open. Perp liquidation ignored (stop assumed to execute before liquidation)."
+  },
+  {
+   "id": "crypto_pooled_2025_2026_entries.L10_short.stop_loss.p95_loss_pct_of_margin",
+   "value": 100.70000000000012,
+   "definition": "95th percentile over ALL positions of max(0, -PnL)/margin (percent), same PnL definitions as mean_loss."
+  },
+  {
+   "id": "crypto_pooled_2025_2026_entries.L10_short.unwicked.mean_loss_pct_of_margin",
+   "value": 27.21124786634613,
+   "definition": "Mean over ALL positions of max(0, -PnL)/margin (percent). Perp: liquidation realised at the liq price, no liquidation penalty, taker fee 3.5 bps/side on notional L*margin. Unwicked: PnL = q*max(0,S_T-K) - ask, ask = model + time_value*spread + 5bps*notional (funding add-on 0; spread chosen on 2023-24, see underwriter.json), margin = X, so the all-in outlay is >100% of X."
+  },
+  {
+   "id": "crypto_pooled_2025_2026_entries.L10_short.unwicked.p95_loss_pct_of_margin",
+   "value": 109.8735922971708,
+   "definition": "95th percentile over ALL positions of max(0, -PnL)/margin (percent), same PnL definitions as mean_loss."
+  },
+  {
+   "id": "crypto_pooled_2025_2026_entries.L10_short.unwicked.max_loss_pct_of_margin",
+   "value": 140.81984757597706,
+   "definition": "Maximum over positions of (ask - payoff)/X in percent; bounded by the ask."
+  },
+  {
+   "id": "crypto_pooled_2025_2026_entries.L10_short.unwicked.mean_fee_over_intrinsic_pct_of_margin",
+   "value": 9.343202194328326,
+   "definition": "Mean of (ask - X)/X in percent: what Unwicked costs per week over the margin X (= the intrinsic value of the option at entry)."
+  },
+  {
+   "id": "crypto_pooled_2025_2026_entries.L10_short.unwicked.floor_touched_intrahold_rate_pct",
+   "value": 19.390253692999355,
+   "definition": "Share of positions whose hourly low (high) crossed K within the 168 h (Unwicked is European: only the expiry close matters)."
+  },
+  {
+   "id": "crypto_pooled_2025_2026_entries.L10_short.unwicked.touched_then_close_beyond_floor_in_favour_pct",
+   "value": 56.753959217472314,
+   "definition": "Among positions that touched K intra-hold: share finishing on the favourable side of K (option pays)."
+  },
+  {
+   "id": "crypto_pooled_2025_2026_entries.L20_long.perp.liq_rate_pct",
+   "value": 64.5271355170199,
+   "definition": "Positions opened at the close of every hourly bar (first entry after 720 bars of history), held 168 h, settled at the close 168 bars later. Margin normalised to 1. No funding anywhere. Phoenix isolated perp liquidated if the hourly low (long) / high (short) crosses E*(1-1/L+0.5/maxLevTier) (short mirror) at any point in the 168 h."
+  },
+  {
+   "id": "crypto_pooled_2025_2026_entries.L20_long.perp.liq_then_close_beyond_liq_price_in_favour_pct",
+   "value": 49.27527216174183,
+   "definition": "Among liquidated perp positions: share whose 168 h close is on the trader's side of the liquidation price (long: close > liq price; short: close < liq price)."
+  },
+  {
+   "id": "crypto_pooled_2025_2026_entries.L20_long.perp.liq_then_close_in_profit_vs_entry_pct",
+   "value": 25.275272161741835,
+   "definition": "Among liquidated perp positions: share whose 168 h close is in profit vs entry (long: close > E; short: close < E)."
+  },
+  {
+   "id": "crypto_pooled_2025_2026_entries.L20_long.perp.mean_loss_pct_of_margin",
+   "value": 42.79824320527059,
+   "definition": "Mean over ALL positions of max(0, -PnL)/margin (percent). Perp: liquidation realised at the liq price, no liquidation penalty, taker fee 3.5 bps/side on notional L*margin. Unwicked: PnL = q*max(0,S_T-K) - ask, ask = model + time_value*spread + 5bps*notional (funding add-on 0; spread chosen on 2023-24, see underwriter.json), margin = X, so the all-in outlay is >100% of X."
+  },
+  {
+   "id": "crypto_pooled_2025_2026_entries.L20_long.perp.p95_loss_pct_of_margin",
+   "value": 75.7,
+   "definition": "95th percentile over ALL positions of max(0, -PnL)/margin (percent), same PnL definitions as mean_loss."
+  },
+  {
+   "id": "crypto_pooled_2025_2026_entries.L20_long.stop_loss.stop_rate_pct",
+   "value": 49.32562620423892,
+   "definition": "Stop at the same grid-snapped floor K as Unwicked (short: ceiling), triggered when the hourly low (high) crosses K; fill = K if that hour opened on the safe side of K, else that hour's open. Perp liquidation ignored (stop assumed to execute before liquidation)."
+  },
+  {
+   "id": "crypto_pooled_2025_2026_entries.L20_long.stop_loss.stopped_then_close_beyond_stop_in_favour_pct",
+   "value": 49.91455078125,
+   "definition": "Stop at the same grid-snapped floor K as Unwicked (short: ceiling), triggered when the hourly low (high) crosses K; fill = K if that hour opened on the safe side of K, else that hour's open. Perp liquidation ignored (stop assumed to execute before liquidation). Share of stopped whose 168 h close is beyond K in the trader's favour."
+  },
+  {
+   "id": "crypto_pooled_2025_2026_entries.L20_long.stop_loss.mean_loss_pct_of_margin",
+   "value": 54.059350543505246,
+   "definition": "Mean over ALL positions of max(0, -PnL)/margin (percent). Perp: liquidation realised at the liq price, no liquidation penalty, taker fee 3.5 bps/side on notional L*margin. Unwicked: PnL = q*max(0,S_T-K) - ask, ask = model + time_value*spread + 5bps*notional (funding add-on 0; spread chosen on 2023-24, see underwriter.json), margin = X, so the all-in outlay is >100% of X. Stop-loss variant: Stop at the same grid-snapped floor K as Unwicked (short: ceiling), triggered when the hourly low (high) crosses K; fill = K if that hour opened on the safe side of K, else that hour's open. Perp liquidation ignored (stop assumed to execute before liquidation)."
+  },
+  {
+   "id": "crypto_pooled_2025_2026_entries.L20_long.stop_loss.p95_loss_pct_of_margin",
+   "value": 101.4000000000002,
+   "definition": "95th percentile over ALL positions of max(0, -PnL)/margin (percent), same PnL definitions as mean_loss."
+  },
+  {
+   "id": "crypto_pooled_2025_2026_entries.L20_long.unwicked.mean_loss_pct_of_margin",
+   "value": 59.20146821106021,
+   "definition": "Mean over ALL positions of max(0, -PnL)/margin (percent). Perp: liquidation realised at the liq price, no liquidation penalty, taker fee 3.5 bps/side on notional L*margin. Unwicked: PnL = q*max(0,S_T-K) - ask, ask = model + time_value*spread + 5bps*notional (funding add-on 0; spread chosen on 2023-24, see underwriter.json), margin = X, so the all-in outlay is >100% of X."
+  },
+  {
+   "id": "crypto_pooled_2025_2026_entries.L20_long.unwicked.p95_loss_pct_of_margin",
+   "value": 159.29356293327055,
+   "definition": "95th percentile over ALL positions of max(0, -PnL)/margin (percent), same PnL definitions as mean_loss."
+  },
+  {
+   "id": "crypto_pooled_2025_2026_entries.L20_long.unwicked.max_loss_pct_of_margin",
+   "value": 221.12757037268685,
+   "definition": "Maximum over positions of (ask - payoff)/X in percent; bounded by the ask."
+  },
+  {
+   "id": "crypto_pooled_2025_2026_entries.L20_long.unwicked.mean_fee_over_intrinsic_pct_of_margin",
+   "value": 35.59540961159932,
+   "definition": "Mean of (ask - X)/X in percent: what Unwicked costs per week over the margin X (= the intrinsic value of the option at entry)."
+  },
+  {
+   "id": "crypto_pooled_2025_2026_entries.L20_long.unwicked.floor_touched_intrahold_rate_pct",
+   "value": 49.32562620423892,
+   "definition": "Share of positions whose hourly low (high) crossed K within the 168 h (Unwicked is European: only the expiry close matters)."
+  },
+  {
+   "id": "crypto_pooled_2025_2026_entries.L20_long.unwicked.touched_then_close_beyond_floor_in_favour_pct",
+   "value": 49.91455078125,
+   "definition": "Among positions that touched K intra-hold: share finishing on the favourable side of K (option pays)."
+  },
+  {
+   "id": "crypto_pooled_2025_2026_entries.L20_short.perp.liq_rate_pct",
+   "value": 61.02280025690431,
+   "definition": "Positions opened at the close of every hourly bar (first entry after 720 bars of history), held 168 h, settled at the close 168 bars later. Margin normalised to 1. No funding anywhere. Phoenix isolated perp liquidated if the hourly low (long) / high (short) crosses E*(1-1/L+0.5/maxLevTier) (short mirror) at any point in the 168 h."
+  },
+  {
+   "id": "crypto_pooled_2025_2026_entries.L20_short.perp.liq_then_close_beyond_liq_price_in_favour_pct",
+   "value": 55.5683462702276,
+   "definition": "Among liquidated perp positions: share whose 168 h close is on the trader's side of the liquidation price (long: close > liq price; short: close < liq price)."
+  },
+  {
+   "id": "crypto_pooled_2025_2026_entries.L20_short.perp.liq_then_close_in_profit_vs_entry_pct",
+   "value": 32.12077358242337,
+   "definition": "Among liquidated perp positions: share whose 168 h close is in profit vs entry (long: close > E; short: close < E)."
+  },
+  {
+   "id": "crypto_pooled_2025_2026_entries.L20_short.perp.mean_loss_pct_of_margin",
+   "value": 40.58154987125389,
+   "definition": "Mean over ALL positions of max(0, -PnL)/margin (percent). Perp: liquidation realised at the liq price, no liquidation penalty, taker fee 3.5 bps/side on notional L*margin. Unwicked: PnL = q*max(0,S_T-K) - ask, ask = model + time_value*spread + 5bps*notional (funding add-on 0; spread chosen on 2023-24, see underwriter.json), margin = X, so the all-in outlay is >100% of X."
+  },
+  {
+   "id": "crypto_pooled_2025_2026_entries.L20_short.perp.p95_loss_pct_of_margin",
+   "value": 75.7,
+   "definition": "95th percentile over ALL positions of max(0, -PnL)/margin (percent), same PnL definitions as mean_loss."
+  },
+  {
+   "id": "crypto_pooled_2025_2026_entries.L20_short.stop_loss.stop_rate_pct",
+   "value": 45.357658959537574,
+   "definition": "Stop at the same grid-snapped floor K as Unwicked (short: ceiling), triggered when the hourly low (high) crosses K; fill = K if that hour opened on the safe side of K, else that hour's open. Perp liquidation ignored (stop assumed to execute before liquidation)."
+  },
+  {
+   "id": "crypto_pooled_2025_2026_entries.L20_short.stop_loss.stopped_then_close_beyond_stop_in_favour_pct",
+   "value": 56.4494004159476,
+   "definition": "Stop at the same grid-snapped floor K as Unwicked (short: ceiling), triggered when the hourly low (high) crosses K; fill = K if that hour opened on the safe side of K, else that hour's open. Perp liquidation ignored (stop assumed to execute before liquidation). Share of stopped whose 168 h close is beyond K in the trader's favour."
+  },
+  {
+   "id": "crypto_pooled_2025_2026_entries.L20_short.stop_loss.mean_loss_pct_of_margin",
+   "value": 49.785037177768956,
+   "definition": "Mean over ALL positions of max(0, -PnL)/margin (percent). Perp: liquidation realised at the liq price, no liquidation penalty, taker fee 3.5 bps/side on notional L*margin. Unwicked: PnL = q*max(0,S_T-K) - ask, ask = model + time_value*spread + 5bps*notional (funding add-on 0; spread chosen on 2023-24, see underwriter.json), margin = X, so the all-in outlay is >100% of X. Stop-loss variant: Stop at the same grid-snapped floor K as Unwicked (short: ceiling), triggered when the hourly low (high) crosses K; fill = K if that hour opened on the safe side of K, else that hour's open. Perp liquidation ignored (stop assumed to execute before liquidation)."
+  },
+  {
+   "id": "crypto_pooled_2025_2026_entries.L20_short.stop_loss.p95_loss_pct_of_margin",
+   "value": 101.40000000000022,
+   "definition": "95th percentile over ALL positions of max(0, -PnL)/margin (percent), same PnL definitions as mean_loss."
+  },
+  {
+   "id": "crypto_pooled_2025_2026_entries.L20_short.unwicked.mean_loss_pct_of_margin",
+   "value": 52.65247523219525,
+   "definition": "Mean over ALL positions of max(0, -PnL)/margin (percent). Perp: liquidation realised at the liq price, no liquidation penalty, taker fee 3.5 bps/side on notional L*margin. Unwicked: PnL = q*max(0,S_T-K) - ask, ask = model + time_value*spread + 5bps*notional (funding add-on 0; spread chosen on 2023-24, see underwriter.json), margin = X, so the all-in outlay is >100% of X."
+  },
+  {
+   "id": "crypto_pooled_2025_2026_entries.L20_short.unwicked.p95_loss_pct_of_margin",
+   "value": 158.98463991823243,
+   "definition": "95th percentile over ALL positions of max(0, -PnL)/margin (percent), same PnL definitions as mean_loss."
+  },
+  {
+   "id": "crypto_pooled_2025_2026_entries.L20_short.unwicked.max_loss_pct_of_margin",
+   "value": 229.06545871482197,
+   "definition": "Maximum over positions of (ask - payoff)/X in percent; bounded by the ask."
+  },
+  {
+   "id": "crypto_pooled_2025_2026_entries.L20_short.unwicked.mean_fee_over_intrinsic_pct_of_margin",
+   "value": 38.905646486252,
+   "definition": "Mean of (ask - X)/X in percent: what Unwicked costs per week over the margin X (= the intrinsic value of the option at entry)."
+  },
+  {
+   "id": "crypto_pooled_2025_2026_entries.L20_short.unwicked.floor_touched_intrahold_rate_pct",
+   "value": 45.357658959537574,
+   "definition": "Share of positions whose hourly low (high) crossed K within the 168 h (Unwicked is European: only the expiry close matters)."
+  },
+  {
+   "id": "crypto_pooled_2025_2026_entries.L20_short.unwicked.touched_then_close_beyond_floor_in_favour_pct",
+   "value": 56.4494004159476,
+   "definition": "Among positions that touched K intra-hold: share finishing on the favourable side of K (option pays)."
+  },
+  {
+   "id": "BTC.L10_long.perp.liq_rate_pct",
+   "value": 13.851998085666429,
+   "definition": "Positions opened at the close of every hourly bar (first entry after 720 bars of history), held 168 h, settled at the close 168 bars later. Margin normalised to 1. No funding anywhere. Phoenix isolated perp liquidated if the hourly low (long) / high (short) crosses E*(1-1/L+0.5/maxLevTier) (short mirror) at any point in the 168 h."
+  },
+  {
+   "id": "BTC.L10_long.perp.liq_then_close_beyond_liq_price_in_favour_pct",
+   "value": 59.33923558626647,
+   "definition": "Among liquidated perp positions: share whose 168 h close is on the trader's side of the liquidation price (long: close > liq price; short: close < liq price)."
+  },
+  {
+   "id": "BTC.L10_long.perp.liq_then_close_in_profit_vs_entry_pct",
+   "value": 7.017922694882314,
+   "definition": "Among liquidated perp positions: share whose 168 h close is in profit vs entry (long: close > E; short: close < E)."
+  },
+  {
+   "id": "ETH.L10_long.perp.liq_rate_pct",
+   "value": 29.382029193586984,
+   "definition": "Positions opened at the close of every hourly bar (first entry after 720 bars of history), held 168 h, settled at the close 168 bars later. Margin normalised to 1. No funding anywhere. Phoenix isolated perp liquidated if the hourly low (long) / high (short) crosses E*(1-1/L+0.5/maxLevTier) (short mirror) at any point in the 168 h."
+  },
+  {
+   "id": "ETH.L10_long.perp.liq_then_close_beyond_liq_price_in_favour_pct",
+   "value": 53.65977807187213,
+   "definition": "Among liquidated perp positions: share whose 168 h close is on the trader's side of the liquidation price (long: close > liq price; short: close < liq price)."
+  },
+  {
+   "id": "ETH.L10_long.perp.liq_then_close_in_profit_vs_entry_pct",
+   "value": 9.630459126539753,
+   "definition": "Among liquidated perp positions: share whose 168 h close is in profit vs entry (long: close > E; short: close < E)."
+  },
+  {
+   "id": "SOL.L10_long.perp.liq_rate_pct",
+   "value": 42.78236420196219,
+   "definition": "Positions opened at the close of every hourly bar (first entry after 720 bars of history), held 168 h, settled at the close 168 bars later. Margin normalised to 1. No funding anywhere. Phoenix isolated perp liquidated if the hourly low (long) / high (short) crosses E*(1-1/L+0.5/maxLevTier) (short mirror) at any point in the 168 h."
+  },
+  {
+   "id": "SOL.L10_long.perp.liq_then_close_beyond_liq_price_in_favour_pct",
+   "value": 55.12829476333636,
+   "definition": "Among liquidated perp positions: share whose 168 h close is on the trader's side of the liquidation price (long: close > liq price; short: close < liq price)."
+  },
+  {
+   "id": "SOL.L10_long.perp.liq_then_close_in_profit_vs_entry_pct",
+   "value": 15.744948612179263,
+   "definition": "Among liquidated perp positions: share whose 168 h close is in profit vs entry (long: close > E; short: close < E)."
+  },
+  {
+   "id": "NVDA.L10_long.perp.liq_rate_pct",
+   "value": 18.01488238118099,
+   "definition": "Positions opened at the close of every hourly bar (first entry after 720 bars of history), held 168 h, settled at the close 168 bars later. Margin normalised to 1. No funding anywhere. Phoenix isolated perp liquidated if the hourly low (long) / high (short) crosses E*(1-1/L+0.5/maxLevTier) (short mirror) at any point in the 168 h."
+  },
+  {
+   "id": "NVDA.L10_long.perp.liq_then_close_beyond_liq_price_in_favour_pct",
+   "value": 56.295802798134574,
+   "definition": "Among liquidated perp positions: share whose 168 h close is on the trader's side of the liquidation price (long: close > liq price; short: close < liq price)."
+  },
+  {
+   "id": "NVDA.L10_long.perp.liq_then_close_in_profit_vs_entry_pct",
+   "value": 5.796135909393738,
+   "definition": "Among liquidated perp positions: share whose 168 h close is in profit vs entry (long: close > E; short: close < E)."
+  },
+  {
+   "id": "TSLA.L10_long.perp.liq_rate_pct",
+   "value": 19.47065310623698,
+   "definition": "Positions opened at the close of every hourly bar (first entry after 720 bars of history), held 168 h, settled at the close 168 bars later. Margin normalised to 1. No funding anywhere. Phoenix isolated perp liquidated if the hourly low (long) / high (short) crosses E*(1-1/L+0.5/maxLevTier) (short mirror) at any point in the 168 h."
+  },
+  {
+   "id": "TSLA.L10_long.perp.liq_then_close_beyond_liq_price_in_favour_pct",
+   "value": 63.310258023914415,
+   "definition": "Among liquidated perp positions: share whose 168 h close is on the trader's side of the liquidation price (long: close > liq price; short: close < liq price)."
+  },
+  {
+   "id": "TSLA.L10_long.perp.liq_then_close_in_profit_vs_entry_pct",
+   "value": 8.244178728760227,
+   "definition": "Among liquidated perp positions: share whose 168 h close is in profit vs entry (long: close > E; short: close < E)."
+  },
+  {
+   "id": "SPY.L10_long.perp.liq_rate_pct",
+   "value": 1.05010501050105,
+   "definition": "Positions opened at the close of every hourly bar (first entry after 720 bars of history), held 168 h, settled at the close 168 bars later. Margin normalised to 1. No funding anywhere. Phoenix isolated perp liquidated if the hourly low (long) / high (short) crosses E*(1-1/L+0.5/maxLevTier) (short mirror) at any point in the 168 h."
+  },
+  {
+   "id": "SPY.L10_long.perp.liq_then_close_beyond_liq_price_in_favour_pct",
+   "value": 92.85714285714286,
+   "definition": "Among liquidated perp positions: share whose 168 h close is on the trader's side of the liquidation price (long: close > liq price; short: close < liq price)."
+  },
+  {
+   "id": "SPY.L10_long.perp.liq_then_close_in_profit_vs_entry_pct",
+   "value": 0.0,
+   "definition": "Among liquidated perp positions: share whose 168 h close is in profit vs entry (long: close > E; short: close < E)."
+  }
+ ]
+}
