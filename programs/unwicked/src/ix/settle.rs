@@ -94,9 +94,9 @@ use crate::constants::*;
 use crate::errors::UnwickedError;
 use crate::events::{Redeemed, SampleRecorded, Settled};
 use crate::ix::trade::slot_of;
+use crate::marks::{read_mark, MarkSource};
 use crate::math::bs::Side;
 use crate::math::quote::{mul_div, payoff_usdc, strike_at, Rounding};
-use crate::phoenix::read::{read_mark, PhoenixKeys};
 use crate::state::{Config, Market, Series, StrikeSlot, Vault};
 use anchor_lang::prelude::*;
 use anchor_spl::token::{self, Token, TokenAccount};
@@ -325,7 +325,7 @@ pub fn handle_record_sample(ctx: Context<RecordSample>) -> Result<()> {
     let clock = Clock::get()?;
     let now = clock.unix_timestamp;
     check_sample_window(&a.config, &a.series, now, &a.sampler.key())?;
-    let keys = PhoenixKeys::load(&a.global_config)?;
+    let keys = MarkSource::load(&a.global_config)?;
     let mark = read_mark(
         &keys,
         &a.perp_asset_map,

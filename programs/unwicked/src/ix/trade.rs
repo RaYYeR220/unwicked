@@ -81,12 +81,12 @@ use crate::errors::UnwickedError;
 use crate::events::{Bought, Closed};
 use crate::ix::cache::shocked_marks;
 use crate::ix::vault::stress_within_cap;
+use crate::marks::{read_mark, MarkSource};
 use crate::math::bs::{strike_eval, Side};
 use crate::math::quote::{
     ask_usdc, bid_usdc, check_leverage, funding_addon_usdc, model_and_intrinsic, notional_usdc,
     strike_at, Rounding,
 };
-use crate::phoenix::read::{read_mark, PhoenixKeys};
 use crate::state::{Config, Market, Series, StrikeSlot, Vault};
 use anchor_lang::prelude::*;
 use anchor_spl::associated_token::{
@@ -525,7 +525,7 @@ pub fn handle_buy(
     let clock = Clock::get()?;
     let now = clock.unix_timestamp;
     check_sale_open(&a.config, &a.series, now)?;
-    let keys = PhoenixKeys::load(&a.global_config)?;
+    let keys = MarkSource::load(&a.global_config)?;
     let mark = read_mark(
         &keys,
         &a.perp_asset_map,
@@ -620,7 +620,7 @@ pub fn handle_close(
     let clock = Clock::get()?;
     let now = clock.unix_timestamp;
     check_close_open(&a.series, now)?;
-    let keys = PhoenixKeys::load(&a.global_config)?;
+    let keys = MarkSource::load(&a.global_config)?;
     let mark = read_mark(
         &keys,
         &a.perp_asset_map,

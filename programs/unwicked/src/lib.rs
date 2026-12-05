@@ -110,6 +110,8 @@ pub mod unwicked {
     }
 
     pub fn init_hedger(ctx: Context<InitHedger>) -> Result<()> {
+        #[cfg(feature = "devnet")]
+        ix::mirror::hedging_unavailable()?;
         ix::hedge::handle_init_hedger(ctx)
     }
 
@@ -212,7 +214,12 @@ pub mod unwicked {
     /// and the hedger's Phoenix equity (permissionless; account layout in
     /// `ix::vault`).
     pub fn refresh_nav<'info>(ctx: Context<'info, RefreshNav<'info>>) -> Result<()> {
-        ix::vault::handle_refresh_nav(ctx)
+        // devnet: no Phoenix equity, the vault doesn't hedge (`ix::mirror`)
+        #[cfg(feature = "devnet")]
+        let handle = ix::mirror::handle_refresh_nav_without_phoenix;
+        #[cfg(not(feature = "devnet"))]
+        let handle = ix::vault::handle_refresh_nav;
+        handle(ctx)
     }
 
     pub fn deposit(ctx: Context<Deposit>, usdc_amount: u64, min_shares: u64) -> Result<()> {
@@ -249,12 +256,16 @@ pub mod unwicked {
     /// Trade the market's Phoenix hedge toward the live series' delta, one
     /// IOC order (permissionless; account layout in `ix::hedge`).
     pub fn hedge<'info>(ctx: Context<'info, Hedge<'info>>) -> Result<()> {
+        #[cfg(feature = "devnet")]
+        ix::mirror::hedging_unavailable()?;
         ix::hedge::handle_hedge(ctx)
     }
 
     /// Re-read the market's Phoenix position into `Market.hedge_base_lots`
     /// (permissionless).
     pub fn sync_hedge<'info>(ctx: Context<'info, SyncHedge<'info>>) -> Result<()> {
+        #[cfg(feature = "devnet")]
+        ix::mirror::hedging_unavailable()?;
         ix::hedge::handle_sync_hedge(ctx)
     }
 
@@ -266,12 +277,16 @@ pub mod unwicked {
         to_phoenix: bool,
         sub: u8,
     ) -> Result<()> {
+        #[cfg(feature = "devnet")]
+        ix::mirror::hedging_unavailable()?;
         ix::collateral::handle_move_collateral(ctx, amount, to_phoenix, sub)
     }
 
     /// Bring collateral Phoenix paid out late (queued withdrawals) home to
     /// vault-usdc (permissionless).
     pub fn sweep_collateral(ctx: Context<SweepCollateral>) -> Result<()> {
+        #[cfg(feature = "devnet")]
+        ix::mirror::hedging_unavailable()?;
         ix::collateral::handle_sweep_collateral(ctx)
     }
 
@@ -303,7 +318,44 @@ pub mod unwicked {
     ) -> Result<()> {
         ix::risk::handle_set_risk_params(ctx, vol, spread_bps, min_fee_bps, funding_ppm_per_hour)
     }
+
+    /// Devnet: create the mark mirror (admin only) with its relayer, the
+    /// only key that can post marks (module doc in `ix::mirror`).
+    #[cfg(feature = "devnet")]
+    pub fn init_mark_mirror(ctx: Context<InitMarkMirror>, relayer: Pubkey) -> Result<()> {
+        ix::mirror::handle_init_mark_mirror(ctx, relayer)
+    }
+
+    /// Devnet: replace the mark mirror's relayer (admin only).
+    #[cfg(feature = "devnet")]
+    pub fn set_mark_relayer(ctx: Context<SetMarkRelayer>, relayer: Pubkey) -> Result<()> {
+        ix::mirror::handle_set_mark_relayer(ctx, relayer)
+    }
+
+    /// Devnet: write Phoenix mainnet marks into the mirror (the relayer;
+    /// works while paused).
+    #[cfg(feature = "devnet")]
+    pub fn post_marks(ctx: Context<PostMarks>, entries: Vec<MarkPost>) -> Result<()> {
+        ix::mirror::handle_post_marks(ctx, entries)
+    }
 }
 
 #[derive(Accounts)]
 pub struct Ping {}
+
+// Build switches, declared after the program module so that every line
+// above keeps its place in the mainnet build (its binary is pinned by hash).
+pub mod marks;
+#[cfg(feature = "devnet")]
+pub use ix::mirror::*;
+#[cfg(feature = "devnet")]
+pub use state::mirror::MarkPost;
+
+/// Stand-in so the mainnet build's IDL compiles: Anchor's IDL generator
+/// names the argument types of every instruction, compiled out or not, and
+/// `post_marks` takes `MarkPost`. It adds nothing to the IDL (`create_type`
+/// is `None`) and nothing to the program.
+#[cfg(all(feature = "idl-build", not(feature = "devnet")))]
+pub struct MarkPost;
+#[cfg(all(feature = "idl-build", not(feature = "devnet")))]
+impl anchor_lang::idl::build::IdlBuild for MarkPost {}

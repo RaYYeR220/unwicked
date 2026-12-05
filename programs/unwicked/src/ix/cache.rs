@@ -20,9 +20,9 @@
 use crate::constants::*;
 use crate::errors::UnwickedError;
 use crate::events::SeriesUpdated;
+use crate::marks::{read_mark, MarkSource};
 use crate::math::bs::{pair_at, strike_eval, PairEval, VolParams};
 use crate::math::quote::{mul_div, strike_at, Rounding};
-use crate::phoenix::read::{read_mark, PhoenixKeys};
 use crate::state::{Config, Market, Series, StrikeSlot};
 use anchor_lang::prelude::*;
 
@@ -150,7 +150,7 @@ pub fn handle_update_series(ctx: Context<UpdateSeries>) -> Result<()> {
         UnwickedError::AlreadySettled
     );
     let clock = Clock::get()?;
-    let keys = PhoenixKeys::load(&a.global_config)?;
+    let keys = MarkSource::load(&a.global_config)?;
     let mark = read_mark(
         &keys,
         &a.perp_asset_map,

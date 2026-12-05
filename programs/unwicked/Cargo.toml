@@ -18,6 +18,8 @@ no-log-ix-name = []
 custom-heap = []
 custom-panic = []
 localnet-debug = ["dep:solana-program"]
+# devnet build: marks from the MarkMirror account, no hedging
+devnet = []
 anchor-debug = []
 idl-build = ["anchor-lang/idl-build", "anchor-spl/idl-build"]
 

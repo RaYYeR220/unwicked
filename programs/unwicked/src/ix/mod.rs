@@ -5,6 +5,8 @@ pub mod collateral;
 pub mod debug;
 pub mod hedge;
 pub mod mint;
+#[cfg(feature = "devnet")]
+pub mod mirror;
 pub mod risk;
 pub mod series;
 pub mod settle;

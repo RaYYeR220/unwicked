@@ -1,7 +1,7 @@
 use crate::constants::*;
 use crate::errors::UnwickedError;
 use crate::events::SeriesCreated;
-use crate::phoenix::read::{read_mark, PhoenixKeys};
+use crate::marks::{read_mark, MarkSource};
 use crate::state::{Config, Market, Series};
 use anchor_lang::prelude::*;
 
@@ -52,7 +52,7 @@ pub fn handle_create_series(
         UnwickedError::ParamOutOfBounds
     );
 
-    let keys = PhoenixKeys::load(&a.global_config)?;
+    let keys = MarkSource::load(&a.global_config)?;
     let mark = read_mark(
         &keys,
         &a.perp_asset_map,

@@ -197,3 +197,36 @@ pub struct Redeemed {
     pub payout: u64,
     pub settle_price: u128,
 }
+
+// Devnet build only: the mark mirror (`ix::mirror`).
+
+#[cfg(feature = "devnet")]
+#[event]
+pub struct MarkMirrorInitialized {
+    pub mirror: Pubkey,
+    pub relayer: Pubkey,
+}
+
+#[cfg(feature = "devnet")]
+#[event]
+pub struct MarkRelayerSet {
+    pub relayer: Pubkey,
+}
+
+/// One mark of a `post_marks` call.
+#[cfg(feature = "devnet")]
+#[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PostedMark {
+    pub asset_index: u32,
+    pub mark_ticks: u64,
+    /// Mainnet slot of the Phoenix mark.
+    pub source_slot: u64,
+}
+
+/// `slot` is the devnet slot the marks were posted at.
+#[cfg(feature = "devnet")]
+#[event]
+pub struct MarksPosted {
+    pub slot: u64,
+    pub marks: Vec<PostedMark>,
+}
