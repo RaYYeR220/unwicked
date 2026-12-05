@@ -938,6 +938,14 @@ fn sample(w: &mut World) -> Sent {
 /// Three samples from fresh posts at 20 s gaps from the expiry, then
 /// finalize when the window closes. Returns the marks sampled (FP).
 fn settle(w: &mut World, ticks: [u64; 3]) -> [u128; 3] {
+    let marks = sample_three(w, ticks);
+    finalize(w, marks);
+    marks
+}
+
+/// Three samples from fresh posts at 20 s gaps from the expiry. Returns the
+/// marks sampled (FP).
+fn sample_three(w: &mut World, ticks: [u64; 3]) -> [u128; 3] {
     let mut marks = [0u128; 3];
     for (i, t) in ticks.into_iter().enumerate() {
         set_now(&mut w.env, w.e + i as i64 * SETTLE_MIN_SAMPLE_GAP_SECS);
@@ -945,12 +953,17 @@ fn settle(w: &mut World, ticks: [u64; 3]) -> [u128; 3] {
         ok(sample(w), "record_sample");
         marks[i] = sol_fp(t);
     }
+    marks
+}
+
+/// `finalize_settlement` once the window has closed; it must settle on the
+/// mean of `marks`.
+fn finalize(w: &mut World, marks: [u128; 3]) {
     set_now(&mut w.env, w.e + SETTLE_WINDOW_SECS);
     let ix = finalize_ix(w.e);
     let meta = ok(send_admin(&mut w.env, &[ix]), "finalize_settlement");
     let ev: Settled = event(&meta);
     assert_eq!(ev.settle_price, marks.iter().sum::<u128>() / 3);
-    marks
 }
 
 /// The SOL price of `ticks` (FP), as the program converts it.
@@ -1064,6 +1077,7 @@ fn post_marks_only_by_the_relayer() {
     env.svm.airdrop(&r2.pubkey(), 1_000_000_000).unwrap();
     let ix = set_mark_relayer_ix(&admin.pubkey(), &r2.pubkey());
     ok(send_admin(&mut env, &[ix]), "set_mark_relayer");
+    warp(&mut env, 1);
     let old = env.relayer.insecure_clone();
     let p = mark(&mut env, &sol(), 15_010);
     expect_code(
@@ -1134,6 +1148,50 @@ fn post_marks_step_bound_fresh_then_free() {
     warp(&mut env, 1);
     let p = mark(&mut env, &sol(), 22_001);
     expect_code(post(&mut env, vec![p]), UnwickedError::ParamStepTooLarge);
+}
+
+#[test]
+fn post_marks_one_per_entry_per_slot() {
+    let mut env = new_env();
+    let p = mark(&mut env, &sol(), 10_000);
+    ok(post(&mut env, vec![p]), "anchor at $100");
+    warp(&mut env, 1);
+    // the same asset twice in one call: the second would stack a step
+    let (a, b) = (
+        mark(&mut env, &sol(), 11_000),
+        mark(&mut env, &sol(), 12_100),
+    );
+    expect_code(post(&mut env, vec![a, b]), UnwickedError::ParamStepTooLarge);
+    assert_eq!(
+        entry(&env, &sol()).mark_ticks,
+        10_000,
+        "whole call reverted"
+    );
+    // a second call in the same slot, even a small move
+    ok(post(&mut env, vec![a]), "+10%");
+    let c = mark(&mut env, &sol(), 11_001);
+    expect_code(post(&mut env, vec![c]), UnwickedError::ParamStepTooLarge);
+    // another asset in the same slot is fine
+    let d = mark(&mut env, &btc(), 9_000_000);
+    ok(post(&mut env, vec![d]), "BTC, same slot");
+    // the next slot takes the next step
+    warp(&mut env, 1);
+    ok(post(&mut env, vec![b]), "+10% one slot later");
+    let e = entry(&env, &sol());
+    assert_eq!((e.mark_ticks, e.posted_slot), (12_100, slot(&env)));
+}
+
+#[test]
+fn mark_window_within_the_step_window() {
+    // a mark too old to bound the next post must already be too old to
+    // price a sale
+    let mut w = world();
+    let cfg: Config = load(&w.env, &pda(&[CONFIG_SEED]));
+    assert!(cfg.mark_fresh_slots <= CACHE_FRESH_SLOTS);
+    let ix = init_mint_ix(&w.env, w.e, -20, Side::Long);
+    ok(send_admin(&mut w.env, &[ix]), "init_position_mint");
+    warp(&mut w.env, CACHE_FRESH_SLOTS + 1);
+    expect_code(buy(&mut w, -20, Side::Long, UNIT), UnwickedError::MarkStale);
 }
 
 fn asset(i: u32) -> Asset {
@@ -1384,10 +1442,12 @@ fn stale_mirror_blocks_buys_not_exits() {
         "close on a fresh mark",
     );
 
-    // settle, then let the mirror go stale for good
-    let marks = settle(&mut w, [15_000, 15_100, 15_200]);
+    // sample, then let the mirror go stale for good: finalize and redeem
+    // need no mark
+    let marks = sample_three(&mut w, [15_000, 15_100, 15_200]);
     warp(&mut w.env, 10 * CACHE_FRESH_SLOTS);
-    // redeem needs no mark
+    finalize(&mut w, marks);
+    assert_eq!(series(&w).status, STATUS_SETTLED);
     let s = series(&w);
     let k = strike_at(s.ref_price, idx, s.spacing_bps).unwrap();
     let mean = marks.iter().sum::<u128>() / 3;

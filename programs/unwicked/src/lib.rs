@@ -359,3 +359,8 @@ pub use state::mirror::MarkPost;
 pub struct MarkPost;
 #[cfg(all(feature = "idl-build", not(feature = "devnet")))]
 impl anchor_lang::idl::build::IdlBuild for MarkPost {}
+
+// The `localnet-debug` instructions trade on Phoenix by CPI; they must never
+// ship in a devnet binary.
+#[cfg(all(feature = "devnet", feature = "localnet-debug"))]
+compile_error!("`devnet` and `localnet-debug` are separate builds: enable one of them");

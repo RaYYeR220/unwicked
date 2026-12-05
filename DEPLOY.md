@@ -104,6 +104,8 @@ Ten markets. Phoenix's market address, asset id, tick size and lot size are fetc
 
 Same on every market: spread 2000 bps of time value, minimum fee 5 bps, hedge slippage band 30 bps. Config: stress cap 3000 bps, freshness windows 50 / 150 / 150 slots, params stale after 10,800 s.
 
+The devnet build uses the same config. There the mark window (50 slots) must stay at or below 150 slots: `post_marks` bounds each move of a mirrored mark to 10% only while the stored mark is less than 150 slots old, so a longer mark window would let sales price off a mark that the next post may replace by any amount.
+
 Launch caps, chosen for a small vault:
 
 - **Max open notional: $5,000 per market.** A ceiling on what can be sold in one market while the vault is small. Raise it with `update_market` as the vault grows.

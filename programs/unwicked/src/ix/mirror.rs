@@ -17,10 +17,14 @@
 //!    static fields for good;
 //! 3. the mainnet `source_slot` is later than the stored one, else
 //!    `MarkStale` (no replay, no going back);
-//! 4. if the stored mark was posted within `CACHE_FRESH_SLOTS` devnet
+//! 4. an existing entry was posted in an earlier devnet slot, else
+//!    `ParamStepTooLarge`: one post per entry per slot, so the bound of
+//!    check 5 holds per slot, not per post (a repeated `asset_index` in one
+//!    call, or a second call in the same slot, can't stack steps);
+//! 5. if the stored mark was posted within `CACHE_FRESH_SLOTS` devnet
 //!    slots, `|new - old| <= 10%` of it (`MIRROR_MAX_STEP_BPS`), else
 //!    `ParamStepTooLarge`; after a longer gap the post re-anchors freely;
-//! 5. the mark converts to a positive price (`qlpbl_to_fp`), else
+//! 6. the mark converts to a positive price (`qlpbl_to_fp`), else
 //!    `ParamOutOfBounds` (or `MathOverflow`), so a stored mark always reads.
 //!
 //! Then it stores the mark, the source slot and the current devnet slot as
@@ -82,7 +86,7 @@ pub fn handle_set_mark_relayer(ctx: Context<SetMarkRelayer>, relayer: Pubkey) ->
     Ok(())
 }
 
-/// Apply one post to the mirror at devnet slot `slot` (checks 1-5 of the
+/// Apply one post to the mirror at devnet slot `slot` (checks 1-6 of the
 /// module doc). A refused post leaves the mirror as it was.
 pub fn apply_post(m: &mut MarkMirror, p: &MarkPost, slot: u64) -> Result<()> {
     require!(p.mark_ticks > 0, UnwickedError::ParamOutOfBounds);
@@ -104,6 +108,15 @@ pub fn apply_post(m: &mut MarkMirror, p: &MarkPost, slot: u64) -> Result<()> {
         }
     };
     require!(p.source_slot > stored.source_slot, UnwickedError::MarkStale);
+    require!(
+        found.is_none() || stored.posted_slot < slot,
+        UnwickedError::ParamStepTooLarge
+    );
+    // Invariant: `config.mark_fresh_slots <= CACHE_FRESH_SLOTS`. Then a
+    // stored mark old enough to re-anchor freely is already too old to
+    // price anything (MarkStale); a longer mark window would let a sale use
+    // a mark while the next post jumps without bound. `init_config` takes
+    // any window, so the devnet launch keeps the default 50 (DEPLOY.md).
     if stored.mark_ticks > 0 && slot.saturating_sub(stored.posted_slot) <= CACHE_FRESH_SLOTS {
         require!(
             within_step(stored.mark_ticks, p.mark_ticks),
@@ -407,6 +420,27 @@ mod tests {
         // posted at 1_150: 151 slots later the bound is off
         apply_post(&mut m, &post(1, 5_000, 3), 1_301).unwrap();
         assert_eq!(m.entries[0].mark_ticks, 5_000);
+    }
+
+    #[test]
+    fn one_post_per_entry_per_slot() {
+        let mut m = empty();
+        apply_post(&mut m, &post(1, 1_000, 1), 100).unwrap();
+        // the same slot again: refused even inside the bound
+        assert_eq!(
+            code(apply_post(&mut m, &post(1, 1_050, 2), 100)),
+            ours(UnwickedError::ParamStepTooLarge)
+        );
+        // a second +10% step in the same slot would make +21% in one slot
+        apply_post(&mut m, &post(1, 1_100, 2), 101).unwrap();
+        assert_eq!(
+            code(apply_post(&mut m, &post(1, 1_210, 3), 101)),
+            ours(UnwickedError::ParamStepTooLarge)
+        );
+        assert_eq!(m.entries[0].mark_ticks, 1_100);
+        // other entries are independent
+        apply_post(&mut m, &post(2, 500, 1), 101).unwrap();
+        apply_post(&mut m, &post(1, 1_210, 3), 102).unwrap();
     }
 
     #[test]
