@@ -21,9 +21,9 @@
 //!    slots, `|new - old| <= 10%` of it (`MIRROR_MAX_STEP_BPS`), else
 //!    `ParamStepTooLarge`; after a longer gap the post re-anchors freely;
 //! 5. the mark converts to a positive price (`qlpbl_to_fp`), else
-//!    `ParamOutOfBounds` (or `MathOverflow`), so a stored mark always reads;
+//!    `ParamOutOfBounds` (or `MathOverflow`), so a stored mark always reads.
 //!
-//! then stores the mark, the source slot and the current devnet slot as
+//! Then it stores the mark, the source slot and the current devnet slot as
 //! `posted_slot`. One refusal reverts the whole call. It runs while paused:
 //! `close` works while paused and needs a fresh mark. Emits `MarksPosted`.
 //!
@@ -45,7 +45,8 @@
 //!
 //! Hedging: `init_hedger`, `hedge`, `sync_hedge`, `move_collateral` and
 //! `sweep_collateral` fail with `HedgingUnavailable` once their account
-//! checks pass (`hedging_unavailable`, called first in each handler).
+//! checks pass (`hedging_unavailable`, the first call of each of those
+//! instructions in `lib.rs`).
 
 use crate::constants::*;
 use crate::errors::UnwickedError;
