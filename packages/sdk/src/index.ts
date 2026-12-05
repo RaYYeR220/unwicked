@@ -9,3 +9,5 @@ export * from "./events.js";
 export * from "./tx.js";
 export * from "./cu.js";
 export * from "./vault-plan.js";
+export * from "./network.js";
+export { mainnetIdl, devnetIdl } from "./idl.js";

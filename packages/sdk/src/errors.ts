@@ -32,6 +32,7 @@ export const ERROR_MESSAGES: Record<UnwickedErrorName, string> = {
   HedgeBandNotExceeded: "The hedge is still within its band.",
   Unauthorized: "Not authorized.",
   MathOverflow: "Arithmetic overflow.",
+  HedgingUnavailable: "Hedging is not available on devnet.",
 };
 
 /** Error name for a program error code (6000+), or undefined if it is not ours. */

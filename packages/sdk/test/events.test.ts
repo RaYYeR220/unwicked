@@ -4,7 +4,7 @@ import {
   EVENT_NAMES, UNWICKED_PROGRAM_ID, decodeEvent, decodeEventLog, decodeTxEvents, eventsNamed, type HedgedEvent, type RedeemedEvent,
   type SampleRecordedEvent, type SettledEvent,
 } from "../src/index.js";
-import idl from "../src/idl/unwicked.json" with { type: "json" };
+import idl from "../src/idl/unwicked.devnet.json" with { type: "json" };
 import { addr, encodeAccount } from "./fixtures.js";
 
 const snake2camel = (s: string) => s.replace(/_([a-z0-9])/g, (_, c: string) => c.toUpperCase());
@@ -35,6 +35,21 @@ function sample(t: any, seed: number): { input: any; expected: any } {
     const [inner, n] = t.array;
     const items = Array.from({ length: n }, (_, i) => sample(inner, seed + i));
     return { input: items.map((x) => x.input), expected: inner === "u8" ? Uint8Array.from(items.map((x) => x.expected)) : items.map((x) => x.expected) };
+  }
+  if (t.vec) {
+    const items = Array.from({ length: 3 }, (_, i) => sample(t.vec, seed + i));
+    return { input: items.map((x) => x.input), expected: items.map((x) => x.expected) };
+  }
+  if (t.defined) {
+    const def = typeDefs[t.defined.name];
+    const input: Record<string, any> = {};
+    const expected: Record<string, any> = {};
+    def.type.fields.forEach((f: any, i: number) => {
+      const s = sample(f.type, seed + i);
+      input[f.name] = s.input;
+      expected[snake2camel(f.name)] = s.expected;
+    });
+    return { input, expected };
   }
   throw new Error("type " + JSON.stringify(t));
 }

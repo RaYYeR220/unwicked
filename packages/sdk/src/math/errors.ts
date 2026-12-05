@@ -26,6 +26,8 @@ export const ERROR_NAMES = [
   "HedgeBandNotExceeded",
   "Unauthorized",
   "MathOverflow",
+  /** Devnet build only (code 6026): the vault is not hedged there. */
+  "HedgingUnavailable",
 ] as const;
 
 export type UnwickedErrorName = (typeof ERROR_NAMES)[number];

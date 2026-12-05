@@ -37,6 +37,8 @@ export const vaultPda = () => pda([utf8.encode("vault")]);
 export const vaultUsdcPda = () => pda([utf8.encode("vault-usdc")]);
 export const shareMintPda = () => pda([utf8.encode("share-mint")]);
 export const hedgerPda = () => pda([utf8.encode("hedger")]);
+/** Devnet build: the mark mirror. */
+export const markMirrorPda = () => pda([utf8.encode("marks")]);
 export const marketPda = (symbol: string | Uint8Array) =>
   pda([utf8.encode("market"), symbolBytes(symbol)]);
 export const seriesPda = (market: Address, expiryTs: bigint | number) =>

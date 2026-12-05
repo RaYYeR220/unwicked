@@ -6,7 +6,7 @@ import {
   fetchEncodedAccount,
   getAddressDecoder,
 } from "@solana/kit";
-import idl from "./idl/unwicked.json" with { type: "json" };
+import { idl } from "./idl.js";
 import { symbolBytes } from "./pdas.js";
 import { MAX_LIVE_SERIES, MAX_MARKETS } from "./constants.js";
 import { MAX_STRIKE_SLOTS } from "./math/quote.js";
@@ -21,6 +21,7 @@ class Reader {
     this.view = new DataView(data.buffer, data.byteOffset, data.byteLength);
   }
   u8() { return this.view.getUint8(this.off++); }
+  i8() { return this.view.getInt8(this.off++); }
   bool() { return this.u8() !== 0; }
   u16() { const v = this.view.getUint16(this.off, true); this.off += 2; return v; }
   i16() { const v = this.view.getInt16(this.off, true); this.off += 2; return v; }
@@ -290,6 +291,68 @@ export function seriesLabel(s: Series): string {
   return new TextDecoder().decode(end < 0 ? s.label : s.label.subarray(0, end));
 }
 
+// ------------------------------------------------------- mark mirror (devnet build)
+
+/** One mirrored Phoenix PerpAssetMap entry (programs/unwicked/src/state/mirror.rs). */
+export interface MirrorEntry {
+  /** Slot of the market in Phoenix mainnet's PerpAssetMap: `Market.assetIndex`. */
+  assetIndex: number;
+  /** 16 raw bytes, zero padded. */
+  symbol: Uint8Array;
+  marketAccount: Address;
+  /** Quote lots per base lot per tick. */
+  tickSize: bigint;
+  assetId: number;
+  baseLotDecimals: number;
+  markTicks: bigint;
+  /** Mainnet slot of the Phoenix mark. */
+  sourceSlot: bigint;
+  /** Devnet slot of the post: the mark slot every freshness rule uses. */
+  postedSlot: bigint;
+}
+
+export interface MarkMirror {
+  relayer: Address;
+  bump: number;
+  /** Entries in use only (`entries[..count]`). */
+  entries: MirrorEntry[];
+}
+export const MIRROR_ENTRY_LEN = 89;
+export const MARK_MIRROR_SIZE = 8 + 32 + 1 + 1 + MIRROR_ENTRY_LEN * MAX_MARKETS;
+
+export function decodeMarkMirror(data: Uint8Array): MarkMirror {
+  check("MarkMirror", data, MARK_MIRROR_SIZE);
+  const r = new Reader(data);
+  const relayer = r.pubkey();
+  const bump = r.u8();
+  const count = r.u8();
+  if (count > MAX_MARKETS) throw new Error(`MarkMirror count ${count} exceeds ${MAX_MARKETS}`);
+  const entries: MirrorEntry[] = Array.from({ length: count }, () => ({
+    assetIndex: r.u32(),
+    symbol: r.bytes(16),
+    marketAccount: r.pubkey(),
+    tickSize: r.u64(),
+    assetId: r.u32(),
+    baseLotDecimals: r.i8(),
+    markTicks: r.u64(),
+    sourceSlot: r.u64(),
+    postedSlot: r.u64(),
+  }));
+  return { relayer, bump, entries };
+}
+export const mirrorEntryOf = (m: MarkMirror, assetIndex: number): MirrorEntry | undefined =>
+  m.entries.find((e) => e.assetIndex === assetIndex);
+export function mirrorSymbol(e: Pick<MirrorEntry, "symbol">): string {
+  const end = e.symbol.indexOf(0);
+  return new TextDecoder().decode(end < 0 ? e.symbol : e.symbol.subarray(0, end));
+}
+/** Mark in FP (USD per unit, 1e12), exactly as the program converts it (`qlpbl_to_fp(mark_ticks * tick_size, decimals)`). */
+export function mirrorMarkFp(e: Pick<MirrorEntry, "markTicks" | "tickSize" | "baseLotDecimals">): bigint {
+  const p = e.markTicks * e.tickSize * 1_000_000n;
+  const scale = 10n ** BigInt(Math.abs(e.baseLotDecimals));
+  return e.baseLotDecimals >= 0 ? p * scale : p / scale;
+}
+
 /** Fetch + decode helpers (any Kit RPC with getAccountInfo). */
 async function fetchDecoded<T>(
   rpc: Rpc<GetAccountInfoApi>,
@@ -304,5 +367,6 @@ async function fetchDecoded<T>(
 export const fetchConfig = (rpc: Rpc<GetAccountInfoApi>, a: Address) => fetchDecoded(rpc, a, "Config", decodeConfig);
 export const fetchVault = (rpc: Rpc<GetAccountInfoApi>, a: Address) => fetchDecoded(rpc, a, "Vault", decodeVault);
 export const fetchMarket = (rpc: Rpc<GetAccountInfoApi>, a: Address) => fetchDecoded(rpc, a, "Market", decodeMarket);
+export const fetchMarkMirror = (rpc: Rpc<GetAccountInfoApi>, a: Address) => fetchDecoded(rpc, a, "MarkMirror", decodeMarkMirror);
 export const fetchSeries = (rpc: Rpc<GetAccountInfoApi>, a: Address) => fetchDecoded(rpc, a, "Series", decodeSeries);
 export type { GetMultipleAccountsApi };

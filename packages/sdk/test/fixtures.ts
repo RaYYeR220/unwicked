@@ -100,7 +100,7 @@ export function makeVault(over: Partial<Vault> = {}): Vault {
 }
 
 // ---- generic IDL-driven Borsh encoder: builds account bytes independent of the SDK decoders
-import idl from "../src/idl/unwicked.json" with { type: "json" };
+import idl from "../src/idl/unwicked.devnet.json" with { type: "json" };
 
 type IdlType = string | { array: [IdlType, number] } | { defined: { name: string } } | { vec: IdlType };
 const typeDefs = Object.fromEntries((idl.types as any[]).map((t) => [t.name, t]));
@@ -117,6 +117,11 @@ function enc(t: IdlType, v: any, out: number[]): void {
     return;
   }
   if ("array" in t) { const [et, len] = t.array; if (v.length !== len) throw new Error("array len"); for (const e of v) enc(et, e, out); return; }
+  if ("vec" in t) {
+    for (let i = 0; i < 4; i++) out.push((v.length >> (8 * i)) & 0xff);
+    for (const e of v) enc(t.vec, e, out);
+    return;
+  }
   if ("defined" in t) {
     const def = typeDefs[t.defined.name];
     for (const f of def.type.fields) enc(f.type, v[f.name], out);

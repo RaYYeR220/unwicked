@@ -40,19 +40,21 @@ import {
   type Blockhash,
   type GetMultipleAccountsApi,
 } from "@solana/kit";
-import { type Config, type Market, type Series, type Vault, liveSeriesOf, registeredMarkets } from "./accounts.js";
+import { type Config, type Market, type MirrorEntry, type Series, type Vault, liveSeriesOf, registeredMarkets } from "./accounts.js";
+import type { Network } from "./network.js";
 import {
   ADDRESS_LOOKUP_TABLE_PROGRAM,
   ASSOCIATED_TOKEN_PROGRAM,
   COMPUTE_BUDGET_PROGRAM,
   EMBER_PROGRAM,
+  MAX_MARKETS,
   PHOENIX_PROD,
   SYSTEM_PROGRAM,
   TOKEN_2022_PROGRAM,
   TOKEN_PROGRAM,
   UNWICKED_PROGRAM_ID,
 } from "./constants.js";
-import idl from "./idl/unwicked.json" with { type: "json" };
+import { idl } from "./idl.js";
 import type { Side } from "./math/bs.js";
 import { UnwickedError } from "./math/errors.js";
 import { type BuyQuote, type CloseQuote, maxCostWithSlippage, minProceedsWithSlippage } from "./quote.js";
@@ -62,6 +64,7 @@ import { type VaultFreshness, planVaultRefresh } from "./vault-plan.js";
 import {
   associatedTokenPda,
   configPda,
+  markMirrorPda,
   emberStatePda,
   emberVaultPda,
   hedgerPda,
@@ -86,13 +89,16 @@ export type IxArg =
   | { t: "i16"; v: number }
   | { t: "u8"; v: number }
   | { t: "u64"; v: bigint | number }
-  | { t: "bool"; v: boolean };
+  | { t: "bool"; v: boolean }
+  | { t: "pubkey"; v: Address }
+  /** Already Borsh-encoded bytes (a `Vec<struct>` argument, for example). */
+  | { t: "raw"; v: Uint8Array };
 
 /** Anchor instruction data: 8-byte discriminator followed by the Borsh args. */
 export function encodeIx(name: string, args: IxArg[] = []): Uint8Array {
   const disc = ixDisc[name];
   if (!disc) throw new Error(`unknown instruction ${name}`);
-  const sizes = args.map((a) => (a.t === "i16" ? 2 : a.t === "u64" ? 8 : 1));
+  const sizes = args.map((a) => (a.t === "i16" ? 2 : a.t === "u64" ? 8 : a.t === "pubkey" ? 32 : a.t === "raw" ? a.v.length : 1));
   const out = new Uint8Array(8 + sizes.reduce((a, b) => a + b, 0));
   out.set(disc);
   const view = new DataView(out.buffer);
@@ -104,6 +110,8 @@ export function encodeIx(name: string, args: IxArg[] = []): Uint8Array {
       if (v < 0n || v >= 1n << 64n) throw new Error(`u64 out of range: ${v}`);
       view.setBigUint64(o, v, true); o += 8;
     } else if (a.t === "bool") { view.setUint8(o++, a.v ? 1 : 0); }
+    else if (a.t === "pubkey") { out.set(addrEnc.encode(a.v), o); o += 32; }
+    else if (a.t === "raw") { out.set(a.v, o); o += a.v.length; }
     else { view.setUint8(o++, a.v); }
   }
   return out;
@@ -175,7 +183,10 @@ export interface Protocol {
   vault: Vault;
   /** Registered markets in Config order, with their addresses. */
   markets: { address: Address; market: Market }[];
+  /** On devnet: `devnetPhoenixContext(config.usdcMint)`; only its mark accounts (the mirror) are read by the program. */
   phoenix: PhoenixContext;
+  /** Which build of the program this snapshot is for. Absent means `mainnet`. */
+  network?: Network;
 }
 
 // ------------------------------------------------------- Phoenix lookups
@@ -419,10 +430,12 @@ export async function refreshNavIx(p: Protocol): Promise<Instruction> {
   const [trader] = await phoenixTraderPda(ph.program, hedger, 0);
   const [hedgerUsdc] = await associatedTokenPda(hedger, p.config.usdcMint);
   const [hedgerCollateral] = await associatedTokenPda(hedger, ph.collateralMint);
-  const subTraders = await Promise.all(isolatedSubs(p.markets).map((s) => phoenixTraderPda(ph.program, hedger, s)));
+  // devnet build: no Phoenix tail, no isolated-sub trader accounts (the program refuses extras)
+  const devnet = p.network === "devnet";
+  const subTraders = devnet ? [] : await Promise.all(isolatedSubs(p.markets).map((s) => phoenixTraderPda(ph.program, hedger, s)));
   const remaining: Address[] = [
     ...p.markets.map((m) => m.address),
-    ...ph.traderTail,
+    ...(devnet ? [] : ph.traderTail),
     ...allLiveSeries(p.markets).map((s) => s.series),
     ...subTraders.map(([a]) => a),
   ];
@@ -546,6 +559,11 @@ const HEDGE_CU = BUDGET_CU.hedge;
 const COLLATERAL_CU = BUDGET_CU.collateral;
 const SETTLE_CU = BUDGET_CU.record;
 
+/** The devnet build refuses every hedging instruction (error 6026); fail before building one. */
+function assertHedgeable(p: Protocol): void {
+  if (p.network === "devnet") throw new UnwickedError("HedgingUnavailable", "the devnet build does not hedge the vault");
+}
+
 const marketEntry = (p: Protocol, market: Address): Market => {
   const m = p.markets.find((x) => x.address === market);
   if (!m) throw new Error(`market ${market} is not registered in this protocol snapshot`);
@@ -559,6 +577,7 @@ const marketEntry = (p: Protocol, market: Address): Market => {
  * `HedgeBandNotExceeded`, so send at most one `hedge` per market per slot.
  */
 export async function hedgeIx(p: Protocol, market: Address): Promise<Instruction> {
+  assertHedgeable(p);
   const m = marketEntry(p, market);
   const ph = p.phoenix;
   const [config] = await configPda();
@@ -589,6 +608,7 @@ export async function hedgeTx(p: Protocol, market: Address, computeUnits = HEDGE
  * Remaining accounts: the two Phoenix trader groups.
  */
 export async function syncHedgeIx(p: Protocol, market: Address): Promise<Instruction> {
+  assertHedgeable(p);
   const m = marketEntry(p, market);
   const ph = p.phoenix;
   const [vault] = await vaultPda();
@@ -626,6 +646,7 @@ export interface MoveCollateralParams {
  * `isolated_sub` is `sub`.
  */
 export async function moveCollateralIx(p: MoveCollateralParams): Promise<Instruction> {
+  assertHedgeable(p.protocol);
   const ph = p.protocol.phoenix;
   const [config] = await configPda();
   const [vault] = await vaultPda();
@@ -664,6 +685,7 @@ export async function moveCollateralTx(p: MoveCollateralParams): Promise<Instruc
  * (a queued withdrawal Phoenix paid out later) and sends every USDC the hedger holds to vault-usdc.
  */
 export async function sweepCollateralIx(protocol: Protocol): Promise<Instruction> {
+  assertHedgeable(protocol);
   const ph = protocol.phoenix;
   const [config] = await configPda();
   const [vault] = await vaultPda();
@@ -941,6 +963,18 @@ export async function lookupTableAddresses(p: Protocol): Promise<Address[]> {
   const [trader] = await phoenixTraderPda(ph.program, hedger, 0);
   const [hedgerUsdc] = await associatedTokenPda(hedger, p.config.usdcMint);
   const [hedgerCollateral] = await associatedTokenPda(hedger, ph.collateralMint);
+  if (p.network === "devnet") {
+    // what a devnet transaction can name: the mirror (both mark slots), the placeholder Phoenix slots refresh_nav lists, markets, live series
+    const devnetAll: Address[] = [
+      UNWICKED_PROGRAM_ID, config, vault, vaultUsdc, shareMint, p.config.usdcMint,
+      TOKEN_PROGRAM, TOKEN_2022_PROGRAM, ASSOCIATED_TOKEN_PROGRAM, SYSTEM_PROGRAM,
+      ph.program, ph.hawkeyeProgram, ph.globalConfig, ph.perpAssetMap, ph.collateralMint,
+      trader, hedgerUsdc, hedgerCollateral,
+      ...p.markets.map((m) => m.address),
+      ...allLiveSeries(p.markets).map((s) => s.series),
+    ];
+    return [...new Set(devnetAll)];
+  }
   const subs = await Promise.all(isolatedSubs(p.markets).map((s) => phoenixTraderPda(ph.program, hedger, s)));
   const splines = await Promise.all(p.markets.map((m) => phoenixSplinePda(ph.program, m.market.phoenixMarket)));
   const [emberState] = await emberStatePda(ph.program);
@@ -1009,6 +1043,98 @@ export async function buildLookupTableIxs(p: {
     );
   }
   return { lookupTable: table, create, extend };
+}
+
+// ------------------------------------------- mark mirror (devnet build only)
+
+/** One entry of `post_marks`: a Phoenix mainnet PerpAssetMap entry as the relayer read it. */
+export interface MarkPost {
+  /** Slot of the market in Phoenix mainnet's PerpAssetMap. */
+  assetIndex: number;
+  /** Market symbol; at most 16 bytes, zero padded. */
+  symbol: string | Uint8Array;
+  /** Phoenix market account (must equal `Market.phoenixMarket`). */
+  marketAccount: Address;
+  tickSize: bigint;
+  assetId: number;
+  baseLotDecimals: number;
+  markTicks: bigint;
+  /** Mainnet slot of that Phoenix mark; must be newer than the stored one. */
+  sourceSlot: bigint;
+}
+
+/** Wire size of one `MarkPost`. */
+export const MARK_POST_LEN = 81;
+
+const U64_MAX = (1n << 64n) - 1n;
+
+/** Borsh `Vec<MarkPost>`: u32 length then 81 bytes per entry. */
+export function encodeMarkPosts(marks: MarkPost[]): Uint8Array {
+  const out = new Uint8Array(4 + MARK_POST_LEN * marks.length);
+  const dv = new DataView(out.buffer);
+  dv.setUint32(0, marks.length, true);
+  marks.forEach((m, i) => {
+    const o = 4 + MARK_POST_LEN * i;
+    const raw = typeof m.symbol === "string" ? new TextEncoder().encode(m.symbol) : m.symbol;
+    if (raw.length > 16) throw new Error(`symbol longer than 16 bytes: ${m.symbol}`);
+    for (const v of [m.markTicks, m.sourceSlot, m.tickSize]) if (v < 0n || v > U64_MAX) throw new Error("mark post: u64 out of range");
+    dv.setUint32(o, m.assetIndex, true);
+    out.set(raw, o + 4);
+    out.set(addrEnc.encode(m.marketAccount), o + 20);
+    dv.setBigUint64(o + 52, m.tickSize, true);
+    dv.setUint32(o + 60, m.assetId, true);
+    dv.setInt8(o + 64, m.baseLotDecimals);
+    dv.setBigUint64(o + 65, m.markTicks, true);
+    dv.setBigUint64(o + 73, m.sourceSlot, true);
+  });
+  return out;
+}
+
+/** A `MarkPost` from a mirror entry's static fields and new mark fields (the static fields must repeat on every post). */
+export const markPostFromEntry = (
+  e: Pick<MirrorEntry, "assetIndex" | "symbol" | "marketAccount" | "tickSize" | "assetId" | "baseLotDecimals">,
+  markTicks: bigint,
+  sourceSlot: bigint,
+): MarkPost => ({
+  assetIndex: e.assetIndex, symbol: e.symbol, marketAccount: e.marketAccount, tickSize: e.tickSize, assetId: e.assetId,
+  baseLotDecimals: e.baseLotDecimals, markTicks, sourceSlot,
+});
+
+/** `init_mark_mirror(relayer)`: admin only; creates the mirror at the `["marks"]` PDA. */
+export async function initMarkMirrorIx(admin: Signerish, relayer: Address): Promise<Instruction> {
+  const [config] = await configPda();
+  const [mirror] = await markMirrorPda();
+  return ixOf(
+    UNWICKED_PROGRAM_ID,
+    [signer(admin, true), ro(config), rw(mirror), ro(SYSTEM_PROGRAM)],
+    encodeIx("init_mark_mirror", [{ t: "pubkey", v: relayer }]),
+  );
+}
+
+/** `set_mark_relayer(relayer)`: admin only. */
+export async function setMarkRelayerIx(admin: Signerish, relayer: Address): Promise<Instruction> {
+  const [config] = await configPda();
+  const [mirror] = await markMirrorPda();
+  return ixOf(UNWICKED_PROGRAM_ID, [signer(admin), ro(config), rw(mirror)], encodeIx("set_mark_relayer", [{ t: "pubkey", v: relayer }]));
+}
+
+/**
+ * `post_marks`: the relayer copies Phoenix mainnet marks into the mirror (1 to 12 entries; allowed while
+ * paused). An entry is refused unless its `sourceSlot` is newer than the stored one, and a second post of
+ * the same entry in the same devnet slot is refused (`ParamStepTooLarge`): send one call per interval.
+ */
+export async function postMarksIx(relayer: Signerish, marks: MarkPost[]): Promise<Instruction> {
+  if (marks.length < 1 || marks.length > MAX_MARKETS) throw new Error(`post_marks takes 1..${MAX_MARKETS} entries, got ${marks.length}`);
+  const [mirror] = await markMirrorPda();
+  return ixOf(UNWICKED_PROGRAM_ID, [signer(relayer), rw(mirror)], encodeIx("post_marks", [{ t: "raw", v: encodeMarkPosts(marks) }]));
+}
+
+/** Compute limit for `post_marks` of `n` entries (41.1k CU measured for 10 updates, 39.7k creating, plus headroom). */
+export const postMarksCu = (n: number): number => 30_000 + 8_000 * Math.max(1, n);
+
+/** Compute-unit limit + `post_marks`. 10 entries without the limit instruction is a 1,026 byte transaction. */
+export async function postMarksTx(relayer: Signerish, marks: MarkPost[], computeUnits?: number): Promise<Instruction[]> {
+  return [setComputeUnitLimitIx(computeUnits ?? postMarksCu(marks.length)), await postMarksIx(relayer, marks)];
 }
 
 export { registeredMarkets };

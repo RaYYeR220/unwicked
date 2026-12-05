@@ -7,6 +7,7 @@ import {
   type Protocol, depositShares, withdrawUsdc, ERROR_NAMES, ERROR_MESSAGES, phoenixArenaCount, isolatedSubs,
 } from "../src/index.js";
 import idl from "../src/idl/unwicked.json" with { type: "json" };
+import devnetIdl from "../src/idl/unwicked.devnet.json" with { type: "json" };
 import { ZERO, addr, makeConfig, makeMarket, makeVault } from "./fixtures.js";
 
 const hex = (u: ArrayLike<number>) => Buffer.from(u).toString("hex");
@@ -171,10 +172,12 @@ describe("phoenix parsing", () => {
 });
 
 describe("errors", () => {
-  it("26 names in program order, codes from 6000, with messages", () => {
-    expect(ERROR_NAMES).toHaveLength(26);
-    expect(idl.errors.map((e) => e.name)).toEqual([...ERROR_NAMES]);
-    idl.errors.forEach((e) => expect(errorNameFromCode(e.code)).toBe(e.name));
+  it("27 names in program order (26 on mainnet, HedgingUnavailable devnet-only), codes from 6000, with messages", () => {
+    expect(ERROR_NAMES).toHaveLength(27);
+    expect(devnetIdl.errors.map((e) => e.name)).toEqual([...ERROR_NAMES]);
+    expect(idl.errors.map((e) => e.name)).toEqual(ERROR_NAMES.slice(0, 26));
+    expect(errorNameFromCode(6026)).toBe("HedgingUnavailable");
+    devnetIdl.errors.forEach((e) => expect(errorNameFromCode(e.code)).toBe(e.name));
     for (const n of ERROR_NAMES) expect(ERROR_MESSAGES[n].length).toBeGreaterThan(3);
     expect(errorNameFromCode(5999)).toBeUndefined();
   });

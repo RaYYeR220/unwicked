@@ -11,7 +11,8 @@
   "exports": {
     ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" },
     "./math": { "types": "./dist/math/index.d.ts", "default": "./dist/math/index.js" },
-    "./idl": "./dist/idl/unwicked.json"
+    "./idl": "./dist/idl/unwicked.json",
+    "./idl/devnet": "./dist/idl/unwicked.devnet.json"
   },
   "files": ["dist", "README.md"],
   "scripts": {

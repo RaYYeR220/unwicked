@@ -8,7 +8,7 @@
  */
 import { type Address, getAddressDecoder } from "@solana/kit";
 import { UNWICKED_PROGRAM_ID } from "./constants.js";
-import idl from "./idl/unwicked.json" with { type: "json" };
+import { idl } from "./idl.js";
 
 type IdlType = string | { array: [IdlType, number] } | { defined: { name: string } } | { option: IdlType } | { vec: IdlType };
 interface IdlField { name: string; type: IdlType }
@@ -105,6 +105,12 @@ export interface NavRefreshedEvent {
   navUsdc: bigint; idleUsdc: bigint; phoenixEquityUsdc: bigint; liabilityUsdc: bigint; pendingPayouts: bigint; stressLossUsdc: bigint; slot: bigint;
 }
 export interface DepositedEvent { user: Address; usdcAmount: bigint; shares: bigint; navUsdc: bigint; shareSupply: bigint }
+/** Devnet build: `MarksPosted.marks[i]`. */
+export interface PostedMark { assetIndex: number; markTicks: bigint; sourceSlot: bigint }
+/** Devnet build: the devnet slot of the post and the marks written. */
+export interface MarksPostedEvent { slot: bigint; marks: PostedMark[] }
+export interface MarkMirrorInitializedEvent { mirror: Address; relayer: Address }
+export interface MarkRelayerSetEvent { relayer: Address }
 export interface WithdrawnEvent { user: Address; shares: bigint; usdcAmount: bigint; navUsdc: bigint; shareSupply: bigint }
 
 /** Typed shapes by event name; events not listed (admin and setup events) decode to a plain record. */
@@ -122,6 +128,9 @@ export interface EventShapes {
   NavRefreshed: NavRefreshedEvent;
   Deposited: DepositedEvent;
   Withdrawn: WithdrawnEvent;
+  MarksPosted: MarksPostedEvent;
+  MarkMirrorInitialized: MarkMirrorInitializedEvent;
+  MarkRelayerSet: MarkRelayerSetEvent;
 }
 
 export type UnwickedEvent = {

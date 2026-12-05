@@ -42,3 +42,19 @@ export const SETTLE_SAMPLE_ACCEPT_SECS = 5;
 export const STATUS_OPEN = 0;
 export const STATUS_SETTLING = 1;
 export const STATUS_SETTLED = 2;
+
+/** Devnet build: the mark mirror (programs/unwicked/src/state/mirror.rs). PDA of `["marks"]`, pinned by a test. */
+export const MARK_MIRROR_ADDRESS = address("GPdQ9hJMZGmTz6qoYGhHWFF8DRwpiqZiMp9dPGBzvZyM");
+/** A post may move a mark at most this far (bps) from one that was posted within `CACHE_FRESH_SLOTS` devnet slots. */
+export const MIRROR_MAX_STEP_BPS = 1_000;
+/** The mirror's step window: a mark posted this recently (devnet slots) is step-bounded. `Config.mark_fresh_slots` must not exceed it. */
+export const CACHE_FRESH_SLOTS = 150;
+/** The keeper posts all configured markets in one `post_marks` this often (ms). */
+export const RELAY_INTERVAL_MS = 8_000;
+/** A Phoenix mainnet mark older than this many mainnet slots is not posted (devnet freshness then lapses, sales halt). */
+export const MAINNET_MARK_MAX_AGE_SLOTS = 150;
+/** Genesis hashes: how a script tells the clusters apart whatever the RPC url says. */
+export const GENESIS_HASH = {
+  devnet: "EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG",
+  mainnet: "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d",
+} as const;
