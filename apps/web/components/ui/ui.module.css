@@ -94,9 +94,9 @@
 }
 .chip[aria-pressed="true"],
 .chip[aria-checked="true"] {
-  background: var(--ink);
-  border-color: var(--ink);
-  color: var(--ground);
+  background: var(--pick-ground);
+  border-color: var(--pick-rule);
+  color: var(--pick-ink);
 }
 .chip:disabled {
   color: var(--ink-4);
@@ -117,7 +117,7 @@
 }
 .chip[aria-pressed="true"] .chipSub,
 .chip[aria-checked="true"] .chipSub {
-  color: color-mix(in srgb, var(--ground) 70%, var(--ink));
+  color: var(--ink-2);
 }
 
 /* rows */
@@ -218,7 +218,7 @@
 /* caution: drawn with ink hatching, not a second colour */
 .caution {
   padding: var(--s-4);
-  border: 1px solid var(--ink);
+  border: 1px solid var(--rule-strong);
   border-radius: var(--radius-s);
   background: repeating-linear-gradient(135deg, var(--caution-hatch) 0 1px, transparent 1px 7px);
 }
@@ -245,7 +245,7 @@
   justify-content: space-between;
   gap: var(--s-4);
   padding-bottom: var(--s-3);
-  border-bottom: 1px solid var(--ink);
+  border-bottom: 1px solid var(--rule-strong);
 }
 .sectionHead h2 {
   font-size: var(--t-emph);
