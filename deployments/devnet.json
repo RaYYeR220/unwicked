@@ -1,0 +1,42 @@
+{
+  "status": "pre-deploy",
+  "cluster": "devnet",
+  "programId": "uWeaZE11ceKe4bGXEYf8iLDVEWLQsczn3U7mHA7LKyG",
+  "deployer": "4jT49J3RBwYCAQCCaLPDLZGW7xt21CiaY83giuvfuFgT",
+  "executableHash": "e8a7d0c6a6a6440056695b2cca4e4105e9d0b5134f66b434fb8a6ed5495cb063",
+  "config": {
+    "admin": "4jT49J3RBwYCAQCCaLPDLZGW7xt21CiaY83giuvfuFgT",
+    "keeper": null,
+    "riskAuthority": null
+  },
+  "relayer": null,
+  "faucet": null,
+  "testUsdcMint": null,
+  "markMirror": "GPdQ9hJMZGmTz6qoYGhHWFF8DRwpiqZiMp9dPGBzvZyM",
+  "pdas": {
+    "config": "912qu5SJxvm6zkD3YQG9Y7uv1j4g7Rj4qRgB2xZCm78c",
+    "vault": "3xaFSkzrCakzaZG3mB6vGLi8HtbNXFvPzqRMYXb2hwz8",
+    "vaultUsdc": "96BoFf4m1RyrukFpAAEU3pPYCmjfX7xi1EiuNKw8f1it",
+    "shareMint": "APcdSUzBE1EJrNq75gMc5ebPfmfyJgfQXaXcd4nHfEut"
+  },
+  "markets": {
+    "BTC": "B9L4RPtNGpRoWeD5T41Xe5VbhwPtSNQ9uoPXvf5vZ5Ud",
+    "ETH": "2gyWNrbPN4jbAAfjTLs3L7KHMSwKrmtbGLEC7bCcehWC",
+    "SOL": "WisjXFiK2FoqBn2XGVmmXcDXY3Yq4jewHsQcLGR2TSu",
+    "NVDA": "8CSVSFYfp9wMjBBSdcDQBKs4Mq5TnAWQoVCgb8Sn4F4b",
+    "TSLA": "8U5Bng8D6DvKhhZ9mqS3KV2kQZ1CzZKsC2Jb9HvjCq1J",
+    "SPY": "HJ2KYhwSxkxZgHNvSdVdrX165HaiyUemLx6X8B15vd93",
+    "QQQ": "2B9d8Y9Q7Ny5P8XDhS8UYcyaLndfwjAc54HUFuithYh9",
+    "GOLD": "Ek9DVQQa3nzaYCwqek6TrPNeJwysnxTxXgMFgf1w86AN",
+    "WTIOIL": "FsoMG5PAgXnrHVe9wrrPFJAEvuaHehPdiSfofxeqAC6o",
+    "EURUSD": "J9JNUYzF8RvkGVg5WyoiKmcTMxJmEnHE9FUE4CxbM9L4"
+  },
+  "demoWallet": null,
+  "lookupTable": null,
+  "signatures": {
+    "deploy": null,
+    "init": [],
+    "smoke": []
+  },
+  "notes": "Placeholders until the devnet launch. executableHash is the sha256 of the devnet build's program data with trailing zero padding removed (solana-verify get-executable-hash), taken from `anchor build --tools-version v1.52 --arch v0 -- --features devnet` (the plain cargo build-sbf output differs). It belongs to the commit that was built: rebuild and re-record it after any change under programs/unwicked. init-devnet --send fills the keys, the test mint, the lookup table and the init signatures; add the deploy signature by hand. pnpm verify:onchain --cluster devnet reads this file."
+}

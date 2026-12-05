@@ -1,7 +1,7 @@
 /**
  * Read-only launch verification. Prints PASS / FAIL / SKIP per line; exits non-zero on any FAIL.
  *
- *   pnpm verify:onchain --rpc <url> [--program-hash <sha256>] [--keeper <pubkey>] [--risk-authority <pubkey>]
+ *   pnpm verify:onchain [--cluster mainnet|devnet] --rpc <url> [--program-hash <sha256>] [--keeper <pubkey>] [--risk-authority <pubkey>]
  *                       [--upgrade-authority <pubkey|none>] [--txs <sig,sig,...>] [--deploy-file scripts/out/deploy-....json]
  *                       [--deployments deployments/mainnet.json] [--expect-undeployed] [--no-phoenix]
  *
@@ -10,6 +10,9 @@
  * override it. A missing hash, key or signature list is a FAIL, not a skip.
  * `--expect-undeployed` is the pre-launch mode: a missing program passes, a present one fails.
  * It sends nothing and works against any cluster.
+ *
+ * `--cluster devnet` verifies the devnet build against deployments/devnet.json instead (mark mirror, test USDC mint,
+ * relayer, no Phoenix hedger): same rigor, same PASS / FAIL / SKIP lines. The rpc must really be devnet (genesis hash).
  */
 import { readFileSync } from "node:fs";
 import { UNWICKED_PROGRAM_ID } from "@unwicked/sdk";
@@ -25,6 +28,11 @@ import { LAUNCH_MARKETS, type PhoenixMarketInfo, isolatedSubsOf, launchSymbols }
 import { fetchPhoenixMarkets } from "./lib/phoenix.ts";
 import { readOnchain } from "./lib/state.ts";
 import { type TxCheck, evaluate, exitCode, formatLine, summarize } from "./lib/verify-lines.ts";
+import { DEVNET_MARKETS, DEVNET_RPC } from "./lib/devnet.ts";
+import { readDevnet } from "./lib/devnet-state.ts";
+import { evaluateDevnet } from "./lib/verify-devnet-lines.ts";
+import type { DevnetDeploymentsFile } from "./lib/deployments.ts";
+import { MARK_MIRROR_ADDRESS } from "@unwicked/sdk";
 
 const args = parseArgs(process.argv.slice(2));
 const here = dirname(fileURLToPath(import.meta.url));
@@ -37,7 +45,80 @@ interface Deployments {
   signatures?: { deploy?: string | null; registerHedger?: string | null; init?: string[]; smoke?: string[] };
 }
 
+/** Signatures to look up: the record's, `--txs`, and `--deploy-file`. */
+async function signatureChecks(rpc: ReturnType<typeof createRpc>, recorded: string[]): Promise<TxCheck[]> {
+  const sigs = new Set<string>(recorded);
+  for (const t of (str(args, "txs") ?? "").split(",").map((x) => x.trim()).filter(Boolean)) sigs.add(t);
+  const deployFile = str(args, "deploy-file");
+  if (deployFile) {
+    const j = JSON.parse(readFileSync(deployFile, "utf8")) as { steps?: { signatures?: string[] }[] };
+    for (const st of j.steps ?? []) for (const s of st.signatures ?? []) if (!s.startsWith("dry-run")) sigs.add(s);
+  }
+  const txs: TxCheck[] = [];
+  if (sigs.size) {
+    const list = [...sigs];
+    const res = await rpc.getSignatureStatuses(list as any, { searchTransactionHistory: true }).send();
+    res.value.forEach((st, i) => {
+      const signature = list[i]!;
+      if (!st) txs.push({ signature, status: "missing" });
+      else if (st.err) txs.push({ signature, status: "failed", detail: JSON.stringify(st.err, (_k, v) => (typeof v === "bigint" ? v.toString() : v)) });
+      else txs.push({ signature, status: "ok" });
+    });
+  }
+  return txs;
+}
+
+async function mainDevnet() {
+  const rpcUrl = str(args, "rpc", "RPC_URL", DEVNET_RPC)!;
+  const rpc = createRpc(rpcUrl);
+  const depPath = resolve(str(args, "deployments") ?? join(here, "..", "deployments", "devnet.json"));
+  const dep = JSON.parse(readFileSync(depPath, "utf8")) as DevnetDeploymentsFile;
+  if (dep.programId && dep.programId !== UNWICKED_PROGRAM_ID) throw new Error(`${depPath} is for program ${dep.programId}, this repo's program is ${UNWICKED_PROGRAM_ID}`);
+  if (dep.cluster && dep.cluster !== "devnet") throw new Error(`${depPath} is a ${dep.cluster} record, not devnet`);
+  const genesisHash = await rpc.getGenesisHash().send();
+  const deployer = dep.deployer ?? DEPLOYER;
+  const state = await readDevnet(rpc, { symbols: launchSymbols, testMint: (dep.testUsdcMint ?? undefined) as any, deployer: deployer as any, demo: (dep.demoWallet ?? undefined) as any });
+
+  let lookupTable: { address?: string; exists: boolean; addressCount: number } | undefined;
+  if (dep.lookupTable) {
+    const acc = await getAccount(rpc, dep.lookupTable as any);
+    let count = 0;
+    try { if (acc) count = parseLookupTable(acc.data).addresses.length; } catch { /* not a table */ }
+    lookupTable = { address: dep.lookupTable, exists: !!acc, addressCount: count };
+  }
+  const recorded = [...(dep.signatures?.deploy ? [dep.signatures.deploy] : []), ...(dep.signatures?.init ?? []), ...(dep.signatures?.smoke ?? [])];
+  const lines = evaluateDevnet(state, {
+    genesisHash,
+    deployer,
+    upgradeAuthority: str(args, "upgrade-authority"),
+    programHash: str(args, "program-hash", "PROGRAM_HASH") ?? dep.executableHash ?? undefined,
+    programId: UNWICKED_PROGRAM_ID,
+    keeper: str(args, "keeper", "KEEPER_PUBKEY") ?? dep.config?.keeper ?? undefined,
+    riskAuthority: str(args, "risk-authority", "RISK_AUTHORITY_PUBKEY") ?? dep.config?.riskAuthority ?? undefined,
+    relayer: dep.relayer ?? undefined,
+    faucet: dep.faucet ?? undefined,
+    testUsdcMint: dep.testUsdcMint ?? undefined,
+    markMirror: dep.markMirror,
+    markets: DEVNET_MARKETS,
+    txs: await signatureChecks(rpc, recorded),
+    lookupTable,
+  });
+  console.log("cluster: devnet");
+  console.log(`cluster rpc: ${rpcHost(rpcUrl)}`);
+  console.log(`launch facts: ${depPath}`);
+  console.log(`program:     ${UNWICKED_PROGRAM_ID}   mark mirror: ${MARK_MIRROR_ADDRESS}`);
+  console.log("");
+  for (const l of lines) console.log(formatLine(l));
+  const t = summarize(lines);
+  console.log("");
+  console.log(`${t.pass} PASS, ${t.fail} FAIL, ${t.skip} SKIP`);
+  process.exitCode = exitCode(lines);
+}
+
 async function main() {
+  const cluster = str(args, "cluster", undefined, "mainnet");
+  if (cluster === "devnet") return mainDevnet();
+  if (cluster !== "mainnet") throw new Error(`--cluster must be mainnet or devnet, got "${cluster}"`);
   const rpcUrl = str(args, "rpc", "RPC_URL", DEFAULT_RPC)!;
   const rpc = createRpc(rpcUrl);
   const expectUndeployed = has(args, "expect-undeployed");

@@ -2,7 +2,7 @@
  * Pure evaluation of an on-chain read against the launch expectations: PASS / FAIL / SKIP per line.
  * `verify-onchain.ts` does the I/O; everything that decides a line is here and unit-tested.
  */
-import { PHOENIX_PROD, liveSeriesOf, marketSymbol } from "@unwicked/sdk";
+import { type Market, PHOENIX_PROD, liveSeriesOf, marketSymbol } from "@unwicked/sdk";
 import { DEFAULTS, type LaunchMarket, type PhoenixMarketInfo } from "./markets.ts";
 import { capabilityNames, hasCapabilities } from "./phoenix.ts";
 import type { OnchainState } from "./state.ts";
@@ -39,13 +39,32 @@ export interface Expect {
   mapSlots?: Record<string, number>;
 }
 
-const pass = (text: string): Line => ({ status: "PASS", text });
-const fail = (text: string): Line => ({ status: "FAIL", text });
-const skip = (text: string): Line => ({ status: "SKIP", text });
-const check = (ok: boolean, good: string, bad: string): Line => (ok ? pass(good) : fail(bad));
+export const pass = (text: string): Line => ({ status: "PASS", text });
+export const fail = (text: string): Line => ({ status: "FAIL", text });
+export const skip = (text: string): Line => ({ status: "SKIP", text });
+export const check = (ok: boolean, good: string, bad: string): Line => (ok ? pass(good) : fail(bad));
 
-const short = (a: string) => `${a.slice(0, 4)}..${a.slice(-4)}`;
+export const short = (a: string) => `${a.slice(0, 4)}..${a.slice(-4)}`;
 const TOKEN_2022 = "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb";
+
+/** What differs between an on-chain market and its row of the launch table (empty = matches). */
+export function marketDiffs(m: Market, row: LaunchMarket): string[] {
+  const sym = marketSymbol(m);
+  const diffs: string[] = [];
+  if (sym !== row.symbol) diffs.push(`symbol ${sym}`);
+  if (m.maxLev !== row.maxLev) diffs.push(`maxLev ${m.maxLev}!=${row.maxLev}`);
+  if (m.spacingBps !== row.spacingBps) diffs.push(`spacing ${m.spacingBps}!=${row.spacingBps}`);
+  if (m.gapBps !== row.gapBps) diffs.push(`gap ${m.gapBps}!=${row.gapBps}`);
+  if (m.isolatedSub !== row.isolatedSub) diffs.push(`isolatedSub ${m.isolatedSub}!=${row.isolatedSub}`);
+  if (m.maxOpenNotionalUsdc !== BigInt(row.maxOpenNotionalUsd) * 1_000_000n) diffs.push(`maxOpenNotional ${m.maxOpenNotionalUsdc}`);
+  if (m.hedgeBandUsdc !== BigInt(row.hedgeBandUsd) * 1_000_000n) diffs.push(`hedgeBand ${m.hedgeBandUsdc}`);
+  if (m.slippageBps !== DEFAULTS.slippageBps) diffs.push(`slippage ${m.slippageBps}!=${DEFAULTS.slippageBps}`);
+  if (m.spreadBps !== DEFAULTS.spreadBps) diffs.push(`spread ${m.spreadBps}!=${DEFAULTS.spreadBps}`);
+  if (m.minFeeBps !== DEFAULTS.minFeeBps) diffs.push(`minFee ${m.minFeeBps}!=${DEFAULTS.minFeeBps}`);
+  if (m.sigmaMinPpm !== row.sigmaMinPpm || m.sigmaMaxPpm !== row.sigmaMaxPpm) diffs.push(`sigma bounds ${m.sigmaMinPpm}..${m.sigmaMaxPpm}`);
+  if (m.maxHedgeStepLots <= 0n) diffs.push("maxHedgeStepLots is 0");
+  return diffs;
+}
 
 export function evaluate(s: OnchainState, e: Expect): Line[] {
   const L: Line[] = [];
@@ -128,20 +147,7 @@ export function evaluate(s: OnchainState, e: Expect): Line[] {
       continue;
     }
     if (c && !c.markets.slice(0, c.marketCount).includes(ms.address)) L.push(fail(`${row.symbol}: market ${ms.address} is not registered in Config`));
-    const sym = marketSymbol(m);
-    const diffs: string[] = [];
-    if (sym !== row.symbol) diffs.push(`symbol ${sym}`);
-    if (m.maxLev !== row.maxLev) diffs.push(`maxLev ${m.maxLev}!=${row.maxLev}`);
-    if (m.spacingBps !== row.spacingBps) diffs.push(`spacing ${m.spacingBps}!=${row.spacingBps}`);
-    if (m.gapBps !== row.gapBps) diffs.push(`gap ${m.gapBps}!=${row.gapBps}`);
-    if (m.isolatedSub !== row.isolatedSub) diffs.push(`isolatedSub ${m.isolatedSub}!=${row.isolatedSub}`);
-    if (m.maxOpenNotionalUsdc !== BigInt(row.maxOpenNotionalUsd) * 1_000_000n) diffs.push(`maxOpenNotional ${m.maxOpenNotionalUsdc}`);
-    if (m.hedgeBandUsdc !== BigInt(row.hedgeBandUsd) * 1_000_000n) diffs.push(`hedgeBand ${m.hedgeBandUsdc}`);
-    if (m.slippageBps !== DEFAULTS.slippageBps) diffs.push(`slippage ${m.slippageBps}!=${DEFAULTS.slippageBps}`);
-    if (m.spreadBps !== DEFAULTS.spreadBps) diffs.push(`spread ${m.spreadBps}!=${DEFAULTS.spreadBps}`);
-    if (m.minFeeBps !== DEFAULTS.minFeeBps) diffs.push(`minFee ${m.minFeeBps}!=${DEFAULTS.minFeeBps}`);
-    if (m.sigmaMinPpm !== row.sigmaMinPpm || m.sigmaMaxPpm !== row.sigmaMaxPpm) diffs.push(`sigma bounds ${m.sigmaMinPpm}..${m.sigmaMaxPpm}`);
-    if (m.maxHedgeStepLots <= 0n) diffs.push("maxHedgeStepLots is 0");
+    const diffs = marketDiffs(m, row);
     L.push(
       check(
         diffs.length === 0,
@@ -236,7 +242,7 @@ export function evaluate(s: OnchainState, e: Expect): Line[] {
   return L;
 }
 
-function txLine(t: TxCheck): Line {
+export function txLine(t: TxCheck): Line {
   if (t.status === "ok") return pass(`tx ${short(t.signature)} exists and succeeded`);
   if (t.status === "failed") return fail(`tx ${t.signature} failed on chain${t.detail ? `: ${t.detail}` : ""}`);
   return fail(`tx ${t.signature} not found on this cluster`);

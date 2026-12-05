@@ -81,3 +81,41 @@ export function checkAgainstMap(data: Uint8Array, exp: Expected): { entry?: MapE
   if (entry.assetId !== exp.assetId) p.push(`${exp.symbol}: on-chain asset id ${entry.assetId} vs REST ${exp.assetId}`);
   return { entry, problems: p };
 }
+
+// ------------------------------------------------------------ mark fields (devnet relay)
+
+/** Offsets of the mark inside one entry (programs/unwicked/src/phoenix/read.rs: `TicksAtSlot { slot, ticks }`). */
+export const ENTRY_MARK_SLOT = 32;
+export const ENTRY_MARK_TICKS = 40;
+
+/** An entry with everything the devnet mirror stores: static identity plus the mark and the mainnet slot it was printed at. */
+export interface MapMarkEntry extends MapEntryView {
+  /** The 16 raw symbol bytes (the mirror stores them verbatim). */
+  symbolBytes: Uint8Array;
+  markTicks: bigint;
+  /** Mainnet slot of that mark. */
+  markSlot: bigint;
+}
+
+/** Byte range of one entry inside the map account: what a `dataSlice` read of a single market needs. */
+export const entryRange = (slot: number): { offset: number; length: number } => ({ offset: MAP_HEADER_LEN + slot * MAP_ENTRY_LEN, length: MAP_ENTRY_LEN });
+
+/** Parse one entry from a slice that starts at the entry (a `dataSlice` read) or from the whole map (`slot` indexes into it). */
+export function parseMarkEntry(data: Uint8Array, slot: number, sliced = false): MapMarkEntry | undefined {
+  const base = sliced ? 0 : MAP_HEADER_LEN + slot * MAP_ENTRY_LEN;
+  const e = data.subarray(base, base + MAP_ENTRY_LEN);
+  if (e.length < MAP_ENTRY_LEN) return undefined;
+  // reuse the identity parser on a one-entry buffer so both paths read the same offsets
+  const one = new Uint8Array(MAP_HEADER_LEN + MAP_ENTRY_LEN);
+  one.set(e, MAP_HEADER_LEN);
+  const id = parseEntry(one, 0);
+  if (!id) return undefined;
+  const dv = new DataView(e.buffer, e.byteOffset, e.byteLength);
+  return {
+    ...id,
+    slot,
+    symbolBytes: e.slice(0, 16),
+    markSlot: dv.getBigUint64(ENTRY_MARK_SLOT, true),
+    markTicks: dv.getBigUint64(ENTRY_MARK_TICKS, true),
+  };
+}

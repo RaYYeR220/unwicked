@@ -10,7 +10,9 @@
     "build:program": "anchor build --tools-version v1.52 --arch v0",
     "register:hedger": "tsx scripts/register-hedger.ts",
     "init:mainnet": "tsx scripts/init-mainnet.ts",
+    "init:devnet": "tsx scripts/init-devnet.ts",
     "verify:onchain": "tsx scripts/verify-onchain.ts",
+    "verify:devnet": "tsx scripts/verify-onchain.ts --cluster devnet",
     "test:scripts": "vitest run --config scripts/vitest.config.ts",
     "typecheck:scripts": "tsc -p scripts/tsconfig.json --noEmit"
   },

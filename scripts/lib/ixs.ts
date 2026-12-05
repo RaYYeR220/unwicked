@@ -170,3 +170,26 @@ export function transferCheckedIx(authority: TransactionSigner, source: Address,
 }
 
 export { UNWICKED_PROGRAM_ID };
+
+// ------------------------------------------------------------ test USDC (devnet)
+
+/** System CreateAccount (instruction 0): `account` signs its own creation. */
+export function createAccountIx(payer: TransactionSigner, account: TransactionSigner, lamports: bigint, space: number, owner: Address): Instruction {
+  const data = new Writer().u32(0).u64(lamports).u64(space).pubkey(owner).done();
+  return ixOf(SYSTEM_PROGRAM, [sgn(payer, true), sgn(account, true)], data);
+}
+
+/** SPL Token InitializeMint2 (instruction 20): no freeze authority, no rent sysvar account needed. */
+export function initializeMint2Ix(mint: Address, decimals: number, mintAuthority: Address): Instruction {
+  const data = new Writer().u8(20).u8(decimals).pubkey(mintAuthority).u8(0).done();
+  return ixOf(TOKEN_PROGRAM, [rw(mint)], data);
+}
+
+/** SPL Token MintToChecked (instruction 14): the mint authority signs. */
+export function mintToCheckedIx(mint: Address, dest: Address, authority: TransactionSigner, amount: bigint, decimals: number): Instruction {
+  const data = new Writer().u8(14).u64(amount).u8(decimals).done();
+  return ixOf(TOKEN_PROGRAM, [rw(mint), rw(dest), sgn(authority, false)], data);
+}
+
+/** Size of an SPL Token mint account. */
+export const MINT_ACCOUNT_LEN = 82;

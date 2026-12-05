@@ -13,5 +13,5 @@
     "noEmit": true,
     "types": ["node"]
   },
-  "include": ["lib", "test", "register-hedger.ts", "init-mainnet.ts", "verify-onchain.ts"]
+  "include": ["lib", "test", "register-hedger.ts", "init-mainnet.ts", "init-devnet.ts", "verify-onchain.ts"]
 }

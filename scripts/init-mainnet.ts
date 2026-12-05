@@ -358,7 +358,7 @@ async function main() {
       case "seed_deposit": {
         if (!state.config || !state.vault) return { skip: "needs Config and Vault on chain" };
         const protocol = protocolFrom(state, await getPhoenixCtx());
-        const ixs = await depositTx({ user: deployer, protocol, usdcAmount: seedUsdc, minShares: (seedUsdc * 99n) / 100n });
+        const ixs = await depositTx({ user: deployer, protocol, usdcAmount: seedUsdc, minShares: (seedUsdc * 99n) / 100n, fresh: { currentSlot: 0n, caches: [] } }); // no live series yet: nothing to refresh
         return { txs: [{ label: `deposit ${fmtUsdc(seedUsdc)} USDC`, ixs }] };
       }
       case "move_collateral": {
