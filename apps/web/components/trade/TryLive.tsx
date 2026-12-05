@@ -5,6 +5,7 @@ import Link from "next/link";
 import { ERROR_MESSAGES, type UnwickedErrorName } from "@unwicked/sdk";
 import { FIXTURE } from "@/lib/config";
 import { fmtPrice, fmtUsd, fpToNumber } from "@/lib/format";
+import { SITE } from "@/lib/site";
 import { type KDemoResult, type KRefusedResult, demoErrorText, keeperPost } from "@/lib/keeper";
 import { TxLink, ui } from "@/components/ui";
 import s from "./trade.module.css";
@@ -45,7 +46,7 @@ export function TryLive({ symbol, side, leverage }: { symbol: string; side: "lon
             No wallet? Try it live.
           </h2>
           <p className={ui.muted}>
-            The demo wallet opens a real {side} on {symbol} with $2 of margin{FIXTURE ? " (simulated in preview)" : " on mainnet"}, and shows you the signature.
+            The demo wallet opens a real {side} on {symbol} with $2 of margin{FIXTURE ? " (simulated in preview)" : ` on ${SITE.networkLabel}`}, and shows you the signature.
           </p>
         </div>
         <div className={s.demoActions}>
