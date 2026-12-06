@@ -19,7 +19,9 @@ test("proof_lists_refusals", async ({ page, request }) => {
   // the plain-words meaning sits next to each error name
   await expect(page.getByTestId("refusal-scoreboard")).toContainText("That leverage is outside what this series offers.");
 
-  await expect(page.getByTestId("proof-hedges").getByRole("listitem").first()).toBeVisible();
+  // a devnet vault places no hedge orders: the section says so (the mainnet build lists them, see mainnet.spec.ts)
+  await expect(page.getByTestId("proof-not-hedged")).toContainText("Not hedged on devnet");
+  await expect(page.getByTestId("proof-hedges")).toHaveCount(0);
   await expect(page.getByTestId("proof-settlements")).toContainText("settled at");
   // an unused series closed at its expiry: labelled, no price shown
   await expect(page.getByTestId("settled-empty")).toHaveText("no positions — closed without a price");
@@ -99,7 +101,8 @@ test("vault_deposit_with_healthy_nav", async ({ page }) => {
   await expect(page.getByTestId("nav")).toContainText("$");
   await expect(page.getByTestId("nav-zero-warning")).toHaveCount(0);
   await expect(page.getByTestId("exposure-table").getByRole("row")).toHaveCount(11);
-  await expect(page.getByTestId("hedge-feed").getByRole("link").first()).toHaveAttribute("href", /\/tx\//);
+  await expect(page.getByTestId("hedge-feed")).toHaveCount(0);
+  await expect(page.getByTestId("not-hedged")).toContainText("Not hedged on devnet");
   await connectPreviewWallet(page);
   await page.getByTestId("vault-amount").fill("250");
   await expect(page.getByTestId("vault-preview")).toContainText("You receive about");
@@ -112,7 +115,7 @@ test("every_surface_renders_without_console_errors", async ({ page }) => {
     await page.goto(path);
     await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
     await expect(page.getByTestId("preview-banner")).toBeVisible();
-    await expect(page.getByTestId("status-pill")).toHaveText("Preview data");
+    await expect(page.getByTestId("status-pill")).toHaveText("Solana devnet · preview data");
   }
   expect(await page.locator("html").getAttribute("lang")).toBe("en");
   // the landing is its own page now, with the way into the app in its nav

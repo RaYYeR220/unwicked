@@ -34,3 +34,37 @@ test("mainnet_build_renders_the_mainnet_wording", async ({ page }) => {
   await expect(page.getByText("Holders' delta is what the vault is short; the hedge offsets it on Phoenix.")).toBeVisible();
   expect(await page.locator("body").innerText()).not.toMatch(/devnet/i);
 });
+
+test("mainnet_build_keeps_the_hedge_surfaces_and_carries_no_devnet_ui", async ({ page }) => {
+  const rest: string[] = [];
+  page.on("request", (r) => {
+    if (r.url().includes("/mark-price")) rest.push(r.url());
+  });
+
+  await page.goto("/vault");
+  await expect(page.getByTestId("hedge-feed").getByRole("link").first()).toHaveAttribute("href", /\/tx\/[^?]+$/);
+  await expect(page.getByTestId("hedge-cell")).toHaveCount(0);
+  await expect(page.getByTestId("not-hedged")).toHaveCount(0);
+  await expect(page.getByTestId("faucet")).toHaveCount(0);
+  await expect(page.getByTestId("network-line")).toHaveCount(0);
+  await expect(page.getByText("USDC in wallet", { exact: true })).toBeVisible();
+  await expect(page.getByTestId("status-pill")).toHaveText("Solana mainnet · preview data");
+
+  await page.goto("/proof");
+  await expect(page.getByTestId("proof-hedges").getByRole("listitem").first()).toBeVisible();
+  await expect(page.getByTestId("proof-not-hedged")).toHaveCount(0);
+  await expect(page.getByTestId("mark-relay")).toHaveCount(0);
+  await expect(page.getByTestId("cluster-fact")).toHaveText("Solana mainnet · preview data, simulated");
+  // mainnet explorer links have no cluster parameter
+  const hrefs = await page.locator('a[href*="solscan.io/"]').evaluateAll((els) => els.map((a) => (a as HTMLAnchorElement).href));
+  expect(hrefs.length).toBeGreaterThan(5);
+  for (const h of hrefs) expect(h).not.toContain("cluster=");
+
+  await page.goto("/trade");
+  await expect(page.getByTestId("margin-input").locator("xpath=following-sibling::span")).toHaveText("USDC");
+  await expect(page.getByTestId("faucet")).toHaveCount(0);
+  await expect(page.getByText("Phoenix perp mark")).toBeVisible();
+  // mainnet prices are Phoenix's own REST mark
+  await expect(page.getByTestId("ticket-mark")).toContainText(/\d/);
+  expect(rest.length).toBeGreaterThan(0);
+});
