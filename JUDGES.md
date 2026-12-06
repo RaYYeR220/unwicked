@@ -10,11 +10,11 @@ Every step below works without a wallet.
 
 Open https://unwicked.vercel.app and press **Try it live**.
 
-- Our demo wallet buys a small protected position ($2 of test USDC margin) on the daily series and shows you the transaction. It is a real Solana devnet transaction against program `uWeaZE11ceKe4bGXEYf8iLDVEWLQsczn3U7mHA7LKyG`.
+- Our demo wallet buys a small protected position ($15 of test USDC margin) on the daily series and shows you the transaction. It is a real Solana devnet transaction against program `uWeaZE11ceKe4bGXEYf8iLDVEWLQsczn3U7mHA7LKyG`.
 - In the explorer (cluster devnet): the `buy` instruction, the test USDC paid to the vault, and the Token-2022 position tokens minted to the demo wallet with a readable name such as `SOL ↑ floor 135.00 · 05 Dec 21:00 UTC`.
-- Example: {{DEMO_TX}}
+- Example, a BTC long at 10x with $15 of margin on the daily series `3A3QP3yMUiH1U8tFGbJZJxy3pqy939f3f4nmvsM3VuKB`: [55ukZXSC..GGCm](https://explorer.solana.com/tx/55ukZXSCXR5RHSxSRDcLHhdECG8ZFLULEEWSjamN6muEaDP5Gob6sWSQk1DDePDip6tYyZCWcVAuUUCNGLCEGGCm?cluster=devnet). Its position mint is `FPnZJK8nEijfdaN8ufG5Ed9nG8UWhAVbGBHUbnuPBfSr`.
 
-The demo is capped at 3 trades per IP per UTC day and 40 per UTC day overall; the "see a refusal" button counts against the same caps. If the $2 demo can't use an existing strike, it answers `NeedsExistingStrike`. To trade with your own wallet, switch it to devnet and use the faucet in the app: it sends 1,000 test USDC (and 0.02 devnet SOL if you hold under 0.01), once per wallet per 24 h.
+The demo is capped at 3 trades per IP per UTC day and 40 per UTC day overall; the "see a refusal" button counts against the same caps. If the $2 demo can't use an existing strike, it answers `NeedsExistingStrike`. "Try it live" opens a $15 test-USDC position; if the marks are mid-refresh the button says so, and you can try again in a few seconds. To trade with your own wallet, switch it to devnet and use the faucet in the app: it sends 1,000 test USDC (and 0.02 devnet SOL if you hold under 0.01), once per wallet per 24 h.
 
 ## 2. See a refusal (30 s)
 
@@ -22,7 +22,7 @@ Press **see a refusal**.
 
 - The demo sends a deliberately over-leveraged buy (21x, past the 10x or 20x cap of the series) and skips simulation, so the failure lands on-chain with a signature.
 - The explorer shows `custom program error: 0x1776`, which is 6006, `LeverageOutOfBounds`. Nothing moved: no test USDC left the wallet and no tokens were minted; only the network fee was paid.
-- Example: {{REFUSAL_TX}}
+- Example, 21x tried on the daily series: [4yu4kxdV..94wy](https://explorer.solana.com/tx/4yu4kxdVCFbXvZwDpnMADZsCnRPi31jHDpiHT3yZmHsxUTBQxzDJ3cDM7Rre1CPTupZHC9jsKVX16A4gnspR94wy?cluster=devnet), which failed with 6006 `LeverageOutOfBounds` as expected.
 
 Every refusal in the program has its own code; the list is at the bottom of this page. The app keeps a scoreboard of refusals seen on-chain.
 
@@ -32,7 +32,7 @@ Open https://unwicked.vercel.app/proof and https://136-115-247-9.sslip.io/health
 
 - On devnet the mark comes from the **MarkMirror** account `GPdQ9hJMZGmTz6qoYGhHWFF8DRwpiqZiMp9dPGBzvZyM`, written by `post_marks` from our keeper's key (`GtxiiaCmKqkJXxnTiLwoRQspmdVgmP8rFyg4ij9ytyr8`) every 8 s with Phoenix's mainnet marks. `/health` shows the relay per market: how old Phoenix's mark is, how far the mirror trails it, the last post. This is the one extra thing you have to trust on devnet; the program bounds it (relayer-only, the mainnet source slot must advance, at most 10% per post inside 150 slots, one post per market per slot, immutable market identity), and when posting stops, sales halt.
 - `/proof` lists settlements and refusals, newest first, each with an explorer link. Hedges are not listed on devnet: the vault holds no Phoenix position, and every hedging instruction fails with `HedgingUnavailable` (6026).
-- `https://136-115-247-9.sslip.io/config` returns the program, the mirror, the test USDC mint and the faucet caps. A settlement: {{SETTLE_TX}}. A redeem: {{REDEEM_TX}}.
+- `https://136-115-247-9.sslip.io/config` returns the program, the mirror, the test USDC mint and the faucet caps. There is no settlement or redeem to show yet: the daily series above settles at 21:00 UTC on 6 Dec 2026, and its settlement and redeem links will be added here after that.
 
 **The hedge itself** is proven in tests, not live: `hedge` makes an inner call to Phoenix (`EtrnLzgbS7nMMy5fbD42kXiUzGg8XQzJ972Xtk1cjWih`) signed by the hedger PDA `FifMA3hxCWRdKY1geJkWgEEN1EV54RQXQ9EDQ2JTPe6A`, against the exchange, Ember and Hawkeye binaries deployed on mainnet. Run `cargo test -p unwicked --features localnet-debug --test hedge` and `--test phoenix_cpi` after the test build (commands in step 6); [`hedge.rs`](programs/unwicked/tests/hedge.rs) has 14 tests, [`phoenix_cpi.rs`](programs/unwicked/tests/phoenix_cpi.rs) 13, and `buy_update_hedge_matches_target` is the one to read first.
 
@@ -44,7 +44,7 @@ The program on devnet should be the code in this repo, built with the `devnet` f
 solana-verify get-program-hash -u https://api.devnet.solana.com uWeaZE11ceKe4bGXEYf8iLDVEWLQsczn3U7mHA7LKyG
 ```
 
-This is the executable hash: sha256 of the program bytes with trailing zero padding removed (the deployed account is padded, so a plain sha256 of the account data differs). Expected: `af35f04055abe318fd2661abf8fe29b039c3efcc87cb6b5d6ea59876b52e6ffc`. Locally, `solana-verify get-executable-hash target/deploy/unwicked.so` after `anchor build -- --features devnet` gives the same number for the same commit (toolchain notes in [DEPLOY.md](DEPLOY.md#devnet-build)). The deploy transaction is `3tGWP56oFpZk2oteZ1VRhJ4F19HtDnjBaAGFJS3PCtpeY6dZ7VQf1ZMRQga5A1fuPyAbhpBSCQebaL3KC9bauzPV`. A verified-build record from a container build: {{VERIFY_BUILD_URL}}.
+This is the executable hash: sha256 of the program bytes with trailing zero padding removed (the deployed account is padded, so a plain sha256 of the account data differs). Expected: `af35f04055abe318fd2661abf8fe29b039c3efcc87cb6b5d6ea59876b52e6ffc`. Locally, `solana-verify get-executable-hash target/deploy/unwicked.so` after `anchor build -- --features devnet` gives the same number for the same commit (toolchain notes in [DEPLOY.md](DEPLOY.md#devnet-build)). The deploy transaction is `3tGWP56oFpZk2oteZ1VRhJ4F19HtDnjBaAGFJS3PCtpeY6dZ7VQf1ZMRQga5A1fuPyAbhpBSCQebaL3KC9bauzPV`.
 
 The mainnet build is a different binary (SBPF v0, no mirror code): `pnpm build:program` gives executable hash `394616601db30a39aba6572e76bd69a8cd4002a5004d21bfe19509a3261f437d`, recorded in `deployments/mainnet.json`.
 
@@ -54,7 +54,9 @@ The mainnet build is a different binary (SBPF v0, no mirror code): `pnpm build:p
 DEVNET_RPC_URL=https://api.devnet.solana.com pnpm verify:devnet
 ```
 
-It reads the launch facts committed in `deployments/devnet.json` (executable hash, program id, config keys, MarkMirror and its relayer, test USDC mint, lookup table, init signatures) and checks devnet against them: the program and its hash, Config, the ten markets against the launch table and the mirror's entries, the vault, share mint and its 100,000 test USDC seed, risk params fresh, the recorded lookup table, at least one live open series per market, and that every recorded signature exists and succeeded. It prints PASS or FAIL per line and exits non-zero on any FAIL; a missing hash or signature list is a FAIL, not a skip. Our run on 6 Dec 2026: 157 PASS, 0 FAIL, 0 SKIP (the mark-freshness lines pass while the keeper is relaying; they fail if the relay is down, which is the point).
+It reads the launch facts committed in `deployments/devnet.json` (executable hash, program id, config keys, MarkMirror and its relayer, test USDC mint, lookup table, init signatures) and checks devnet against them: the program and its hash, Config, the ten markets against the launch table and the mirror's entries, the vault, share mint and its 100,000 test USDC seed, risk params fresh, the recorded lookup table, at least one live open series per market, and that every recorded signature exists and succeeded. It prints PASS or FAIL per line and exits non-zero on any FAIL; a missing hash or signature list is a FAIL, not a skip. Our run on 6 Dec 2026: 157 PASS, 0 FAIL, 0 SKIP at launch, before the first demo trade (the mark-freshness lines pass while the keeper is relaying; they fail if the relay is down, which is the point).
+
+One line is expected to change after launch: the check that the demo wallet still holds its 1,000 test USDC fails once the demo trades have spent some (the wallet now holds 984.88 after the first $15 buy).
 
 The mainnet form is `pnpm verify:onchain` against `deployments/mainnet.json`; it fails today because nothing is deployed there, and `pnpm verify:onchain --expect-undeployed` is the pre-launch form.
 

@@ -11,19 +11,19 @@ Where it stands: live on Solana devnet with test USDC (marks relayed from Phoeni
 | The user: a retail trader who uses leverage on crypto, stocks, gold, oil or FX and gets liquidated by moves that reverse. | [README](README.md) opening; [JUDGES.md](JUDGES.md) step 1 |
 | The problem is common: 28.7% of 10x weekly perp longs on BTC, ETH and SOL were liquidated, and 55.3% of those closed the week above the liquidation price. | README numbers block, rendered from `backtest/results/headline.json` by `pnpm render:numbers` (MODELED, method in `backtest/README.md`) |
 | The price of the fix is shown up front: a week of protection costs 0.8% / 1.5% of margin at 5x (long / short) and 8.0% / 10.2% at 10x. | Same table; the trade screen shows the fee before signing; `quoteBuy` in `packages/sdk/README.md` |
-| The other side of the trade has a business: underwriters earn the spread and fees while the vault hedges itself. | Underwriter row of the README table (MODELED); vault code `programs/unwicked/src/ix/vault.rs` |
+| The other side of the trade has a business: underwriters earn the spread and fees while the vault hedges itself on the mainnet build (the devnet vault is not hedged). | Underwriter row of the README table (MODELED); vault code `programs/unwicked/src/ix/vault.rs` |
 | We say where it does not help: no mean-PnL edge over a perp at 10x and up or for shorts. | [CLAIMS.md](CLAIMS.md), "Honest limits" |
 
 ## Working end-to-end demo
 
 | Point | Evidence |
 | --- | --- |
-| A judge can place a real devnet trade with no wallet (test USDC). | https://unwicked.vercel.app, "Try it live"; example `{{DEMO_TX}}` |
-| A judge can see the program refuse a bad trade, on-chain, with a coded reason. | "see a refusal"; example `{{REFUSAL_TX}}` (`LeverageOutOfBounds`, 6006) |
-| The lifecycle runs on devnet: buy, settle, redeem (no hedge there, see below). | `{{BUY_TX}}`, `{{SETTLE_TX}}`, `{{REDEEM_TX}}`; feed at https://unwicked.vercel.app/proof |
+| A judge can place a real devnet trade with no wallet (test USDC). | https://unwicked.vercel.app, "Try it live"; example [55ukZXSC..GGCm](https://explorer.solana.com/tx/55ukZXSCXR5RHSxSRDcLHhdECG8ZFLULEEWSjamN6muEaDP5Gob6sWSQk1DDePDip6tYyZCWcVAuUUCNGLCEGGCm?cluster=devnet) |
+| A judge can see the program refuse a bad trade, on-chain, with a coded reason. | "see a refusal"; example [4yu4kxdV..94wy](https://explorer.solana.com/tx/4yu4kxdVCFbXvZwDpnMADZsCnRPi31jHDpiHT3yZmHsxUTBQxzDJ3cDM7Rre1CPTupZHC9jsKVX16A4gnspR94wy?cluster=devnet) (`LeverageOutOfBounds`, 6006) |
+| A buy has run on devnet; settle and redeem are pending (the daily series settles 21:00 UTC on 6 Dec 2026; links added after). No hedge on devnet, see below. | Buy `55ukZXSCXR5RHSxSRDcLHhdECG8ZFLULEEWSjamN6muEaDP5Gob6sWSQk1DDePDip6tYyZCWcVAuUUCNGLCEGGCm`; feed at https://unwicked.vercel.app/proof |
 | The same lifecycle, with the hedge, runs locally against Phoenix's mainnet programs. | `cargo test -p unwicked --features localnet-debug --test settle` (`full_lifecycle_settles_and_pays`) and `--test hedge` (`buy_update_hedge_matches_target`), after the test build |
 | The devnet lifecycle on mirror marks runs locally on the v3 binary. | `cargo test -p unwicked --features devnet --test devnet` (`full_lifecycle_on_mirror_marks`), after `anchor build -- --features devnet` |
-| The deployed program is this code. | Devnet executable hash `af35f04055abe318fd2661abf8fe29b039c3efcc87cb6b5d6ea59876b52e6ffc`, deploy `3tGWP56oFpZk2oteZ1VRhJ4F19HtDnjBaAGFJS3PCtpeY6dZ7VQf1ZMRQga5A1fuPyAbhpBSCQebaL3KC9bauzPV`, {{VERIFY_BUILD_URL}}; `pnpm verify:devnet` (157 PASS, 0 FAIL on 6 Dec 2026) |
+| The deployed program is this code. | Devnet executable hash `af35f04055abe318fd2661abf8fe29b039c3efcc87cb6b5d6ea59876b52e6ffc`, deploy `3tGWP56oFpZk2oteZ1VRhJ4F19HtDnjBaAGFJS3PCtpeY6dZ7VQf1ZMRQga5A1fuPyAbhpBSCQebaL3KC9bauzPV`, `solana-verify get-program-hash`; `pnpm verify:devnet` (157 PASS, 0 FAIL at launch on 6 Dec 2026) |
 | The mainnet build is ready. | SBPF v0, executable hash `394616601db30a39aba6572e76bd69a8cd4002a5004d21bfe19509a3261f437d`, `deployments/mainnet.json`, [DEPLOY.md](DEPLOY.md); `pnpm register:hedger` and `pnpm init:mainnet` dry runs. Not deployed. |
 | Video walkthrough. | {{VIDEO_URL}} |
 
@@ -32,7 +32,7 @@ Where it stands: live on Solana devnet with test USDC (marks relayed from Phoeni
 | Point | Evidence |
 | --- | --- |
 | The hedge is an instruction of the same program: read deltas, read the Phoenix position, CPI order signed by a PDA, read again, store. No operator wallet. Proven in LiteSVM against Phoenix's mainnet binaries; not run live (no Phoenix on devnet, not deployed on mainnet). | `programs/unwicked/src/ix/hedge.rs`, `programs/unwicked/src/phoenix/cpi.rs`; tests in `programs/unwicked/tests/hedge.rs` and `phoenix_cpi.rs`; hedger PDA `FifMA3hxCWRdKY1geJkWgEEN1EV54RQXQ9EDQ2JTPe6A` |
-| Positions are Token-2022 tokens with on-chain metadata, visible in wallets and transferable. | `programs/unwicked/src/ix/mint.rs`; test `position_mint_metadata` (series); devnet mint `{{POSITION_MINT}}` |
+| Positions are Token-2022 tokens with on-chain metadata, visible in wallets and transferable. | `programs/unwicked/src/ix/mint.rs`; test `position_mint_metadata` (series); devnet mint `FPnZJK8nEijfdaN8ufG5Ed9nG8UWhAVbGBHUbnuPBfSr` |
 | Option pricing runs on-chain within compute limits: with the program built at opt-level "z": a buy ~134k CU (new position account), a close ~110k, a hedge ~137k with 4 live series, a 16-slot cache update (update_series) ~666k to 711k (about 40k to 44k per used slot), NAV over 24 live series (refresh_nav) ~170k, finalize with 16 samples ~67k. The keeper and SDK size every compute limit from these with at least 30% headroom (update_series: 20k + 58k per used slot). | Printed by the trade, hedge and vault suites with `-- --nocapture` |
 | Settlement samples a fast-moving mark fairly: one sample per 20 s bucket, only in its first 5 s, which needs blocks every few hundred milliseconds. | `programs/unwicked/src/ix/settle.rs`; settle suite |
 | A roll (close or redeem, then buy) is one atomic transaction. | `rollTx` in `packages/sdk/src/tx.ts` |

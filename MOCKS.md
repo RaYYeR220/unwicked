@@ -12,7 +12,7 @@ Addresses are in the [README](README.md#deployed-addresses); `pnpm verify:devnet
 - The "Try it live" button: a real devnet buy from a demo wallet holding test USDC, capped per visitor and per day.
 - The web app at https://unwicked.vercel.app.
 
-Devnet evidence: deploy `3tGWP56oFpZk2oteZ1VRhJ4F19HtDnjBaAGFJS3PCtpeY6dZ7VQf1ZMRQga5A1fuPyAbhpBSCQebaL3KC9bauzPV`, the 52 init signatures in `deployments/devnet.json`; demo trade `{{DEMO_TX}}`, refusal `{{REFUSAL_TX}}`, settlement `{{SETTLE_TX}}`, redeem `{{REDEEM_TX}}`.
+Devnet evidence: deploy `3tGWP56oFpZk2oteZ1VRhJ4F19HtDnjBaAGFJS3PCtpeY6dZ7VQf1ZMRQga5A1fuPyAbhpBSCQebaL3KC9bauzPV`, the 52 init signatures in `deployments/devnet.json`; demo trade `55ukZXSCXR5RHSxSRDcLHhdECG8ZFLULEEWSjamN6muEaDP5Gob6sWSQk1DDePDip6tYyZCWcVAuUUCNGLCEGGCm`, refusal `4yu4kxdVCFbXvZwDpnMADZsCnRPi31jHDpiHT3yZmHsxUTBQxzDJ3cDM7Rre1CPTupZHC9jsKVX16A4gnspR94wy` (6006); settlement and redeem links will be added after the first daily series settles (21:00 UTC, 6 Dec 2026).
 
 ## Simulated or relayed on devnet
 

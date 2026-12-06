@@ -167,7 +167,7 @@ The first LiteSVM run downloads Phoenix's deployed programs (exchange, Ember, Ha
 
 ### Devnet (live)
 
-Everything below is recorded in [deployments/devnet.json](deployments/devnet.json) and checked against the chain by `pnpm verify:devnet` (it prints PASS or FAIL per line; the last full run on 6 Dec 2026 was 157 PASS, 0 FAIL). Explorer: `https://explorer.solana.com/address/<address>?cluster=devnet`.
+Everything below is recorded in [deployments/devnet.json](deployments/devnet.json) and checked against the chain by `pnpm verify:devnet` (it prints PASS or FAIL per line; the launch run on 6 Dec 2026 was 157 PASS, 0 FAIL). Explorer: `https://explorer.solana.com/address/<address>?cluster=devnet`.
 
 | What | Address / record |
 | --- | --- |

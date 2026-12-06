@@ -265,7 +265,7 @@ Before deploy, `pnpm verify:onchain --expect-undeployed` passes if the program i
 
 Phoenix perps run on mainnet only and devnet refuses SBPF v0 deployments, so devnet runs the `devnet` build (SBPF v3, see "Devnet build" above): marks come from a `MarkMirror` account the keeper writes from Phoenix's mainnet PerpAssetMap, test USDC replaces USDC, and the vault is not hedged. Same program ID, same ten markets, same series schedule; leverage caps, stress gaps and sigma bounds as in the launch table. Devnet sizing: vault seed 100,000 test USDC, max open notional $50,000 per market, demo wallet 1,000 test USDC.
 
-How it was launched (all steps default to a dry run, `--send --yes` sends, devnet only; the script checks the devnet genesis hash and that the Phoenix source RPC is mainnet and read-only):
+How it was launched (the deploy used `--max-len 900000`, as in the live program's data account). All steps default to a dry run and `--send --yes` sends, devnet only; the script checks the devnet genesis hash and that the Phoenix source RPC is mainnet and read-only:
 
 ```sh
 anchor build -- --features devnet                              # SBPF v3, platform-tools v1.57
@@ -278,7 +278,7 @@ pnpm init:devnet --send --yes                                  # mint, config, v
 DEVNET_RPC_URL=https://api.devnet.solana.com pnpm verify:devnet
 ```
 
-`init:devnet` creates `faucet.json` (the test USDC mint authority, held by the keeper), `keeper.json`, `risk-authority.json` and `demo.json` under `~/.config/solana/unwicked/` when missing and never prints a key. The keeper is also the mark relayer. The executable hash of the devnet build (`af35f04055abe318fd2661abf8fe29b039c3efcc87cb6b5d6ea59876b52e6ffc`) must be in `deployments/devnet.json` before a send, and equal to the deployed program's. The record holds the deploy signature, the 52 init signatures, the mirror, the test mint and the lookup table; `pnpm verify:devnet` checks all of it (157 PASS, 0 FAIL on 6 Dec 2026).
+`init:devnet` creates `faucet.json` (the test USDC mint authority, held by the keeper), `keeper.json`, `risk-authority.json` and `demo.json` under `~/.config/solana/unwicked/` when missing and never prints a key. The keeper is also the mark relayer. The executable hash of the devnet build (`af35f04055abe318fd2661abf8fe29b039c3efcc87cb6b5d6ea59876b52e6ffc`) must be in `deployments/devnet.json` before a send, and equal to the deployed program's. The record holds the deploy signature, the 52 init signatures, the mirror, the test mint and the lookup table; `pnpm verify:devnet` checks all of it (157 PASS, 0 FAIL at launch on 6 Dec 2026).
 
 Keeper on devnet:
 

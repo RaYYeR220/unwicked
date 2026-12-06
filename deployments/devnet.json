@@ -89,8 +89,14 @@
       "3NYXZRYKfckeKUEzQKwu2CbR3rzLzyZwAEW7udMzprwTcckLvxeTKXLXip1nHEHWtTzWZy6atMEcWT2LP3xezcPE",
       "TvEP4jAZkEVb6E4bPcYyL1LQ11beBtxvjSFtsnhxxFvkg6e1aY5MbKMkNWUuYetACUe7NTWPTDJR7RfGDxwxF1z"
     ],
-    "smoke": []
+    "smoke": [
+      "55ukZXSCXR5RHSxSRDcLHhdECG8ZFLULEEWSjamN6muEaDP5Gob6sWSQk1DDePDip6tYyZCWcVAuUUCNGLCEGGCm"
+    ],
+    "demoBuy": "55ukZXSCXR5RHSxSRDcLHhdECG8ZFLULEEWSjamN6muEaDP5Gob6sWSQk1DDePDip6tYyZCWcVAuUUCNGLCEGGCm",
+    "refusal": "4yu4kxdVCFbXvZwDpnMADZsCnRPi31jHDpiHT3yZmHsxUTBQxzDJ3cDM7Rre1CPTupZHC9jsKVX16A4gnspR94wy"
   },
-  "notes": "Placeholders until the devnet launch. executableHash is the sha256 of the devnet build's program data with trailing zero padding removed (solana-verify get-executable-hash), taken from `anchor build -- --features devnet` (platform-tools v1.57, SBPF v3: devnet refuses v0-v2 deployments; the plain cargo build-sbf output differs). It belongs to the commit that was built: rebuild and re-record it after any change under programs/unwicked. init-devnet --send fills the keys, the test mint, the lookup table and the init signatures; add the deploy signature by hand. pnpm verify:onchain --cluster devnet reads this file.",
-  "updatedAt": "2026-12-06T00:50:21.670Z"
+  "notes": "Launch record of the live devnet deployment. executableHash is the sha256 of the devnet build's program data with trailing zero padding removed (solana-verify get-executable-hash), from `anchor build -- --features devnet` (platform-tools v1.57, SBPF v3: devnet refuses v0-v2 deployments). It belongs to the commit that was built: rebuild and re-record it after any change under programs/unwicked. signatures.smoke holds the demo buy that must exist and succeed; signatures.refusal is the deliberate over-leveraged buy (LeverageOutOfBounds, 6006), which fails on purpose and is therefore not in smoke. pnpm verify:onchain --cluster devnet reads this file.",
+  "updatedAt": "2026-12-06T00:50:21.670Z",
+  "demoSeries": "3A3QP3yMUiH1U8tFGbJZJxy3pqy939f3f4nmvsM3VuKB",
+  "positionMint": "FPnZJK8nEijfdaN8ufG5Ed9nG8UWhAVbGBHUbnuPBfSr"
 }
