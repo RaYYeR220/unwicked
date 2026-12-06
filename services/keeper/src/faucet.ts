@@ -26,6 +26,8 @@ import type { Store } from "./store.js";
 
 export const FAUCET_WINDOW_MS = 24 * 3_600_000;
 const TEST_USDC_DECIMALS = 6;
+/** Status lookups for a broadcast claim (at the poll interval); after the last one it simply stays counted until the 24 h window passes. */
+const PENDING_LOOKS = 40;
 /** ATA create + MintToChecked + System transfer, measured with margin. */
 const FAUCET_TX_CU = 80_000;
 
@@ -93,7 +95,7 @@ export class FaucetService {
     private readonly mint: Address,
     private readonly now: () => number = Date.now,
     private readonly log: (msg: string) => void = () => {},
-    /** How often a broadcast-but-unconfirmed claim is looked up (it is given up after 8 looks, past the blockhash lifetime). */
+    /** How often a broadcast-but-unconfirmed claim is looked up (released only on a failed status or once its blockhash has expired with no status). */
     private readonly pendingPollMs = 15_000,
   ) {}
 
@@ -166,20 +168,26 @@ export class FaucetService {
   }
 
   /** Resolve a broadcast claim by its signature: it counts until it definitively failed or never landed. */
-  private async watchPending(claimId: number, signature: string): Promise<void> {
-    for (let i = 0; i < 8; i++) {
+  private async watchPending(claimId: number, signature: string, lastValidBlockHeight: bigint): Promise<void> {
+    const rpc = this.chain.rpc as any;
+    for (let i = 0; i < PENDING_LOOKS; i++) {
       await new Promise((r) => setTimeout(r, this.pendingPollMs).unref?.());
       try {
-        const st = (await (this.chain.rpc as any).getSignatureStatuses([signature], { searchTransactionHistory: true }).send()).value[0];
+        // height first, status after: if the blockhash had already expired when the status is read, a null status is final
+        const height = (await rpc.getBlockHeight({ commitment: "confirmed" }).send()) as bigint;
+        const st = (await rpc.getSignatureStatuses([signature], { searchTransactionHistory: true }).send()).value[0];
         if (st) {
           if (st.err) this.store.faucetRelease(claimId); // landed and failed: nothing was paid
           return; // landed: the claim stands
         }
+        if (height > lastValidBlockHeight) {
+          this.store.faucetRelease(claimId); // expired and not on chain: it can no longer land
+          return;
+        }
       } catch {
-        // keep looking
+        // a failed lookup proves nothing: keep looking, and keep the claim counted if it never answers
       }
     }
-    this.store.faucetRelease(claimId); // not on chain after the blockhash expired: it can no longer land
   }
 
   private async send(claimId: number, wallet: Address, now: number): Promise<FaucetResult> {
@@ -206,19 +214,21 @@ export class FaucetService {
       throw new FaucetError(502, "the faucet transaction would fail; try again shortly", "FaucetFailed");
     }
     let signature: string | undefined;
+    let validUntil = 0n;
     let res;
     try {
       res = await this.chain.send(ixs, this.payer, {
         // recorded before broadcast: from here the claim is never given back on a mere error
-        onSigned: (s) => {
+        onSigned: (s, lastValid) => {
           signature = s;
+          validUntil = lastValid;
           this.store.faucetConfirm(claimId, s);
         },
       });
     } catch (e) {
       if (!signature) throw e; // failed before it was signed (blockhash, build): nothing can land
       this.log(`[faucet] ${wallet}: ${signature} not confirmed (${(e as Error).message}); watching it`);
-      void this.watchPending(claimId, signature);
+      void this.watchPending(claimId, signature, validUntil);
       throw new FaucetError(502, "the faucet transaction was sent but is not confirmed yet; check your wallet in a few minutes before claiming again", "FaucetPending", { signature });
     }
     this.served++;

@@ -20,18 +20,19 @@ const payer = { address: addr(1) };
 const authority = { address: addr(2) };
 const MINT = addr(3);
 
-function setup(o: { config?: Partial<FaucetConfig>; store?: Store; walletSol?: bigint; keeperSol?: bigint; delayMs?: number; status?: () => unknown } = {}) {
+function setup(o: { config?: Partial<FaucetConfig>; store?: Store; walletSol?: bigint; keeperSol?: bigint; delayMs?: number; status?: () => unknown; height?: bigint } = {}) {
   const store = o.store ?? new MemoryStore();
   const t = { now: 1_000_000_000_000 };
   const sent: { ixs: any[] }[] = [];
   const chain = {
     rpc: {
+      getBlockHeight: () => ({ send: async () => o.height ?? 100n }),
       getSignatureStatuses: () => ({ send: async () => ({ value: [o.status ? o.status() : null] }) }),
       getBalance: (a: Address) => ({ send: async () => ({ value: a === payer.address ? (o.keeperSol ?? 5_000_000_000n) : (o.walletSol ?? 0n) }) }),
     },
     simulate: vi.fn(async () => ({ ok: true })),
-    send: vi.fn(async (ixs: any[], _p?: unknown, opts?: { onSigned?: (s: string) => void }) => {
-      opts?.onSigned?.(`sig${sent.length + 1}`);
+    send: vi.fn(async (ixs: any[], _p?: unknown, opts?: { onSigned?: (s: string, h: bigint) => void }) => {
+      opts?.onSigned?.(`sig${sent.length + 1}`, 1_000n);
       if (o.delayMs) await new Promise((r) => setTimeout(r, o.delayMs));
       sent.push({ ixs });
       return { signature: `sig${sent.length}`, ok: true };
@@ -141,25 +142,28 @@ describe("faucet claim", () => {
 
   it("keeps the claim when the transaction was signed and the send then errors (it may still land)", async () => {
     const f = setup({ status: () => null });
-    f.chain.send.mockImplementationOnce((async (_i: unknown, _p: unknown, opts: any) => { opts.onSigned("sigX"); throw new Error("confirmation timed out"); }) as never);
+    f.chain.send.mockImplementationOnce((async (_i: unknown, _p: unknown, opts: any) => { opts.onSigned("sigX", 1_000n); throw new Error("confirmation timed out"); }) as never);
     const e = await f.svc.claim({ wallet: w(1), ip: "1.1.1.1" }).catch((x) => x);
     expect(e).toMatchObject({ status: 502, code: "FaucetPending", extra: { signature: "sigX" } });
     expect(f.svc.stats().claims24h).toBe(1);
     await expect(f.svc.claim({ wallet: w(1), ip: "2.2.2.2" })).rejects.toMatchObject({ code: "RateLimited", extra: { limit: "wallet" } });
   });
 
-  it("a pending claim that landed stays counted; one that failed on chain or never landed is given back", async () => {
+  it("a pending claim is resolved by its signature: landed stays, failed on chain releases, null before expiry stays, null after expiry releases, a status RPC that always throws stays", async () => {
     const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
-    const pend = async (status: () => unknown) => {
-      const f = setup({ status });
-      f.chain.send.mockImplementationOnce((async (_i: unknown, _p: unknown, opts: any) => { opts.onSigned("sigX"); throw new Error("timeout"); }) as never);
+    const pend = async (o: { status: () => unknown; height?: bigint; statusThrows?: boolean }) => {
+      const f = setup({ status: o.status, height: o.height });
+      if (o.statusThrows) (f.chain.rpc as any).getSignatureStatuses = () => ({ send: async () => { throw new Error("rpc down"); } });
+      f.chain.send.mockImplementationOnce((async (_i: unknown, _p: unknown, opts: any) => { opts.onSigned("sigX", 1_000n); throw new Error("timeout"); }) as never);
       await f.svc.claim({ wallet: w(1), ip: "1.1.1.1" }).catch(() => {});
-      await wait(500);
+      await wait(600);
       return f.svc.stats().claims24h;
     };
-    expect(await pend(() => ({ err: null, confirmationStatus: "confirmed" }))).toBe(1);
-    expect(await pend(() => ({ err: { InstructionError: [0, "x"] } }))).toBe(0);
-    expect(await pend(() => null)).toBe(0); // 8 looks, never on chain: the blockhash is long expired
+    expect(await pend({ status: () => ({ err: null, confirmationStatus: "confirmed" }), height: 500n })).toBe(1);
+    expect(await pend({ status: () => ({ err: { InstructionError: [0, "x"] } }), height: 500n })).toBe(0);
+    expect(await pend({ status: () => null, height: 999n })).toBe(1); // blockhash still valid: it may yet land
+    expect(await pend({ status: () => null, height: 1_001n })).toBe(0); // expired and absent: it can never land
+    expect(await pend({ status: () => null, height: 1_001n, statusThrows: true })).toBe(1); // never saw an answer: stays counted
   });
 
   it("gives the claim back when the simulation fails, and does not leak the detail to the caller", async () => {

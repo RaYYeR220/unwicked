@@ -260,3 +260,47 @@ describe("mark relay", () => {
     expect(isRateLimited(new Error("500"))).toBe(false);
   });
 });
+
+describe("relay hardening", () => {
+  it("a 429 from the devnet rpc backs off too, with no calls inside the backoff", async () => {
+    const s = setup();
+    const rl = Object.assign(new Error("HTTP error (429): Too Many Requests"), { context: { statusCode: 429 } });
+    s.simulate.mockRejectedValueOnce(rl);
+    expect(await s.relay.tick(markets)).toMatch(/devnet rpc answered 429, backing off 16 s/);
+    expect(s.relay.status.rateLimited).toBe(1);
+    const calls = s.mainnetCalls.length;
+    s.advance(5_000);
+    expect(await s.relay.tick(markets)).toMatch(/rate limited, waiting/);
+    expect(s.mainnetCalls.length).toBe(calls);
+    s.advance(12_000);
+    expect(await s.relay.tick(markets)).toMatch(/^posted 3\/3/);
+  });
+
+  it("an entry the program keeps refusing sits out a cool-down instead of costing simulations every tick", async () => {
+    const s = setup();
+    const symbolOf = (ixs: unknown[]) => Buffer.from((ixs[1] as { data: Uint8Array }).data.subarray(8 + 4 + 4, 8 + 4 + 4 + 3)).toString();
+    s.simulate.mockImplementation(async (ixs: unknown[]) => {
+      const refused = postedCount(ixs) === 1 ? symbolOf(ixs) === "ETH" : postedCount(ixs) === 3;
+      return refused ? { ok: false, errorName: "MathOverflow" } : { ok: true };
+    });
+    expect(await s.relay.tick(markets)).toMatch(/^posted 2\/3/); // 1 batch + 3 singles + 1 re-simulation
+    expect(s.simulate.mock.calls.length).toBe(5);
+    s.advance(8_000);
+    s.simulate.mockClear();
+    s.w.mirror = [0, 1, 2].map((i) => mirrorRow(i, { source: 5n })); // marks advanced again
+    expect(await s.relay.tick(markets)).toMatch(/^posted 2\/3/);
+    expect(s.simulate).toHaveBeenCalledTimes(1); // ETH is cooling down: no singles
+    expect(s.relay.status.markets[1]!.reason).toMatch(/refused it recently/);
+    s.advance(60_000);
+    s.simulate.mockClear();
+    await s.relay.tick(markets);
+    expect(s.simulate.mock.calls.length).toBeGreaterThan(1); // cool-down over: tried again
+  });
+
+  it("keeps URLs and keys out of the error text it exposes", async () => {
+    const s = setup();
+    s.w.mainnetFail = new Error("fetch failed for https://rpc.example.com/v2/abc123?api-key=SECRET and wss://x.example/?token=T");
+    await expect(s.relay.tick(markets)).rejects.toThrow(/^mainnet read: fetch failed for <url> and <url>$/);
+    expect(s.relay.status.lastError).not.toMatch(/example|SECRET|abc123/);
+  });
+});

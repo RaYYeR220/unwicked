@@ -10,6 +10,7 @@ import { isRelayOnly } from "../src/indexer.js";
 import { type DeploymentRecord, type StartupFacts, readStartupFacts, startupProblems, verifyStartup } from "../src/startup.js";
 import { mirrorData } from "./mirror-fixture.js";
 import { MemoryStore } from "../src/store.js";
+import { sanitizeError } from "../src/sanitize.js";
 
 const dec = getAddressDecoder();
 const addr = (n: number): Address => {
@@ -50,6 +51,11 @@ describe("config", () => {
       usdcAmount: 1_000_000_000n, solTopUpLamports: 20_000_000n, solBelowLamports: 10_000_000n, perWalletPerDay: 1, perIpPerDay: 3, globalPerDay: 200,
     });
     expect(loadConfig({ NETWORK: "devnet", FAUCET_GLOBAL_PER_DAY: "50", FAUCET_ENABLED: "0" }).faucet).toMatchObject({ globalPerDay: 50, enabled: false });
+  });
+
+  it("parses FAUCET_* amounts as base-unit integers", () => {
+    const f = loadConfig({ NETWORK: "devnet", FAUCET_USDC_AMOUNT: "500000000", FAUCET_SOL_LAMPORTS: "1000", FAUCET_SOL_BELOW_LAMPORTS: "0", FAUCET_MIN_KEEPER_LAMPORTS: "42" }).faucet;
+    expect(f).toMatchObject({ usdcAmount: 500_000_000n, solTopUpLamports: 1000n, solBelowLamports: 0n, minKeeperLamports: 42n });
   });
 
   it("refuses an unknown NETWORK and a malformed amount", () => {
@@ -284,5 +290,13 @@ describe("startup reads", () => {
     expect(calls).toEqual([]);
     expect(f.programHash).toBeUndefined();
     await expect(verifyStartup({ network: "devnet", rpc: rpc(GENESIS_HASH.mainnet, calls), mainnetRpc: rpc(GENESIS_HASH.mainnet, []), record, keeper: KEEPER })).rejects.toThrow(/refusing to start \(NETWORK=devnet\)/);
+  });
+});
+
+describe("sanitizeError", () => {
+  it("strips URLs and key query strings", () => {
+    expect(sanitizeError("GET https://rpc.example/v2/KEY failed")).toBe("GET <url> failed");
+    expect(sanitizeError("bad key=abc&x=1 ?api-key=SEC&y")).toBe("bad key=abc&x=1 ?api-key=<redacted>&y");
+    expect(sanitizeError("plain 429")).toBe("plain 429");
   });
 });

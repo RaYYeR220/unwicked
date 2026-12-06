@@ -96,7 +96,7 @@ const num = (v: string | undefined, d: number) => {
 const home = (...p: string[]) => join(homedir(), ...p);
 const big = (v: string | undefined, d: bigint): bigint => {
   if (v === undefined || v === "") return d;
-  if (!/^d+$/.test(v)) throw new Error(`not a non-negative integer: ${v}`);
+  if (!/^\d+$/.test(v)) throw new Error(`not a non-negative integer: ${v}`);
   return BigInt(v);
 };
 

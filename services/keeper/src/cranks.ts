@@ -30,6 +30,7 @@ import type { PhoenixRest } from "./collateral.js";
 import { KEEPER_CU, createSeriesIx, setRiskParamsIx } from "./ix.js";
 import { type OracleSource, decideRiskParams, realisedVolAnnualised, volSource } from "./oracle.js";
 import type { MarkRelay } from "./relay.js";
+import { sanitizeError } from "./sanitize.js";
 import { type HedgeGate, collateralJob, hedgeJob, settleJob, sweepJob, syncHedgeJob } from "./ops-jobs.js";
 import type { ClockSkew, SettleTracker } from "./settlement.js";
 import { planSeries, type MarketState } from "./scheduler.js";
@@ -106,7 +107,7 @@ export class JobRunner {
     } catch (e) {
       s.failures++;
       s.lastOk = false;
-      s.lastMessage = (e as Error).message;
+      s.lastMessage = sanitizeError((e as Error).message);
       this.ctx.log(`[${job.name}] ${(e as Error).message}`);
     }
   }
@@ -117,7 +118,7 @@ export class JobRunner {
     if (!s) return;
     s.failures++;
     s.lastOk = false;
-    s.lastMessage = message;
+    s.lastMessage = sanitizeError(message);
   }
 
   start(): void {

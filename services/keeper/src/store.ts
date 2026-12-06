@@ -234,10 +234,6 @@ CREATE TABLE IF NOT EXISTS faucet_claims (
   id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER NOT NULL, wallet TEXT NOT NULL, ip TEXT NOT NULL, signature TEXT
 );
 CREATE INDEX IF NOT EXISTS faucet_ts ON faucet_claims(ts);
-CREATE TABLE IF NOT EXISTS faucet_claims (
-  id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER NOT NULL, wallet TEXT NOT NULL, ip TEXT NOT NULL, signature TEXT
-);
-CREATE INDEX IF NOT EXISTS faucet_ts ON faucet_claims(ts);
 CREATE INDEX IF NOT EXISTS faucet_wallet ON faucet_claims(wallet, ts);
 CREATE INDEX IF NOT EXISTS faucet_ip ON faucet_claims(ip, ts);
 `;

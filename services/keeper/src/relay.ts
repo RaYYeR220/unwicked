@@ -27,6 +27,7 @@ import {
   selectPostable,
 } from "@unwicked/sdk";
 import type { Chain } from "./chain.js";
+import { sanitizeError } from "./sanitize.js";
 
 /** A mainnet read whose `context.slot` trails the node's own `getSlot` by more than this is a lagging node (about 16 s). */
 export const MAX_READ_LAG_SLOTS = 40n;
@@ -34,6 +35,9 @@ export const MAX_READ_LAG_SLOTS = 40n;
 const MAX_SLOT_REGRESSION = 10n;
 const BACKOFF_MIN_MS = 16_000;
 const BACKOFF_MAX_MS = 300_000;
+/** An entry the program keeps refusing is left out for 30 s, doubling per refusal up to 10 min, so it does not cost a round of simulations every tick. */
+const COOLDOWN_MIN_MS = 30_000;
+const COOLDOWN_MAX_MS = 600_000;
 
 export type RelayMarketResult = "posted" | "skipped" | "unread";
 
@@ -89,6 +93,7 @@ export class MarkRelay {
   private mapAddress?: Address;
   private backoffMs = 0;
   private highestMainnetSlot = 0n;
+  private readonly cooldown = new Map<string, { until: number; ms: number }>();
   private readonly now: () => number;
 
   constructor(private readonly d: RelayDeps) {
@@ -113,8 +118,31 @@ export class MarkRelay {
     return msg;
   }
 
-  /** One relay pass over the registered markets. Throws on anything unexpected (the job counts it as a failure). */
+  private backOff(): void {
+    this.backoffMs = Math.min(BACKOFF_MAX_MS, Math.max(BACKOFF_MIN_MS, this.backoffMs * 2));
+    this.status.backoffUntil = this.now() + this.backoffMs;
+    this.status.rateLimited++;
+  }
+
+  /**
+   * One relay pass over the registered markets. Throws on anything unexpected (the job counts it as a failure).
+   * A 429 from either RPC (mainnet reads, devnet reads and sends) backs the relay off without further calls.
+   */
   async tick(markets: RelayMarket[]): Promise<string> {
+    try {
+      return await this.pass(markets);
+    } catch (e) {
+      if (!isRateLimited(e)) {
+        this.status.lastError = sanitizeError((e as Error).message);
+        throw new Error(this.status.lastError);
+      }
+      this.backOff();
+      this.status.lastError = "devnet rpc answered 429";
+      return this.idle(`devnet rpc answered 429, backing off ${Math.round(this.backoffMs / 1000)} s`);
+    }
+  }
+
+  private async pass(markets: RelayMarket[]): Promise<string> {
     const now = this.now();
     this.status.at = now;
     if (this.backoffMs > 0 && this.status.backoffUntil !== undefined && now < this.status.backoffUntil) {
@@ -134,14 +162,11 @@ export class MarkRelay {
     } catch (e) {
       this.markStatus(markets, "unread", "mainnet read failed");
       if (isRateLimited(e)) {
-        this.backoffMs = Math.min(BACKOFF_MAX_MS, Math.max(BACKOFF_MIN_MS, this.backoffMs * 2));
-        this.status.backoffUntil = this.now() + this.backoffMs;
-        this.status.rateLimited++;
+        this.backOff();
         this.status.lastError = "mainnet rpc answered 429";
         return this.idle(`mainnet rpc answered 429, backing off ${Math.round(this.backoffMs / 1000)} s`);
       }
-      this.status.lastError = `mainnet read: ${(e as Error).message}`;
-      throw new Error(this.status.lastError);
+      throw new Error(`mainnet read: ${(e as Error).message}`);
     }
     this.backoffMs = 0;
     this.status.backoffUntil = undefined;
@@ -189,7 +214,9 @@ export class MarkRelay {
     ]);
     this.status.devnetSlot = devnetSlot;
     const symbols = markets.map((m) => marketSymbol(m.market as Market));
-    const sel = selectPostable({ symbols, entries, mainnetSlot: clock, devnetSlot, mirror: mirror.entries, maxAgeSlots: this.d.maxAgeSlots });
+    const cooling = (s: string) => (this.cooldown.get(s)?.until ?? 0) > this.now();
+    for (const s of symbols) if (cooling(s) && entries.has(s)) verdicts.set(s, "the program refused it recently; waiting before trying again");
+    const sel = selectPostable({ symbols: symbols.filter((s) => !cooling(s)), entries, mainnetSlot: clock, devnetSlot, mirror: mirror.entries, maxAgeSlots: this.d.maxAgeSlots });
     for (const s of sel.skipped) if (!verdicts.has(s.symbol)) verdicts.set(s.symbol, s.reason);
     let posts = sel.posts;
 
@@ -206,7 +233,12 @@ export class MarkRelay {
       } else {
         posts = [];
       }
-      for (const [symbol, reason] of sent.dropped) verdicts.set(symbol, reason);
+      for (const [symbol, reason] of sent.dropped) {
+        verdicts.set(symbol, reason);
+        const ms = Math.min(COOLDOWN_MAX_MS, (this.cooldown.get(symbol)?.ms ?? COOLDOWN_MIN_MS / 2) * 2);
+        this.cooldown.set(symbol, { until: this.now() + ms, ms });
+      }
+      for (const s of sent.posted) this.cooldown.delete(s);
       note = sent.note;
     }
     const posted = new Set(posts.map((p) => p.symbol));
