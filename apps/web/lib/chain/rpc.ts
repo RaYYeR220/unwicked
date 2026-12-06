@@ -22,6 +22,10 @@ import {
   decodeSeries,
   decodeTxEvents,
   decodeVault,
+  devnetPhoenixContext,
+  fetchMarkMirror,
+  MARK_MIRROR_ADDRESS,
+  markAccounts,
   eventsNamed,
   fetchConfig,
   fetchPhoenixContext,
@@ -71,10 +75,12 @@ export const rpcChain: ChainSource = {
   preview: false,
 
   async buyContext() {
-    const [config, phoenix] = await Promise.all([configAccount(), phoenixContext()]);
+    const config = await configAccount();
+    // devnet: the mark-reading accounts are the MarkMirror twice; mainnet: Phoenix's own
+    const phoenix = process.env.NEXT_PUBLIC_NETWORK === "mainnet" ? markAccounts("mainnet", await phoenixContext()) : markAccounts("devnet");
     return {
       usdcMint: config.usdcMint,
-      phoenix: { globalConfig: phoenix.globalConfig, perpAssetMap: phoenix.perpAssetMap },
+      phoenix,
       paused: config.paused,
       paramsStaleSecs: config.paramsStaleSecs,
     };
@@ -180,7 +186,14 @@ export const rpcChain: ChainSource = {
       if (!a.exists) throw new Error(`Market account ${addrs[i]} is missing.`);
       return { address: addrs[i]!, market: decodeMarket(a.data) };
     });
-    return { config, vault, markets, phoenix: await phoenixContext() };
+    if (process.env.NEXT_PUBLIC_NETWORK === "mainnet") return { config, vault, markets, phoenix: await phoenixContext() };
+    return { config, vault, markets, phoenix: devnetPhoenixContext(config.usdcMint), network: "devnet" };
+  },
+
+  async markMirror() {
+    if (process.env.NEXT_PUBLIC_NETWORK === "mainnet") throw new Error("There is no mark mirror on mainnet.");
+    const [mirror, slot] = await Promise.all([fetchMarkMirror(rpc, MARK_MIRROR_ADDRESS), rpc.getSlot({ commitment: "confirmed" }).send()]);
+    return { mirror, slot };
   },
 
   async vaultFreshness(protocol) {

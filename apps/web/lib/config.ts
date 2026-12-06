@@ -1,13 +1,16 @@
 /** Runtime configuration from NEXT_PUBLIC_* variables (inlined at build time). */
+import { NETWORK } from "./site";
 
 export type Cluster = "mainnet-beta" | "devnet" | "testnet";
 
 /** Fixture mode: the app serves its own preview data and never touches the network. */
 export const FIXTURE = process.env.NEXT_PUBLIC_FIXTURE === "1";
 
+/** Unset follows the network the site is built for (lib/site.ts), so a build that says "devnet" never defaults to a mainnet RPC or explorer link. */
 export const CLUSTER: Cluster = ((): Cluster => {
   const c = process.env.NEXT_PUBLIC_CLUSTER;
-  return c === "devnet" || c === "testnet" ? c : "mainnet-beta";
+  if (c === "devnet" || c === "testnet" || c === "mainnet-beta") return c;
+  return NETWORK === "mainnet" ? "mainnet-beta" : "devnet";
 })();
 
 export const RPC_URL =

@@ -7,6 +7,7 @@
 import { type Address, getAddressDecoder, getBase58Decoder } from "@solana/kit";
 import {
   type Config,
+  type MarkMirror,
   type Market,
   type PhoenixContext,
   type Protocol,
@@ -16,6 +17,7 @@ import {
   MAX_STRIKE_SLOTS,
   PHOENIX_PROD,
   Side,
+  devnetPhoenixContext,
   marketPda,
   positionMintPda,
   quoteBuy,
@@ -25,6 +27,7 @@ import {
   vaultUsdcPda,
 } from "@unwicked/sdk";
 import { PRICE_DP } from "../format";
+import { IS_DEVNET } from "../site";
 import { CLOSES } from "./closes";
 
 const DAY = 86_400;
@@ -63,6 +66,9 @@ export const fakeSignature = (seed: string): string => getBase58Decoder().decode
 
 /** The wallet the preview signs with. */
 export const PREVIEW_OWNER: Address = fakeAddress("preview-owner");
+/** Devnet preview: the test USDC mint and the keeper key that relays marks (it is also the config keeper). */
+export const TEST_USDC_MINT: Address = fakeAddress("test-usdc-mint");
+export const MARK_MIRROR_ACCOUNT: Address = fakeAddress("mark-mirror");
 
 // ------------------------------------------------------------ markets
 
@@ -318,7 +324,7 @@ const CONFIG_BASE: Omit<Config, "markets" | "marketCount" | "totalLiveSeries" | 
   admin: fakeAddress("admin"),
   riskAuthority: fakeAddress("risk-authority"),
   keeper: fakeAddress("keeper"),
-  usdcMint: USDC_MINT,
+  usdcMint: IS_DEVNET ? TEST_USDC_MINT : USDC_MINT,
   paused: false,
   markFreshSlots: 50n,
   cacheFreshSlots: 150n,
@@ -550,7 +556,9 @@ async function build(now: number, key: string): Promise<World> {
     bump: 252,
     pendingPhoenixWithdrawUsdc: 0n,
   };
-  const phoenix: PhoenixContext = {
+  const phoenix: PhoenixContext = IS_DEVNET
+    ? devnetPhoenixContext(config.usdcMint)
+    : {
     program: PHOENIX_PROD.program,
     hawkeyeProgram: PHOENIX_PROD.hawkeyeProgram,
     logAuthority: PHOENIX_PROD.logAuthority,
@@ -560,7 +568,7 @@ async function build(now: number, key: string): Promise<World> {
     globalVault: fakeAddress("phoenix-global-vault"),
     withdrawQueue: fakeAddress("phoenix-withdraw-queue"),
     traderTail: [fakeAddress("gti-0"), fakeAddress("atb-0")],
-  };
+      };
   return { key, config, vault, phoenix, markets, series, retired, positions, shareSupply, previewShares: 1_250_000_000n, previewUsdc: 2_431_180_000n };
 }
 
@@ -574,7 +582,34 @@ export const protocolOf = (w: World, now: number): Protocol => ({
   vault: w.vault,
   markets: marketsAt(w, now).map((m) => ({ address: m.address, market: m.market })),
   phoenix: w.phoenix,
+  ...(IS_DEVNET ? { network: "devnet" as const } : {}),
 });
+
+/** Devnet slot at unix second `t` (the preview's own clock; Phoenix's mainnet slot is `slotAt`). */
+export const devnetSlotAt = (t: number) => 441_000_000 + Math.floor((t - 1_796_318_000) * 2.5);
+/** The relayer posts every 8 s; the preview's last post is the latest multiple of 8 s. */
+const POST_EVERY = 8;
+
+/** The MarkMirror the preview's relayer keeps: every market's current mark, posted at most 8 s ago, source 2 mainnet slots behind. */
+export function mirrorAt(w: World, now: number): MarkMirror {
+  const posted = Math.floor(now / POST_EVERY) * POST_EVERY;
+  return {
+    relayer: w.config.keeper,
+    bump: 255,
+    entries: marketsAt(w, now).map(({ def, market }) => ({
+      assetIndex: market.assetIndex,
+      symbol: market.symbol,
+      marketAccount: market.phoenixMarket,
+      tickSize: market.tickSize,
+      assetId: MARKET_DEFS.indexOf(def) + 1,
+      baseLotDecimals: market.baseLotsDecimals,
+      // price = markTicks * tickSize * 10^decimals / 1e6 (what the program's qlpbl_to_fp does)
+      markTicks: BigInt(Math.round((markAt(def.symbol, now) * 1e6) / 10 ** market.baseLotsDecimals / Number(market.tickSize))),
+      sourceSlot: BigInt(slotAt(posted) - 2 - (hash32(def.symbol) % 3)),
+      postedSlot: BigInt(devnetSlotAt(posted)),
+    })),
+  };
+}
 
 export const findSeries = (w: World, addr: string) =>
   w.series.find((s) => s.address === addr) ?? w.retired.find((s) => s.address === addr);

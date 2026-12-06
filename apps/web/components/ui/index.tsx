@@ -4,6 +4,7 @@ import { FIXTURE } from "@/lib/config";
 import { addressUrl, explorerName, txUrl } from "@/lib/explorer";
 import { fmtCountdown, shortAddr } from "@/lib/format";
 import { useNow } from "@/lib/data";
+import { HEDGE_PROOF_FILES, repoFile } from "@/lib/site";
 import s from "./ui.module.css";
 
 export const ui = s;
@@ -73,3 +74,38 @@ export function SideMark({ side, withWord = true }: { side: "long" | "short"; wi
     </span>
   );
 }
+
+/**
+ * Devnet: the vault holds no Phoenix perp, so the hedge surfaces say so and point at the proof of the hedge
+ * that does exist: the program's LiteSVM tests, linked in the source repository (named when no repository URL is set).
+ */
+function NotHedgedImpl({ testId = "not-hedged" }: { testId?: string }) {
+  return (
+    <p className={s.notHedged} data-testid={testId}>
+      <strong>Not hedged on devnet.</strong> The vault holds no Phoenix position here. The hedge itself is proven by the program&apos;s tests against the real Phoenix
+      binaries:{" "}
+      {HEDGE_PROOF_FILES.map((path, i) => {
+        const href = repoFile(path);
+        const name = path.split("/").pop()!;
+        return (
+          <span key={path}>
+            {i > 0 ? " and " : ""}
+            {href ? (
+              <a href={href} target="_blank" rel="noreferrer" data-testid="hedge-proof-link">
+                {name}
+              </a>
+            ) : (
+              <span className={s.mono} title={path}>
+                {path}
+              </span>
+            )}
+          </span>
+        );
+      })}
+      .
+    </p>
+  );
+}
+
+/** Devnet builds only (the check is folded at build time, so a mainnet bundle carries none of this). */
+export const NotHedged = process.env.NEXT_PUBLIC_NETWORK === "mainnet" ? (_: { testId?: string }) => null : NotHedgedImpl;

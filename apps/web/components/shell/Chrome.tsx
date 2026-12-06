@@ -1,7 +1,7 @@
 "use client";
 import type { ReactNode } from "react";
 import { usePathname } from "next/navigation";
-import { Header, PreviewBanner } from "./Header";
+import { Header, NetworkLine, PreviewBanner } from "./Header";
 import s from "./shell.module.css";
 
 /**
@@ -15,6 +15,7 @@ export function Chrome({ children }: { children: ReactNode }) {
     <>
       <PreviewBanner />
       <Header />
+      <NetworkLine />
       <main className={s.main} id="main">
         {children}
       </main>

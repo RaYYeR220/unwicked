@@ -7,13 +7,18 @@ import { useActivity, useChain, useHealth, useMarkets, useNow, useOracle, useVau
 import { fmtAgo, fmtPrice, fmtUsd, fpToNumber } from "@/lib/format";
 import type { KActivity } from "@/lib/keeper";
 import { SITE } from "@/lib/site";
-import { AddrLink, SectionHead, Skeleton, TxLink, ui } from "@/components/ui";
+import { AddrLink, NotHedged, SectionHead, Skeleton, TxLink, ui } from "@/components/ui";
+import { MarkRelay } from "./MarkRelay";
 import s from "./proof.module.css";
+
+/** The literal env check, in this module, so a build drops the other network's hedge UI (see lib/site.ts). */
+const HEDGED = process.env.NEXT_PUBLIC_NETWORK === "mainnet";
 
 export function ProofView() {
   const { data: vault } = useVault();
   const { data: refusals } = useActivity("refusal", 200);
-  const { data: hedges } = useActivity("hedge", 30);
+  // a devnet vault places no hedge orders
+  const { data: hedges } = useActivity("hedge", 30, HEDGED);
   const { data: settles } = useActivity("settle", 60);
   const { data: oracle } = useOracle();
   const { data: markets } = useMarkets();
@@ -93,7 +98,10 @@ export function ProofView() {
           </div>
           <div>
             <dt>Cluster</dt>
-            <dd>{FIXTURE ? "Preview data" : SITE.networkLabel}</dd>
+            <dd data-testid="cluster-fact">
+              {SITE.networkLabel}
+              {FIXTURE ? <span className={ui.faint}> · preview data, simulated</span> : null}
+            </dd>
           </div>
           <div>
             <dt>Keeper</dt>
@@ -154,10 +162,14 @@ export function ProofView() {
         )}
       </section>
 
+      {HEDGED ? null : <MarkRelay />}
+
       <div className={s.two}>
         <section aria-labelledby="hedges" className={s.section}>
-          <SectionHead id="hedges" title="Hedges" note="Phoenix perp orders placed by the vault" />
-          {!hedges ? (
+          <SectionHead id="hedges" title="Hedges" note={HEDGED ? "Phoenix perp orders placed by the vault" : "Not hedged on devnet"} />
+          {!HEDGED ? (
+            <NotHedged testId="proof-not-hedged" />
+          ) : !hedges ? (
             <Skeleton w={20} />
           ) : hedges.length === 0 ? (
             <p className={ui.empty}>No hedge orders yet.</p>

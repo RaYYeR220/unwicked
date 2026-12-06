@@ -7,6 +7,8 @@ import { chain } from "./chain";
 import {
   type ActivityType,
   type KActivity,
+  type KConfig,
+  type KFaucetInfo,
   type KHealth,
   type KMarket,
   type KOracle,
@@ -15,7 +17,8 @@ import {
   type KVault,
   keeperGet,
 } from "./keeper";
-import { fetchCloses, fetchMark, type Mark } from "./phoenix";
+import { fetchCloses } from "./phoenix";
+import { fetchMark, type Mark } from "./marks";
 
 const opts = (ms: number) => ({ refreshInterval: ms, keepPreviousData: true, revalidateOnFocus: true, dedupingInterval: 1_500 });
 
@@ -23,9 +26,11 @@ export const useMarkets = () => useSWR<KMarket[]>(["k", "/markets"], () => keepe
 export const useSeriesList = () => useSWR<KSeries[]>(["k", "/series"], () => keeperGet<KSeries[]>("/series"), opts(15_000));
 export const useVault = () => useSWR<KVault>(["k", "/vault"], () => keeperGet<KVault>("/vault"), opts(15_000));
 export const useHealth = () => useSWR<KHealth>(["k", "/health"], () => keeperGet<KHealth>("/health"), opts(20_000));
+export const useConfig = () => useSWR<KConfig>(["k", "/config"], () => keeperGet<KConfig>("/config"), opts(300_000));
+export const useFaucetInfo = () => useSWR<KFaucetInfo>(["k", "/faucet"], () => keeperGet<KFaucetInfo>("/faucet"), opts(60_000));
 export const useOracle = () => useSWR<KOracle[]>(["k", "/oracle"], () => keeperGet<KOracle[]>("/oracle"), opts(60_000));
-export const useActivity = (type: ActivityType, limit = 100) =>
-  useSWR<KActivity[]>(["k", `/activity?type=${type}&limit=${limit}`], () => keeperGet<KActivity[]>(`/activity?type=${type}&limit=${limit}`), opts(20_000));
+export const useActivity = (type: ActivityType, limit = 100, enabled = true) =>
+  useSWR<KActivity[]>(enabled ? ["k", `/activity?type=${type}&limit=${limit}`] : null, () => keeperGet<KActivity[]>(`/activity?type=${type}&limit=${limit}`), opts(20_000));
 export const usePositions = (owner: string | undefined) =>
   useSWR<KPosition[]>(owner ? ["k", `/positions/${owner}`] : null, () => keeperGet<KPosition[]>(`/positions/${owner}`), opts(15_000));
 

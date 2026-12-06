@@ -115,8 +115,39 @@ export interface KOracle {
   } | null;
 }
 
+/** Devnet: one market's line in the keeper's mark relay (slot counts arrive as strings). */
+export interface KRelayMarket {
+  symbol: string;
+  assetIndex: number;
+  result: "posted" | "skipped" | "unread";
+  reason?: string;
+  /** Mainnet slot of Phoenix's current mark and its age in mainnet slots. */
+  mainnetMarkSlot?: string;
+  mainnetAgeSlots?: string;
+  /** Mainnet slots by which the mirror trails Phoenix's current mark. */
+  mirrorLagSlots?: string;
+  /** Devnet slots since the mirror entry was written. */
+  mirrorAgeDevnetSlots?: string;
+}
+
+export interface KRelay {
+  at?: number;
+  mainnetSlot?: string;
+  devnetSlot?: string;
+  markets: KRelayMarket[];
+  lastPost?: { at: number; signature: string; symbols: string[] };
+  posts: number;
+  idleTicks: number;
+  rateLimited: number;
+  backoffUntil?: number;
+  lastError?: string;
+}
+
 export interface KHealth {
   ok: boolean;
+  network?: "devnet" | "mainnet";
+  /** Devnet only; null while the relay has not run. */
+  relay?: KRelay | null;
   snapshotAgeMs: number | null;
   jobs: {
     name: string;
@@ -129,6 +160,44 @@ export interface KHealth {
     lastOk?: boolean;
     lastMessage?: string;
   }[];
+}
+
+/** GET /config (devnet fields are absent on a mainnet keeper). */
+export interface KConfig {
+  programId?: string;
+  cluster?: string;
+  lookupTable?: string | null;
+  keeper?: string;
+  network?: "devnet" | "mainnet";
+  markMirror?: string | null;
+  relayer?: string | null;
+  testUsdcMint?: string | null;
+}
+
+/** GET /faucet. */
+export interface KFaucetInfo {
+  enabled: boolean;
+  disabledReason?: string;
+  testUsdcMint?: string;
+  /** Base units, 6 decimals (as a string). */
+  usdcPerClaim?: string;
+  solTopUpLamports?: string;
+  solBelowLamports?: string;
+  caps?: { perWalletPerDay: number; perIpPerDay: number; globalPerDay: number };
+  claims24h?: number;
+  remainingToday?: number;
+}
+
+/** POST /faucet 200. */
+export interface KFaucetResult {
+  wallet: string;
+  usdc: string;
+  /** Lamports; "0" when the wallet already held enough SOL. */
+  sol: string;
+  signature: string;
+  explorer: string;
+  /** ISO 8601. */
+  nextClaimAt: string;
 }
 
 export interface KDemoResult {
@@ -160,6 +229,8 @@ export class KeeperError extends Error {
     readonly status: number,
     readonly code: string,
     message: string,
+    /** The rest of the error body (e.g. `limit`, `retryAfterSecs`, `signature` on faucet errors). */
+    readonly extra: Record<string, unknown> = {},
   ) {
     super(message);
     this.name = "KeeperError";
@@ -169,8 +240,8 @@ export class KeeperError extends Error {
 async function parse<T>(res: Response): Promise<T> {
   const body = (await res.json().catch(() => null)) as unknown;
   if (!res.ok) {
-    const b = (body ?? {}) as { error?: string; message?: string };
-    throw new KeeperError(res.status, b.error ?? `http_${res.status}`, b.message ?? `The keeper API answered HTTP ${res.status}.`);
+    const { error, message, ...extra } = (body ?? {}) as { error?: string; message?: string } & Record<string, unknown>;
+    throw new KeeperError(res.status, error ?? `http_${res.status}`, message ?? `The keeper API answered HTTP ${res.status}.`, extra);
   }
   return body as T;
 }

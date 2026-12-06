@@ -2,6 +2,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { useSelectedWalletAccount } from "@solana/react";
 import { type UiWallet, useConnect, useDisconnect } from "@wallet-standard/react";
+import { FaucetPanel } from "@/components/faucet/FaucetPanel";
 import { FIXTURE } from "@/lib/config";
 import { addressUrl, explorerName } from "@/lib/explorer";
 import { shortAddr } from "@/lib/format";
@@ -129,6 +130,7 @@ export function WalletButton() {
                 </li>
                 <DisconnectItem wallet={owner} onDone={close} />
               </ul>
+              <FaucetPanel variant="compact" />
             </>
           ) : wallets.length > 0 ? (
             <>

@@ -1,6 +1,6 @@
 "use client";
 import type { KMarket } from "@/lib/keeper";
-import type { Mark } from "@/lib/phoenix";
+import type { Mark } from "@/lib/marks";
 import { fmtPrice } from "@/lib/format";
 import { Skeleton } from "@/components/ui";
 import s from "./trade.module.css";

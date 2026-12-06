@@ -1,7 +1,7 @@
 /** Chain reads answered from the preview world (fixture mode): nothing leaves the browser. */
 import type { Blockhash } from "@solana/kit";
 import { type Market, type Series, allLiveSeries, cacheInfoOf, lookupTableAddresses } from "@unwicked/sdk";
-import { PREVIEW_OWNER, fakeAddress, findSeries, protocolOf, slotAt, world } from "../fixture/world";
+import { PREVIEW_OWNER, devnetSlotAt, fakeAddress, findSeries, mirrorAt, protocolOf, slotAt, world } from "../fixture/world";
 import { type ChainSource, type Fill, positionKey } from "./types";
 
 const nowSecs = () => Math.floor(Date.now() / 1000);
@@ -75,6 +75,11 @@ export const fixtureChain: ChainSource = {
   async protocol() {
     const now = nowSecs();
     return protocolOf(await world(now), now);
+  },
+
+  async markMirror() {
+    const now = nowSecs();
+    return { mirror: mirrorAt(await world(now), now), slot: BigInt(devnetSlotAt(now)) };
   },
 
   async vaultFreshness(protocol) {

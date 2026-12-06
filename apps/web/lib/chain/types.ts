@@ -1,6 +1,6 @@
 /** What the app reads from the chain. One RPC implementation and one preview implementation. */
 import type { Address, Blockhash } from "@solana/kit";
-import type { Market, PhoenixAddresses, Protocol, Series, Side, VaultFreshness } from "@unwicked/sdk";
+import type { MarkMirror, Market, PhoenixAddresses, Protocol, Series, Side, VaultFreshness } from "@unwicked/sdk";
 
 export interface BuyContext {
   usdcMint: Address;
@@ -40,6 +40,12 @@ export interface SimResult {
   logs: readonly string[];
 }
 
+/** The MarkMirror account and the cluster slot it was read at (devnet builds). */
+export interface MirrorRead {
+  mirror: MarkMirror;
+  slot: bigint;
+}
+
 export interface ChainSource {
   readonly preview: boolean;
   buyContext(): Promise<BuyContext>;
@@ -51,6 +57,8 @@ export interface ChainSource {
   fills(owner: Address, positions: PositionRef[]): Promise<Map<string, Fill>>;
   vaultHolder(shareMint: Address, owner?: Address): Promise<VaultHolder>;
   protocol(): Promise<Protocol>;
+  /** The MarkMirror PDA, decoded: the marks the devnet program prices from. Rejects on mainnet builds. */
+  markMirror(): Promise<MirrorRead>;
   /** Cluster slot and the cache slot of every live series, for planning which update_series a vault transaction needs. */
   vaultFreshness(protocol: Protocol): Promise<VaultFreshness>;
   lookupTables(): Promise<Record<Address, Address[]>>;

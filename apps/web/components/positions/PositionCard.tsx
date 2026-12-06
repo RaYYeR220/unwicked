@@ -28,7 +28,7 @@ import { CLOSE_SLIPPAGE_BPS, ROLL_SLIPPAGE_BPS } from "@/lib/config";
 import { useNow } from "@/lib/data";
 import { fmtCents, fmtPct, fmtPrice, fmtQty, fmtUsd, fmtUtc, fpToNumber, toCents, utcHm } from "@/lib/format";
 import { horizonTitle } from "@/lib/horizon";
-import { fetchMark } from "@/lib/phoenix";
+import { fetchMark } from "@/lib/marks";
 import type { KSeries } from "@/lib/keeper";
 import { effectiveLeverage, offeredLeverages, ticketFigures } from "@/lib/ticket";
 import { TxError, explainError, sendInstructions } from "@/lib/tx";

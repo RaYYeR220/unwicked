@@ -14,17 +14,21 @@ import { SITE } from "@/lib/site";
 import { TxError, explainError, sendInstructions } from "@/lib/tx";
 import { VAULT_BUSY_TEXT, VAULT_BUSY_TITLE, withVaultBusyRetry } from "@/lib/vault-busy";
 import { useSender } from "@/lib/wallet/WalletProvider";
-import { SectionHead, Skeleton, TxLink, ui } from "@/components/ui";
+import { NotHedged, SectionHead, Skeleton, TxLink, ui } from "@/components/ui";
+import { FaucetPanel } from "@/components/faucet/FaucetPanel";
 import { useToast } from "@/components/shell/Toasts";
 import s from "./vault.module.css";
 
 const BPS = 10_000n;
+/** The literal env check, in this module, so a build drops the other network's hedge UI (see lib/site.ts). */
+const HEDGED = process.env.NEXT_PUBLIC_NETWORK === "mainnet";
 
 export function VaultView() {
   const { data: vault, error: vErr } = useVault();
   const { data: markets } = useMarkets();
   const { data: seriesList } = useSeriesList();
-  const { data: hedges } = useActivity("hedge", 60);
+  // a devnet vault places no hedge orders, so there is nothing to read
+  const { data: hedges } = useActivity("hedge", 60, HEDGED);
   const [account] = useSelectedWalletAccount();
   const owner = account?.address as Address | undefined;
   const shareMint = vault?.shareMint;
@@ -128,7 +132,7 @@ export function VaultView() {
         <Stake nav={nav} supply={supply} dp={dp} holder={holder} insolvent={insolvent} paused={vault?.paused ?? false} />
       </div>
 
-      <HedgeFeed hedges={hedges} markets={markets?.map((m) => ({ address: m.address, symbol: m.symbol }))} decimals={marketAccs} />
+      {HEDGED ? <HedgeFeed hedges={hedges} markets={markets?.map((m) => ({ address: m.address, symbol: m.symbol }))} decimals={marketAccs} /> : <HedgeNone />}
     </div>
   );
 }
@@ -187,10 +191,18 @@ function Exposure({
                         {r.px !== undefined ? <span className={s.cellNote}>{fmtUsdCompact(BigInt(Math.round(r.deltaUnits * r.px * 1e6)))}</span> : null}
                       </td>
                       <td className={`num ${s.r}`}>
-                        {r.hedgeUnits !== undefined ? fmtU(r.hedgeUnits) : "—"}
-                        {r.hedgeUnits !== undefined && r.px !== undefined ? (
-                          <span className={s.cellNote}>{fmtUsdCompact(BigInt(Math.round(r.hedgeUnits * r.px * 1e6)))}</span>
-                        ) : null}
+                        {!HEDGED ? (
+                          <span className={ui.faint} data-testid="hedge-cell">
+                            Not hedged
+                          </span>
+                        ) : (
+                          <>
+                            {r.hedgeUnits !== undefined ? fmtU(r.hedgeUnits) : "—"}
+                            {r.hedgeUnits !== undefined && r.px !== undefined ? (
+                              <span className={s.cellNote}>{fmtUsdCompact(BigInt(Math.round(r.hedgeUnits * r.px * 1e6)))}</span>
+                            ) : null}
+                          </>
+                        )}
                       </td>
                     </tr>
                   );
@@ -302,10 +314,12 @@ function Stake({
           <dd>{sender && mine !== undefined ? fmtUsd(mine) : "—"}</dd>
         </div>
         <div className={ui.row}>
-          <dt>USDC in wallet</dt>
+          <dt>{SITE.usdc} in wallet</dt>
           <dd>{sender && holder ? fmtUsd(holder.usdc) : "—"}</dd>
         </div>
       </dl>
+
+      <FaucetPanel />
 
       <div className={s.tabs} role="tablist" aria-label="Deposit or withdraw">
         {(["deposit", "withdraw"] as const).map((t) => (
@@ -328,7 +342,7 @@ function Stake({
       <div className={ui.field}>
         {tab === "deposit" ? <span className={ui.fieldAffix}>$</span> : null}
         <input
-          aria-label={tab === "deposit" ? "USDC to deposit" : "Shares to withdraw"}
+          aria-label={tab === "deposit" ? `${SITE.usdc} to deposit` : "Shares to withdraw"}
           inputMode="decimal"
           autoComplete="off"
           placeholder="0.00"
@@ -337,7 +351,7 @@ function Stake({
           disabled={depositBlocked}
           data-testid="vault-amount"
         />
-        <span className={ui.fieldAffixEnd}>{tab === "deposit" ? "USDC" : "shares"}</span>
+        <span className={ui.fieldAffixEnd}>{tab === "deposit" ? SITE.usdc : "shares"}</span>
       </div>
       {tab === "withdraw" && holder && holder.shares > 0n ? (
         <button type="button" className={ui.link} onClick={() => setAmount(fmtUnits(holder.shares, dp, dp).replace(/,/g, ""))}>
@@ -376,6 +390,16 @@ function Stake({
                   ? "Deposit"
                   : "Withdraw"}
       </button>
+    </section>
+  );
+}
+
+/** Devnet: where the hedge feed would be. */
+function HedgeNone() {
+  return (
+    <section aria-labelledby="hedges" className={s.feed}>
+      <SectionHead id="hedges" title="Hedge" note="Not hedged on devnet" />
+      <NotHedged />
     </section>
   );
 }

@@ -287,3 +287,23 @@
   margin: 1px 0 0;
   accent-color: var(--accent);
 }
+
+/* devnet: where a hedge would be shown */
+.notHedged {
+  margin: 0;
+  padding: var(--s-3) var(--s-4);
+  border: 1px solid var(--hairline-strong);
+  border-radius: var(--radius-s);
+  color: var(--ink-2);
+  font-size: var(--t-small);
+  line-height: 1.5;
+}
+.notHedged strong {
+  color: var(--ink);
+  font-weight: 600;
+}
+.notHedged a {
+  color: var(--ink);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}

@@ -293,3 +293,23 @@
     bottom: calc(var(--gutter) + 52px);
   }
 }
+
+/* the quiet persistent line under the header (devnet: network, test money, price source) */
+.netLine {
+  margin: 0;
+  padding: 5px var(--gutter);
+  border-bottom: 1px solid var(--hairline);
+  color: var(--ink-3);
+  font-size: var(--t-micro);
+  letter-spacing: 0.02em;
+  text-align: center;
+}
+.netMismatch {
+  margin: 0;
+  padding: 8px var(--gutter);
+  border-bottom: 1px solid var(--rule-strong);
+  background: repeating-linear-gradient(135deg, var(--caution-hatch) 0 1px, transparent 1px 7px);
+  color: var(--ink);
+  font-size: var(--t-small);
+  text-align: center;
+}

@@ -12,14 +12,20 @@ import {
   quoteBuy,
   seriesPda,
   seriesLabel,
+  mirrorSymbol,
   strikeAt,
+  UNWICKED_PROGRAM_ID,
   type Series,
 } from "@unwicked/sdk";
+import { IS_DEVNET } from "../site";
 import {
   MARKET_DEFS,
+  MARK_MIRROR_ACCOUNT,
   PREVIEW_OWNER,
+  TEST_USDC_MINT,
   type World,
   candlesAt,
+  devnetSlotAt,
   fakeAddress,
   fakeSignature,
   findSeries,
@@ -27,6 +33,7 @@ import {
   lastSettledDaily,
   markAt,
   marketsAt,
+  mirrorAt,
   priceAt,
   rng,
   slotAt,
@@ -120,7 +127,7 @@ async function activity(w: World, now: number): Promise<ActivityRow[]> {
   const push = (r: Omit<ActivityRow, "id" | "slot"> & { blockTime: number }) =>
     rows.push({ ...r, id: id++, slot: slotAt(r.blockTime) });
 
-  // hedges: one market about every 7 minutes, tracking the holders' net delta inside a band
+  // hedges: one market about every 7 minutes, tracking the holders' net delta inside a band (none on devnet: the vault is not hedged)
   const step = 420;
   const top = Math.floor(now / step) * step;
   const hedgeLots: Record<string, number> = {};
@@ -129,7 +136,7 @@ async function activity(w: World, now: number): Promise<ActivityRow[]> {
     const delta = w.series.filter((x) => x.symbol === sym).reduce((acc, x) => acc + x.series.netDeltaFp, 0n);
     return Math.round((Number(delta) / 1e12) * 10 ** m.def.baseLotsDecimals);
   };
-  for (let k = 40; k >= 0; k--) {
+  for (let k = IS_DEVNET ? -1 : 40; k >= 0; k--) {
     const t = top - k * step + 11;
     const d = MARKET_DEFS[(Math.floor(t / step) * 7) % MARKET_DEFS.length]!;
     const r = rng(`hedge:${t}`);
@@ -232,10 +239,55 @@ async function demoTry(w: World, now: number, body: { market?: unknown; side?: u
   const q = quoteBuy({ config: w.config, market: m.market, series: s.series, mark: fp(markAt(symbol, now)), now: BigInt(now), side, leverage: lev, marginUsdc: 2_000_000n, strict: false });
   const sig = fakeSignature(`demo:${now}:${symbol}:${body.side}`);
   return ok({
-    signatures: [sig], explorer: [`https://explorer.solana.com/tx/${sig}`], market: symbol, side: body.side, series: s.address,
+    signatures: [sig], explorer: [`https://explorer.solana.com/tx/${sig}${IS_DEVNET ? "?cluster=devnet" : ""}`], market: symbol, side: body.side, series: s.address,
     strikeIdx: q.strikeIdx, floorPrice: q.floorPrice.toString(), qty: q.qty.toString(), costUsdc: q.costUsdc.toString(), marginUsdc: "2000000",
     usedExistingSlot: q.opensNewSlot ? true : undefined,
   });
+}
+
+const FAUCET_USDC = "1000000000";
+const FAUCET_SOL = "20000000";
+
+/** The faucet's public face (the preview serves every claim; the real keeper enforces the caps). */
+function faucetInfo() {
+  return {
+    enabled: true,
+    testUsdcMint: TEST_USDC_MINT,
+    usdcPerClaim: FAUCET_USDC,
+    solTopUpLamports: FAUCET_SOL,
+    solBelowLamports: "10000000",
+    caps: { perWalletPerDay: 1, perIpPerDay: 3, globalPerDay: 200 },
+    claims24h: 17,
+    remainingToday: 183,
+  };
+}
+
+/** The mark relay as the keeper reports it: every market posted within the last 8 s, a few slots behind Phoenix. */
+function relayStatus(w: World, now: number) {
+  const mirror = mirrorAt(w, now);
+  const devnetSlot = devnetSlotAt(now);
+  const mainnetSlot = slotAt(now);
+  return {
+    at: now * 1000,
+    mainnetSlot: String(mainnetSlot),
+    devnetSlot: String(devnetSlot),
+    markets: mirror.entries.map((e) => {
+      const lag = mainnetSlot - Number(e.sourceSlot);
+      return {
+        symbol: mirrorSymbol(e),
+        assetIndex: e.assetIndex,
+        result: "posted" as const,
+        mainnetMarkSlot: String(e.sourceSlot),
+        mainnetAgeSlots: String(lag),
+        mirrorLagSlots: String(lag),
+        mirrorAgeDevnetSlots: String(devnetSlot - Number(e.postedSlot)),
+      };
+    }),
+    lastPost: { at: (Math.floor(now / 8) * 8) * 1000, signature: fakeSignature(`relay:${Math.floor(now / 8)}`), symbols: mirror.entries.map(mirrorSymbol) },
+    posts: 4_210 + Math.floor(now / 8) % 1000,
+    idleTicks: 12,
+    rateLimited: 0,
+  };
 }
 
 /** Answer one keeper request. `path` is the part after /fixture. */
@@ -244,9 +296,36 @@ export async function handleKeeper(method: string, path: string[], body: unknown
   const [a, b, c, d, e] = path;
   if (method === "GET") {
     if (a === "health") {
-      const jobs = ["oracle", "scheduler", "update_series", "refresh_nav", "hedge", "sync_hedge", "move_collateral", "sweep_collateral", "settle"];
-      return ok({ ok: true, snapshotAgeMs: 1_400 + (now % 7) * 300, jobs: jobs.map((name, i) => ({ name, enabled: true, intervalMs: [900_000, 60_000, 20_000, 45_000, 20_000, 60_000, 60_000, 300_000, 1_000][i], runs: 400 + i * 37, failures: i === 4 ? 2 : 0, lastRunAt: (now - 5) * 1000, lastOk: true })) });
+      const jobs = ["oracle", "scheduler", "update_series", "refresh_nav", "hedge", "sync_hedge", "move_collateral", "sweep_collateral", "settle", ...(IS_DEVNET ? ["relay"] : [])];
+      const hedgeJob = (name: string) => IS_DEVNET && ["hedge", "sync_hedge", "move_collateral", "sweep_collateral"].includes(name);
+      return ok({
+        ok: true,
+        network: IS_DEVNET ? "devnet" : "mainnet",
+        snapshotAgeMs: 1_400 + (now % 7) * 300,
+        jobs: jobs.map((name, i) => ({
+          name,
+          enabled: !hedgeJob(name),
+          ...(hedgeJob(name) ? { disabledReason: "hedging is not available on devnet" } : {}),
+          intervalMs: [900_000, 60_000, 20_000, 45_000, 20_000, 60_000, 60_000, 300_000, 1_000, 8_000][i],
+          runs: 400 + i * 37,
+          failures: i === 4 ? 2 : 0,
+          lastRunAt: (now - 5) * 1000,
+          lastOk: true,
+        })),
+        ...(IS_DEVNET ? { relay: relayStatus(w, now) } : {}),
+      });
     }
+    if (a === "config") {
+      return ok({
+        programId: UNWICKED_PROGRAM_ID,
+        cluster: IS_DEVNET ? "devnet" : "mainnet-beta",
+        lookupTable: null,
+        keeper: w.config.keeper,
+        network: IS_DEVNET ? "devnet" : "mainnet",
+        ...(IS_DEVNET ? { markMirror: MARK_MIRROR_ACCOUNT, relayer: w.config.keeper, testUsdcMint: TEST_USDC_MINT, faucet: faucetInfo() } : {}),
+      });
+    }
+    if (a === "faucet" && IS_DEVNET) return ok(faucetInfo());
     if (a === "markets") {
       const oracle = new Map(oracleRows(w, now).map((o) => [o.symbol, o]));
       return ok(marketsAt(w, now).map(({ address, def, market }) => ({
@@ -314,13 +393,26 @@ export async function handleKeeper(method: string, path: string[], body: unknown
       return ok(candlesAt(sym, now));
     }
   }
+  if (method === "POST" && a === "faucet" && IS_DEVNET) {
+    const wallet = (body as { wallet?: unknown } | null)?.wallet;
+    if (typeof wallet !== "string" || !/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(wallet.trim())) return err(400, "BadRequest", "expected {wallet: string}");
+    const sig = fakeSignature(`faucet:${wallet}:${now}`);
+    return ok({
+      wallet: wallet.trim(),
+      usdc: FAUCET_USDC,
+      sol: FAUCET_SOL,
+      signature: sig,
+      explorer: `https://explorer.solana.com/tx/${sig}?cluster=devnet`,
+      nextClaimAt: new Date((now + 86_400) * 1000).toISOString(),
+    });
+  }
   if (method === "POST" && a === "demo") {
     if (b === "try") return demoTry(w, now, body as Record<string, unknown> | null);
     if (b === "try-refused") {
       const bd = body as { market?: unknown } | null;
       if (!bd || typeof bd.market !== "string") return err(400, "BadRequest", "expected {market: string}");
       const sig = fakeSignature(`refused:${now}:${bd.market}`);
-      return ok({ signature: sig, explorer: `https://explorer.solana.com/tx/${sig}`, expected: "LeverageOutOfBounds", errorName: "LeverageOutOfBounds", errorCode: 6006, leverageTried: 21, refusedAsExpected: true });
+      return ok({ signature: sig, explorer: `https://explorer.solana.com/tx/${sig}${IS_DEVNET ? "?cluster=devnet" : ""}`, expected: "LeverageOutOfBounds", errorName: "LeverageOutOfBounds", errorCode: 6006, leverageTried: 21, refusedAsExpected: true });
     }
   }
   return err(404, "not_found", `no fixture for ${method} /${path.join("/")}`);

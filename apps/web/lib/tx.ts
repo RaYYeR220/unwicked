@@ -17,6 +17,7 @@ import {
   withLookupTable,
 } from "@unwicked/sdk";
 import { chain } from "./chain";
+import { SITE } from "./site";
 import { PREVIEW_WALLET_NAME } from "./wallet/previewId";
 
 export interface Sender {
@@ -54,10 +55,10 @@ export function explainError(e: unknown, logs: readonly string[] = []): { title:
   const all = [msg, ...logs].join("\n");
   if (CANCELLED.test(msg)) return { title: "Cancelled", message: "You cancelled the request in your wallet. Nothing was sent." };
   if (/insufficient funds|insufficient lamports/i.test(all)) {
-    return { title: "Not enough funds", message: "The wallet does not hold enough USDC (or SOL for fees) for this." };
+    return { title: "Not enough funds", message: `The wallet does not hold enough ${SITE.usdc} (or SOL for fees) for this.` };
   }
   if (/AccountNotFound|could not find account/i.test(all)) {
-    return { title: "Missing account", message: "The wallet has no USDC account yet, or holds no SOL for fees." };
+    return { title: "Missing account", message: `The wallet has no ${SITE.usdc} account yet, or holds no SOL for fees.` };
   }
   return { title: "Transaction failed", message: msg || "The network refused the transaction." };
 }

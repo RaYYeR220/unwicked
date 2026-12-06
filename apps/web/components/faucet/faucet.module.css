@@ -1,0 +1,63 @@
+.panel {
+  display: grid;
+  gap: var(--s-2);
+  padding: var(--s-3);
+  border: 1px solid var(--hairline-strong);
+  border-radius: var(--radius-l);
+  background: var(--ground-raised);
+}
+.compact {
+  padding: var(--s-2);
+  border: 0;
+  border-top: 1px solid var(--hairline);
+  border-radius: 0;
+  background: transparent;
+  margin-top: 4px;
+}
+.head {
+  margin: 0;
+  color: var(--ink);
+  font-size: var(--t-small);
+  font-weight: 600;
+}
+.note {
+  margin: 0;
+  color: var(--ink-2);
+  font-size: var(--t-small);
+  line-height: 1.45;
+}
+.status {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  padding: var(--s-2);
+  border: 1px solid var(--hairline-strong);
+  border-radius: var(--radius-s);
+  color: var(--ink-2);
+  font-size: var(--t-small);
+  line-height: 1.45;
+}
+.status strong {
+  color: var(--ink);
+  font-weight: 600;
+}
+.ok {
+  border-color: var(--pick-rule);
+  background: var(--accent-wash);
+}
+.warn {
+  border-color: var(--rule-strong);
+  background: repeating-linear-gradient(135deg, var(--caution-hatch) 0 1px, transparent 1px 7px);
+}
+.sig {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-2);
+  color: var(--ink-3);
+}
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-2);
+}

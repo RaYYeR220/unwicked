@@ -16,14 +16,17 @@ import { fpFromUsd, toMarket, toSeries } from "@/lib/adapt";
 import { useAttestation } from "@/lib/attest";
 import { chain } from "@/lib/chain";
 import { BUY_SLIPPAGE_BPS } from "@/lib/config";
+import { MARK_WINDOW_SLOTS, markIsStale } from "@/lib/marks";
 import { useCloses, useMark, useMarkets, useMarks, useNow, useSeriesList, useVault } from "@/lib/data";
-import { fetchMark } from "@/lib/phoenix";
+import { fetchMark } from "@/lib/marks";
 import { fmtCents, fmtLev, fmtPct, fmtPrice, fmtUsd, fmtUtc, fpToNumber, parseUsd, utcHm, utcDow } from "@/lib/format";
 import { byExpiry, horizonNote, horizonTitle } from "@/lib/horizon";
 import type { KSeries } from "@/lib/keeper";
+import { SITE } from "@/lib/site";
 import { effectiveLeverage, offeredLeverages, ticketFigures } from "@/lib/ticket";
 import { TxError, explainError, sendInstructions } from "@/lib/tx";
 import { useSender } from "@/lib/wallet/WalletProvider";
+import { FaucetPanel } from "@/components/faucet/FaucetPanel";
 import { Countdown, Row, Skeleton, ui } from "@/components/ui";
 import { Attestation } from "@/components/ui/Attestation";
 import { useToast } from "@/components/shell/Toasts";
@@ -137,12 +140,18 @@ export function TradeView({ initialMarket, initialSide }: { initialMarket: strin
             {keeperErr.message} The live price comes straight from Phoenix; quotes need the series list from the keeper.
           </div>
         ) : null}
+        {markIsStale(mark) ? (
+          <div className={`${ui.caution} ${s.keeperDown}`} role="alert" data-testid="mark-stale">
+            <strong>The on-chain mark is {mark?.ageSlots} slots old.</strong>
+            The program refuses sales on a mark older than {MARK_WINDOW_SLOTS} slots. The relayer posts every few seconds; sales resume with the next post.
+          </div>
+        ) : null}
         <section className={s.ticket} aria-labelledby="ticket-title">
           <header className={s.ticketHead}>
             <div className={s.ticketTitle}>
               <h1 id="ticket-title">
                 {symbol}
-                <span className={s.ticketName}>{MARKET_NAMES[symbol] ?? ""} · Phoenix perp mark</span>
+                <span className={s.ticketName}>{MARKET_NAMES[symbol] ?? ""} · {SITE.markSource}</span>
               </h1>
             </div>
             <div className={s.ticketMark}>
@@ -255,7 +264,7 @@ export function TradeView({ initialMarket, initialSide }: { initialMarket: strin
                     aria-describedby="margin-hint"
                     data-testid="margin-input"
                   />
-                  <span className={ui.fieldAffixEnd}>USDC</span>
+                  <span className={ui.fieldAffixEnd}>{SITE.usdc}</span>
                 </div>
                 <p className={s.hint} id="margin-hint" data-testid="min-margin-hint">
                   {quote.q ? (
@@ -284,6 +293,8 @@ export function TradeView({ initialMarket, initialSide }: { initialMarket: strin
             />
           </div>
         </section>
+
+        <FaucetPanel />
 
         <TryLive symbol={symbol} side={side} leverage={lev} />
       </div>

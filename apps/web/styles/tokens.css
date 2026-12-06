@@ -17,10 +17,10 @@
   /* code and wells */
   --ground-sunk: #080a0a;
 
-  /* ink ramp: --ink-2 and --ink-3 stay above 4.5:1 on every ground; --ink-4 is for rules and disabled marks only */
+  /* ink ramp: --ink-2 and --ink-3 stay above 4.5:1 on every ground, hover and selected rows included; --ink-4 is for rules and disabled marks only */
   --ink: #e8ecea;
   --ink-2: #a3aba7;
-  --ink-3: #78817d;
+  --ink-3: #7b8480;
   --ink-4: #454d49;
 
   /* rules: hairlines, never shadows */
