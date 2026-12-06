@@ -22,6 +22,7 @@ import {
   UNWICKED_PROGRAM_ID,
   TOKEN_2022_PROGRAM,
   type Vault,
+  trimTrailingZeros,
 } from "@unwicked/sdk";
 import { type RawAccount, type SolRpc, getAccounts, mintSupply, tokenAmount } from "./chain.ts";
 import { DEPLOYER } from "./constants.ts";
@@ -71,9 +72,8 @@ export interface OnchainState {
 
 /** Hash the way `solana-verify get-program-hash` does: sha256 of the program data with trailing zeros stripped. */
 export function trimmedHash(elf: Uint8Array): { hash: string; len: number } {
-  let end = elf.length;
-  while (end > 0 && elf[end - 1] === 0) end--;
-  return { hash: createHash("sha256").update(elf.subarray(0, end)).digest("hex"), len: end };
+  const trimmed = trimTrailingZeros(elf);
+  return { hash: createHash("sha256").update(trimmed).digest("hex"), len: trimmed.length };
 }
 
 /** Parse the BPF Loader Upgradeable program + program-data accounts. */

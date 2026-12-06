@@ -158,6 +158,25 @@ export function createAtaIdempotentIx(
   );
 }
 
+/** System Transfer: `from` pays `lamports` to `to`. */
+export function systemTransferIx(from: TransactionSigner, to: Address, lamports: bigint): Instruction {
+  const d = new Uint8Array(12);
+  const dv = new DataView(d.buffer);
+  dv.setUint32(0, 2, true);
+  dv.setBigUint64(4, lamports, true);
+  return ixOf(SYSTEM_PROGRAM, [signer(from, true), rw(to)], d);
+}
+
+/** SPL Token MintToChecked (instruction 14, classic Token program): the mint authority signs. */
+export function mintToCheckedIx(mint: Address, dest: Address, authority: TransactionSigner, amount: bigint, decimals: number): Instruction {
+  const d = new Uint8Array(10);
+  const dv = new DataView(d.buffer);
+  d[0] = 14;
+  dv.setBigUint64(1, amount, true);
+  d[9] = decimals;
+  return ixOf(TOKEN_PROGRAM, [rw(mint), rw(dest), signer(authority)], d);
+}
+
 /** Phoenix addresses the program reads (mark, trader index) plus the fixed ones. */
 export interface PhoenixAddresses {
   globalConfig: Address;

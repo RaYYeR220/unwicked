@@ -21,6 +21,8 @@ import {
   TOKEN_PROGRAM,
   UNWICKED_PROGRAM_ID,
   configPda,
+  mintToCheckedIx,
+  systemTransferIx,
   hedgerPda,
   ixOf,
   marketPda,
@@ -157,19 +159,13 @@ export function setComputeUnitPriceIx(microLamports: bigint): Instruction {
   return ixOf(address("ComputeBudget111111111111111111111111111111"), [], data);
 }
 
-/** System Transfer. */
-export function systemTransferIx(from: TransactionSigner, to: Address, lamports: bigint): Instruction {
-  const data = new Writer().u32(2).u64(lamports).done();
-  return ixOf(SYSTEM_PROGRAM, [sgn(from, true), rw(to)], data);
-}
-
 /** SPL Token TransferChecked (instruction 12). */
 export function transferCheckedIx(authority: TransactionSigner, source: Address, mint: Address, dest: Address, amount: bigint, decimals: number): Instruction {
   const data = new Writer().u8(12).u64(amount).u8(decimals).done();
   return ixOf(TOKEN_PROGRAM, [rw(source), ro(mint), rw(dest), sgn(authority, false)], data);
 }
 
-export { UNWICKED_PROGRAM_ID };
+export { UNWICKED_PROGRAM_ID, mintToCheckedIx, systemTransferIx };
 
 // ------------------------------------------------------------ test USDC (devnet)
 
@@ -183,12 +179,6 @@ export function createAccountIx(payer: TransactionSigner, account: TransactionSi
 export function initializeMint2Ix(mint: Address, decimals: number, mintAuthority: Address): Instruction {
   const data = new Writer().u8(20).u8(decimals).pubkey(mintAuthority).u8(0).done();
   return ixOf(TOKEN_PROGRAM, [rw(mint)], data);
-}
-
-/** SPL Token MintToChecked (instruction 14): the mint authority signs. */
-export function mintToCheckedIx(mint: Address, dest: Address, authority: TransactionSigner, amount: bigint, decimals: number): Instruction {
-  const data = new Writer().u8(14).u64(amount).u8(decimals).done();
-  return ixOf(TOKEN_PROGRAM, [rw(mint), rw(dest), sgn(authority, false)], data);
 }
 
 /** Size of an SPL Token mint account. */
