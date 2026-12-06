@@ -29,6 +29,7 @@ import { type EventsFile, earningsFromMetadata, type Earnings } from "./events.j
 import type { PhoenixRest } from "./collateral.js";
 import { KEEPER_CU, createSeriesIx, setRiskParamsIx } from "./ix.js";
 import { type OracleSource, decideRiskParams, realisedVolAnnualised, volSource } from "./oracle.js";
+import type { MarkRelay } from "./relay.js";
 import { type HedgeGate, collateralJob, hedgeJob, settleJob, sweepJob, syncHedgeJob } from "./ops-jobs.js";
 import type { ClockSkew, SettleTracker } from "./settlement.js";
 import { planSeries, type MarketState } from "./scheduler.js";
@@ -48,6 +49,8 @@ export interface JobContext {
   /** Phoenix REST reads (hedger margin, marks) for the collateral policy. */
   rest: PhoenixRest;
   hedgeGate: HedgeGate;
+  /** Devnet only: the mark relay (reads Phoenix on mainnet, posts to the MarkMirror). */
+  relay?: MarkRelay;
   /** Cluster-clock offset for the settlement bucket timing. */
   clock: ClockSkew;
   settle: SettleTracker;
@@ -438,16 +441,51 @@ export const refreshNavJob = (intervalMs: number): Job => ({
   },
 });
 
+// ------------------------------------------------------------------ relay (devnet)
+
+/**
+ * Post the Phoenix mainnet marks of every registered market into the devnet MarkMirror. Fixed rate: the mirror's
+ * marks age `mark_fresh_slots` (50 slots, about 20 s) after a post, so a slow pass must not stretch the cadence.
+ */
+export const relayJob = (intervalMs: number): Job => ({
+  name: "relay",
+  intervalMs,
+  fixedRate: true,
+  enabled: true,
+  async run(ctx) {
+    if (!ctx.relay) throw new Error("relay is not configured");
+    const snap = await ctx.state.refresh(30_000);
+    return ctx.relay.tick(snap.protocol.markets);
+  },
+});
+
+const HEDGING_OFF = "hedging is not available on devnet (the vault is not hedged there)";
+const off = (job: Job, disabledReason: string): Job => ({ ...job, enabled: false, disabledReason });
+
 export function buildJobs(cfg: KeeperConfig): Job[] {
+  const hedging = [
+    hedgeJob(cfg.intervals.hedgeMs),
+    syncHedgeJob(cfg.intervals.syncHedgeMs),
+    collateralJob(cfg.intervals.collateralMs),
+    sweepJob(cfg.intervals.sweepMs),
+  ];
+  if (cfg.network === "devnet") {
+    return [
+      relayJob(cfg.relay.intervalMs),
+      oracleJob(cfg.intervals.oracleMs),
+      schedulerJob(cfg.intervals.schedulerMs),
+      updateSeriesJob(cfg.intervals.updateSeriesMs),
+      refreshNavJob(cfg.intervals.refreshNavMs),
+      ...hedging.map((j) => off(j, HEDGING_OFF)),
+      settleJob(cfg.intervals.settleMs),
+    ];
+  }
   return [
     oracleJob(cfg.intervals.oracleMs),
     schedulerJob(cfg.intervals.schedulerMs),
     updateSeriesJob(cfg.intervals.updateSeriesMs),
     refreshNavJob(cfg.intervals.refreshNavMs),
-    hedgeJob(cfg.intervals.hedgeMs),
-    syncHedgeJob(cfg.intervals.syncHedgeMs),
-    collateralJob(cfg.intervals.collateralMs),
-    sweepJob(cfg.intervals.sweepMs),
+    ...hedging,
     settleJob(cfg.intervals.settleMs),
   ];
 }

@@ -2,12 +2,11 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { address } from "@solana/kit";
 
-export { UNWICKED_PROGRAM_ID, PHOENIX_PROD } from "@unwicked/sdk";
+export { UNWICKED_PROGRAM_ID, PHOENIX_PROD, USDC_MINT_MAINNET as USDC_MINT } from "@unwicked/sdk";
 
 export const DEPLOYER = address("4jT49J3RBwYCAQCCaLPDLZGW7xt21CiaY83giuvfuFgT");
 /** The vault's hedger PDA (seeds ["hedger"] under the program): Phoenix trader authority. */
 export const HEDGER_PDA = address("FifMA3hxCWRdKY1geJkWgEEN1EV54RQXQ9EDQ2JTPe6A");
-export const USDC_MINT = address("EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v");
 
 export const PHOENIX_API = "https://perp-api.phoenix.trade";
 export const DEFAULT_RPC = "https://api.mainnet-beta.solana.com";

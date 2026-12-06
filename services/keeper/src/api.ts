@@ -14,6 +14,8 @@ import {
 import { DEFAULT_WEB_ORIGIN, type KeeperConfig } from "./config.js";
 import type { JobStatus } from "./cranks.js";
 import { DemoError, type DemoService } from "./demo.js";
+import { FaucetError, type FaucetService } from "./faucet.js";
+import type { RelayStatus } from "./relay.js";
 import { ASSET_CLASS } from "./oracle.js";
 import { MAX_LIVE_TOTAL } from "./scheduler.js";
 import type { OracleStatus, Snapshot } from "./state.js";
@@ -27,6 +29,13 @@ export interface ApiDeps {
   oracle: Map<string, OracleStatus>;
   jobs(): JobStatus[];
   demo?: Pick<DemoService, "try" | "tryRefused">;
+  /** Devnet: which build this keeper serves ("mainnet" when absent). */
+  network?: "devnet" | "mainnet";
+  /** Devnet: the mark relay's status, shown by /health. */
+  relay?: () => RelayStatus | undefined;
+  /** Devnet: the test USDC faucet (absent = off; `faucetOff` says why). */
+  faucet?: Pick<FaucetService, "claim" | "info" | "stats">;
+  faucetOff?: string;
   /** Deployment facts the web app needs; the lookup table is read per request (the keeper may create it after start). */
   info?: {
     programId: string;
@@ -35,6 +44,11 @@ export interface ApiDeps {
     keeper: string;
     riskAuthority?: string;
     demo?: string;
+    /** Devnet: the MarkMirror PDA and the account that posts to it. */
+    markMirror?: string;
+    relayer?: string;
+    /** Devnet: the test USDC mint (what the web app shows as "test USDC"). */
+    usdcMint?: string;
   };
 }
 
@@ -43,7 +57,7 @@ const STATUS = ["open", "settling", "settled"] as const;
 const FP = 1e12;
 
 const jsonSafe = (_k: string, v: unknown) => (typeof v === "bigint" ? v.toString() : v instanceof Uint8Array ? undefined : v);
-function respond(c: Context, body: unknown, status: 200 | 400 | 404 | 429 | 500 | 503 = 200) {
+function respond(c: Context, body: unknown, status: 200 | 400 | 404 | 429 | 500 | 502 | 503 = 200) {
   return new Response(JSON.stringify(body, jsonSafe), { status, headers: { "content-type": "application/json" } });
 }
 
@@ -160,7 +174,16 @@ export function createApp(deps: ApiDeps): Hono {
 
   app.get("/health", (c) => {
     const s = deps.getSnapshot();
-    return respond(c, { ok: true, snapshotAgeMs: s ? Date.now() - s.at : null, jobs: deps.jobs() });
+    const relay = deps.relay?.();
+    return respond(c, {
+      ok: true,
+      network: deps.network ?? "mainnet",
+      snapshotAgeMs: s ? Date.now() - s.at : null,
+      jobs: deps.jobs(),
+      // devnet: per-market relay lag (mainnet slots the mirror trails Phoenix by) and the mirror's age in devnet slots
+      ...(deps.network === "devnet" ? { relay: relay ?? null } : {}),
+      ...(deps.network === "devnet" ? { faucet: deps.faucet ? deps.faucet.stats() : { enabled: false, reason: deps.faucetOff ?? "off" } } : {}),
+    });
   });
 
   app.get("/config", (c) => {
@@ -174,6 +197,15 @@ export function createApp(deps: ApiDeps): Hono {
       riskAuthority: i.riskAuthority ?? null,
       demo: i.demo ?? null,
       maxLiveSeries: MAX_LIVE_TOTAL,
+      network: deps.network ?? "mainnet",
+      ...(deps.network === "devnet"
+        ? {
+            markMirror: i.markMirror ?? null,
+            relayer: i.relayer ?? null,
+            testUsdcMint: i.usdcMint ?? null,
+            faucet: deps.faucet ? deps.faucet.info() : { enabled: false, disabledReason: deps.faucetOff ?? "off" },
+          }
+        : {}),
     });
   });
 
@@ -303,6 +335,27 @@ export function createApp(deps: ApiDeps): Hono {
     if (e instanceof DemoError) return respond(c, { error: e.code, message: e.message }, e.status);
     return respond(c, { error: "demo_failed", message: (e as Error).message }, 500);
   };
+
+  const faucetFail = (c: Context, e: unknown) => {
+    if (e instanceof FaucetError) return respond(c, { error: e.code, message: e.message, ...e.extra }, e.status);
+    return respond(c, { error: "FaucetFailed", message: "the faucet failed; try again shortly" }, 502);
+  };
+
+  // GET /faucet: what a claim gives and the caps; POST /faucet {wallet}: claim.
+  app.get("/faucet", (c) => respond(c, deps.faucet ? deps.faucet.info() : { enabled: false, disabledReason: deps.faucetOff ?? "off" }));
+
+  app.post("/faucet", async (c) => {
+    if (!deps.faucet) return respond(c, { error: "FaucetDisabled", message: deps.faucetOff ?? "the faucet is not enabled" }, 503);
+    const body = (await c.req.json().catch(() => null)) as { wallet?: unknown } | null;
+    if (!body || typeof body.wallet !== "string") return respond(c, { error: "BadRequest", message: "expected {wallet: string}" }, 400);
+    const ip = clientIp(c);
+    if (!ip) return respond(c, { error: "ClientIpUnknown", message: "cannot determine the client address; faucet refused" }, 400);
+    try {
+      return respond(c, await deps.faucet.claim({ wallet: body.wallet.trim(), ip }));
+    } catch (e) {
+      return faucetFail(c, e);
+    }
+  });
 
   app.post("/demo/try", async (c) => {
     if (!deps.demo) return respond(c, { error: "DemoDisabled", message: "demo is not enabled" }, 503);

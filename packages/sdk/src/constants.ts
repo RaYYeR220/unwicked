@@ -2,6 +2,8 @@ import { address } from "@solana/kit";
 
 export const UNWICKED_PROGRAM_ID = address("uWeaZE11ceKe4bGXEYf8iLDVEWLQsczn3U7mHA7LKyG");
 
+/** Circle's USDC on mainnet: the only collateral mint a mainnet Config may name. */
+export const USDC_MINT_MAINNET = address("EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v");
 export const TOKEN_PROGRAM = address("TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA");
 export const TOKEN_2022_PROGRAM = address("TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb");
 export const ASSOCIATED_TOKEN_PROGRAM = address("ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL");

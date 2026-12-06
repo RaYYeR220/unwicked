@@ -6,15 +6,18 @@ import type { Address, Instruction } from "@solana/kit";
 import {
   BUDGET_CU,
   MAX_STRIKE_SLOTS,
+  MARK_MIRROR_ADDRESS,
   MAX_TX_CU,
   type Protocol,
   errorNameFromCode,
   extractCustomErrorCode,
+  fetchMarkMirror,
   finalizeSettlementTx,
   hedgeIx,
   hedgerTokenAccounts,
   liveSeriesOf,
   marketSymbol,
+  mirrorEntryOf,
   moveCollateralTx,
   recordSampleTx,
   seriesIsEmpty,
@@ -297,11 +300,26 @@ async function refreshClock(ctx: JobContext): Promise<void> {
 async function afterFinalize(ctx: JobContext, marketAddr: Address): Promise<void> {
   const snap = await ctx.state.refresh(0);
   const opts = await sendOptions(ctx, snap.protocol, true);
+  if (ctx.cfg.network === "devnet") return; // the devnet vault is not hedged
   try {
     await hedgeMarket(ctx, marketAddr, opts);
   } catch (e) {
     ctx.log(`[settle] post-finalize hedge: ${(e as Error).message}`);
   }
+}
+
+/**
+ * The mark slot `record_sample` would see for a market now: Phoenix's on mainnet, the devnet slot the relay
+ * wrote the mirror entry at on devnet (0 when there is none).
+ */
+async function currentMarkSlot(ctx: JobContext, snap: Snapshot, assetIndex: number): Promise<bigint> {
+  if (ctx.cfg.network === "devnet") {
+    return mirrorEntryOf(await fetchMarkMirror(ctx.chain.rpc, MARK_MIRROR_ADDRESS), assetIndex)?.postedSlot ?? 0n;
+  }
+  const r = await ctx.chain.rpc
+    .getAccountInfo(snap.protocol.phoenix.perpAssetMap, { encoding: "base64", commitment: "confirmed", dataSlice: markSlotSlice(assetIndex) })
+    .send();
+  return r.value ? parseMarkSlot(Uint8Array.from(Buffer.from(r.value.data[0], "base64"))) : 0n;
 }
 
 export const settleJob = (intervalMs: number): Job => ({
@@ -350,10 +368,7 @@ export const settleJob = (intervalMs: number): Job => ({
       }
       try {
         if (plan.kind === "sample") {
-          const r = await ctx.chain.rpc
-            .getAccountInfo(snap.protocol.phoenix.perpAssetMap, { encoding: "base64", commitment: "confirmed", dataSlice: markSlotSlice(entry.market.assetIndex) })
-            .send();
-          const markSlot = r.value ? parseMarkSlot(Uint8Array.from(Buffer.from(r.value.data[0], "base64"))) : 0n;
+          const markSlot = await currentMarkSlot(ctx, snap, entry.market.assetIndex);
           const gate = markGate({
             markSlot, currentSlot: slot, markFreshSlots: snap.protocol.config.markFreshSlots,
             sampleCount: series.sampleCount, lastSampleMarkSlot: series.lastSampleMarkSlot,

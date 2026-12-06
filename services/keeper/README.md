@@ -25,6 +25,7 @@ but sends nothing (signatures are fake), which is the way to watch a new deploym
 
 | Variable | Default | Meaning |
 | - | - | - |
+| `NETWORK` | `mainnet` | `devnet` or `mainnet`: which build of the program this keeper serves (see Devnet mode). |
 | `KEEPER_RPC_URL` | mainnet public RPC | Use a paid endpoint: update_series alone is ~1.2 tx/s at 24 series. |
 | `KEEPER_WS_URL` | RPC URL with `ws` scheme | Logs subscription for the indexer. |
 | `KEEPER_KEYPAIR_PATH` | `~/.config/solana/unwicked/keeper.json` | Config `keeper`: pays fees, creates series, cranks, owns the lookup table. Required. |
@@ -51,6 +52,59 @@ but sends nothing (signatures are fake), which is the way to watch a new deploym
 | `DEMO_SLIPPAGE_BPS` | `100` | Slippage ceiling on the demo buy. |
 | `DRY_RUN` | off | `1`: no transaction is sent. |
 
+## Devnet mode
+
+`NETWORK=devnet` runs the same keeper against the devnet build of the program (test USDC, marks from the
+MarkMirror, no hedge). At start it **refuses to run** unless the chain agrees with the network and the launch
+record (`deployments/devnet.json`, or `DEPLOYMENTS_PATH`): the write RPC's genesis hash is devnet's (the URL
+never decides), the Phoenix read RPC is mainnet's, the deployed executable hash equals the recorded one, the
+Config names this keeper and the recorded test USDC mint, the MarkMirror is owned by the program and its relayer is this keeper
+and the recorded relayer, and the faucet key is the test mint's authority. A mainnet keeper checks the same
+against `deployments/mainnet.json` and mainnet USDC.
+
+| Variable | Default | Meaning |
+| - | - | - |
+| `DEVNET_RPC_URL` / `DEVNET_WS_URL` | `https://api.devnet.solana.com` | Where devnet transactions go. `KEEPER_RPC_URL` is ignored on devnet. |
+| `MAINNET_READ_RPC_URL` | `https://api.mainnet-beta.solana.com` | Read-only source of the Phoenix marks. Nothing is ever sent to it. A keyed endpoint is advisable: the public one answers 429. |
+| `DEPLOYMENTS_PATH` | `deployments/<network>.json` | Launch record for the startup cross-check. |
+| `RELAY_INTERVAL_MS` | `8000` | Relay cadence. |
+| `MAINNET_MARK_MAX_AGE_SLOTS` | `150` | A Phoenix mark older than this (mainnet slots) is not posted. |
+| `FAUCET_ENABLED` | on (devnet) | `0` turns the faucet off. Needs the faucet key. |
+| `FAUCET_KEYPAIR_PATH` | `~/.config/solana/unwicked/faucet.json` | The test USDC mint authority. If missing, `/faucet` answers 503. |
+| `FAUCET_USDC_AMOUNT` | `1000000000` | Base units per claim (1,000 test USDC). |
+| `FAUCET_SOL_LAMPORTS` / `FAUCET_SOL_BELOW_LAMPORTS` | `20000000` / `10000000` | Top-up (0.02 SOL) sent when the wallet holds less than 0.01 SOL. |
+| `FAUCET_PER_WALLET_PER_DAY` / `FAUCET_PER_IP_PER_DAY` / `FAUCET_GLOBAL_PER_DAY` | 1 / 3 / 200 | Rolling 24 h caps, persisted in SQLite. |
+| `FAUCET_MIN_KEEPER_LAMPORTS` | `200000000` | No claim is served while the keeper holds less SOL than this (it pays fees and the top-up). |
+
+Jobs on devnet: `relay` is added; `hedge`, `sync_hedge`, `move_collateral` and `sweep_collateral` are off
+(listed in `/health` with a reason); `oracle`, `scheduler`, `update_series`, `refresh_nav` and `settle` run
+unchanged (`settle` reads each sample's mark slot from the mirror entry's devnet posted slot, and never hedges).
+
+### Mark relay
+
+Every `RELAY_INTERVAL_MS` the `relay` job reads the Phoenix PerpAssetMap entries of the registered markets from
+mainnet (neighbouring entries merge into one `dataSlice` read, plus one `getSlot` for the clock; the map address
+comes from Phoenix's GlobalConfig once and is pinned) and posts every entry that advanced in one `post_marks`.
+Each entry is checked first because the program reverts the whole call when one is refused: it must still be the
+registered market (symbol, market account, tick size, lot decimals; a reassigned map slot is never posted), its
+mark at most 150 mainnet slots old, its source slot ahead of the mirror's, within 10% of the mirror's mark when
+that was posted in the last 150 devnet slots, and not already written in this devnet slot. A node whose read lags
+its own `getSlot`, or that goes backwards, posts nothing. A 429 backs the relay off (16 s, doubling to 5 min)
+without further calls. The transaction is simulated; if the program still refuses the batch, entries are tried one
+at a time and only the accepted ones are posted. `ParamStepTooLarge` on a same-slot retry means "already posted
+this devnet slot" and is not an error. An entry that is left out simply ages on devnet and sales for it halt.
+
+### Faucet
+
+`GET /faucet` returns the amounts and caps; `POST /faucet {"wallet": "<base58>"}` sends 1,000 test USDC to the
+wallet's token account (created if missing) and, when the wallet holds under 0.01 devnet SOL, 0.02 SOL, in one
+transaction (the keeper pays, the faucet key signs the mint). Success: `200 {wallet, usdc, sol, signature,
+explorer, nextClaimAt}` (`usdc` base units with 6 decimals, `sol` lamports). Errors are `{error, message}`:
+`400 BadRequest` (bad wallet), `400 ClientIpUnknown`, `429 RateLimited` (`limit`: `wallet` | `ip` | `global`,
+`retryAfterSecs`), `502 FaucetFailed`, `503 FaucetDisabled` / `FaucetEmpty`. The client address is resolved as
+for the demo signer. A claim is reserved before anything is sent (so parallel requests cannot pass a cap) and given
+back when nothing landed.
+
 ## Jobs
 
 Each job is its own loop, never overlaps itself, and a failure is logged and
@@ -60,7 +114,7 @@ counted (see `GET /health`), never fatal.
 | - | - | - |
 | `oracle` | 15 min | Per market: 30 days of hourly Phoenix candles, realised vol = stdev of log returns x sqrt(24*365), blended 50/50 with the Deribit ATM IV for BTC/ETH (`currency=BTC/ETH`) and SOL (`currency=USDC`, `SOL_USDC` instruments; expiry nearest 30 days, at least 7 out; strike nearest spot, call/put average). Skews from the class table, funding from the mean of the last 24 hourly Phoenix funding rows (floored at 0, capped at 500 ppm/h). Clamps sigma to the market bounds and every value to the program's +-25% step, then `set_risk_params`. Skips a market whose params are under an hour old and unchanged within 1%. Also skips (keeping the on-chain params, valid up to 3 h) when BTC/ETH/SOL has no Deribit IV this cycle, or when fewer than 500 hourly candles (~21 days) came back; it never degrades to realised-only for those three. Reasons are visible at `GET /oracle`. Keeps the stored `spread_bps` / `min_fee_bps`. |
 | `scheduler` | 60 s | Creates missing series (calendar below) within 4 live per market and 24 total; new series PDAs go into the lookup table straight away. Retires nothing. `create_series` asks for 70k compute units, a lookup-table create or extend (20 addresses) 25k each, `set_risk_params` 30k: each at least 1.3x the units measured in LiteSVM (`KEEPER_CU` in `src/ix.ts`). |
-| `update_series` | 10 s (fixed rate) | Every live series with an open position once per pass, so deposits and withdrawals find caches inside the 50-slot mark window. Empty series (no open quantity in any strike slot) are never updated: the program counts them as 0 without their cache, and the first buy into one shows up as a position on the next pass. Compute limit = 20k + 58k per used strike slot (cap 1.4M), cheap series share a tx (<= 4 ix, <= 1M CU), five tx in flight. Each tx is simulated first; a batch the program refuses is retried one series at a time and a series that still fails is skipped (no fee); a failed simulation request (RPC) is retried once, then counted as failed. |
+| `update_series` | 10 s (fixed rate) | Every live series with an open position once per pass, so deposits and withdrawals find caches inside the 50-slot mark window. Empty series (no open quantity in any strike slot) are never updated: the program counts them as 0 without their cache, and the first buy into one shows up as a position on the next pass. Compute limit = 30k + 58k per used strike slot (cap 1.4M), cheap series share a tx (<= 4 ix, <= 1M CU), five tx in flight. Each tx is simulated first; a batch the program refuses is retried one series at a time and a series that still fails is skipped (no fee); a failed simulation request (RPC) is retried once, then counted as failed. |
 | `refresh_nav` | 45 s (fixed rate) | Makes sure the lookup table holds every live series (extends it if not, then waits a slot), then v0 `refresh_nav`, with `update_series` in front for each series with positions whose cache would be past `cache_fresh_slots` when it lands (`planVaultRefresh`). On `CacheStale` or `VaultBusy` it runs an update pass at once and tries again. |
 | `hedge` | 20 s | Per market with an open hedge or a live series holding positions: simulates `hedge` (with `update_series` in front for the market's series with positions whose cache would be too old) and sends it only when the simulation succeeds (the gap is past the band). A gap inside the band (`HedgeBandNotExceeded`) is skipped quietly; any other simulation failure is counted and nothing is sent. A gate allows at most one send per market per 1.5 s (the program takes one order per market per slot). |
 | `sync_hedge` | 60 s | `sync_hedge` per market with a recorded hedge, so `refresh_nav` (which trusts `Market.hedge_base_lots`) sees the real Phoenix position after a liquidation. A market recorded flat is skipped (only `hedge` opens a position, and it records its own fill). |
@@ -100,8 +154,9 @@ signer. Stored in SQLite.
 
 JSON, CORS enabled. 64/128-bit integers are strings.
 
-- `GET /health` jobs, snapshot age
-- `GET /config` program id, cluster, lookup table address (null until the keeper has created or been given one), keeper / risk-authority / demo pubkeys, live-series cap (24)
+- `GET /health` network, jobs, snapshot age; on devnet also the relay (per market: Phoenix mark age, how many mainnet slots the mirror trails it, the mirror's age in devnet slots, last post, 429 counters) and the faucet counters
+- `GET /config` program id, cluster, network, lookup table address (null until the keeper has created or been given one), keeper / risk-authority / demo pubkeys, live-series cap (24); on devnet also the MarkMirror, relayer, test USDC mint and faucet info
+- `GET /faucet`, `POST /faucet {wallet}` devnet only, see Faucet
 - `GET /oracle` per market: last result (pushed/skipped/error), sigma source, skip reason, last successful push
 - `GET /markets`, `GET /series`, `GET /vault` (with the refusal scoreboard)
 - `GET /positions/:owner` net Bought minus Closed and Redeemed from indexed events; the Token-2022 balance on chain is the source of truth

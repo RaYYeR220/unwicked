@@ -35,6 +35,7 @@ import {
   configPda,
   decodeMarket,
   decodeSeries,
+  devnetPhoenixContext,
   errorNameFromCode,
   extractCustomErrorCode,
   fetchConfig,
@@ -91,6 +92,10 @@ export class Chain {
     this.rpc = createSolanaRpc(cfg.rpcUrl);
     this.rpcSubscriptions = createSolanaRpcSubscriptions(cfg.wsUrl);
     this.sendAndConfirm = sendAndConfirmTransactionFactory({ rpc: this.rpc, rpcSubscriptions: this.rpcSubscriptions });
+  }
+
+  get network(): "devnet" | "mainnet" {
+    return this.cfg.network === "devnet" ? "devnet" : "mainnet";
   }
 
   get phoenixKeys() {
@@ -169,22 +174,23 @@ export class Chain {
     return ctx;
   }
 
-  /** Config, vault, every registered market and the Phoenix context: what the SDK builders take. */
+  /**
+   * Config, vault, every registered market and the mark-source context: what the SDK builders take. On devnet
+   * the context is the MarkMirror twice (no Phoenix read); on mainnet it is Phoenix's.
+   */
   async loadProtocol(): Promise<Protocol> {
     const [configAddr] = await configPda();
     const [vaultAddr] = await vaultPda();
-    const [config, vault, phoenix] = await Promise.all([
-      fetchConfig(this.rpc, configAddr),
-      fetchVault(this.rpc, vaultAddr),
-      this.phoenixContext(),
-    ]);
+    const [config, vault] = await Promise.all([fetchConfig(this.rpc, configAddr), fetchVault(this.rpc, vaultAddr)]);
+    const devnet = this.network === "devnet";
+    const phoenix = devnet ? devnetPhoenixContext(config.usdcMint) : await this.phoenixContext();
     const addrs = registeredMarkets(config);
     const accs = addrs.length ? await fetchEncodedAccounts(this.rpc, addrs) : [];
     const markets = accs.map((a, i) => {
       if (!a.exists) throw new Error(`market account ${addrs[i]} missing`);
       return { address: addrs[i]!, market: decodeMarket(a.data) };
     });
-    return { config, vault, markets, phoenix };
+    return { config, vault, markets, phoenix, ...(devnet ? { network: "devnet" as const } : {}) };
   }
 
   async loadSeries(addresses: Address[]): Promise<{ address: Address; series: Series }[]> {

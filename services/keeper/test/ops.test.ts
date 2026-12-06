@@ -4,6 +4,7 @@ import { UNWICKED_PROGRAM_ID, type Protocol, type Series } from "@unwicked/sdk";
 import idl from "@unwicked/sdk/idl" with { type: "json" };
 import type { JobContext } from "../src/cranks.js";
 import { MemoryStore } from "../src/store.js";
+import { mirrorData } from "./mirror-fixture.js";
 import { HedgeGate, collateralJob, hedgeJob, hedgeMarket, isBandRefusal, needsHedge, settleJob, sweepJob, syncHedgeJob } from "../src/ops-jobs.js";
 import { ClockSkew, SettleTracker } from "../src/settlement.js";
 
@@ -79,6 +80,7 @@ function fake(init: { protocol: Protocol; series?: Series[]; markSlot?: bigint; 
     },
   };
   const ctx = {
+    cfg: { network: "mainnet" },
     chain,
     state: { refresh: async () => ({ at: Date.now(), protocol: state.protocol, series: state.series }), oracle: new Map() },
     lut: { ensure: async () => ({ table: addr(70), addresses: [], ready: false }) },
@@ -452,5 +454,63 @@ describe("background sample failures", () => {
     await settleJob(1_000).run(f.ctx);
     await f.ctx.settle.drain();
     expect(noted).toHaveLength(1);
+  });
+});
+
+describe("settle job on devnet", () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+  const setNow = (secsAfterExpiry: number) => vi.setSystemTime((E + secsAfterExpiry) * 1000);
+  const devnetCtx = (f: Fake, postedSlot: bigint) => {
+    (f.ctx as { cfg: unknown }).cfg = { network: "devnet" };
+    const row = { assetIndex: 0, symbol: "BTC", market: addr(1), ticks: 1_000n, source: 5n, posted: postedSlot };
+    (f.ctx.chain as any).rpc.getAccountInfo = () => ({
+      send: async () => ({ context: { slot: 1n }, value: { data: [Buffer.from(mirrorData([row], addr(12))).toString("base64"), "base64"] } }),
+    });
+  };
+
+  it("takes the sample's mark slot from the mirror entry's devnet posted slot", async () => {
+    setNow(20.6);
+    const s = seriesAt({ status: 1, sampleCount: 1, lastSampleBucket: 0n, lastSampleMarkSlot: 2_000n });
+    const f = fake({ protocol: protocol([SERIES]), series: [s] });
+    devnetCtx(f, 2_000n); // not newer than the last sample's
+    expect(await settleJob(1_000).run(f.ctx)).toMatch(/mark not-advanced/);
+    await f.ctx.settle.drain();
+    expect(f.send).not.toHaveBeenCalled();
+    devnetCtx(f, 2_005n); // the relay posted again
+    setNow(22.6);
+    await settleJob(1_000).run(f.ctx);
+    await f.ctx.settle.drain();
+    expect(f.sent.map((x) => x.name)).toEqual(["record_sample"]);
+  });
+
+  it("an asset with no mirror entry has mark slot 0: no sample is sent", async () => {
+    setNow(20.6);
+    const f = fake({ protocol: protocol([SERIES]), series: [seriesAt({ status: 1, sampleCount: 1, lastSampleBucket: 0n, lastSampleMarkSlot: 1_500n })] });
+    (f.ctx as { cfg: unknown }).cfg = { network: "devnet" };
+    (f.ctx.chain as any).rpc.getAccountInfo = () => ({
+      send: async () => ({ context: { slot: 1n }, value: { data: [Buffer.from(mirrorData([], addr(12))).toString("base64"), "base64"] } }),
+    });
+    await settleJob(1_000).run(f.ctx);
+    await f.ctx.settle.drain();
+    expect(f.send).not.toHaveBeenCalled();
+  });
+
+  it("finalizes and rebuilds the live sets but never hedges (the devnet vault is not hedged)", async () => {
+    setNow(302);
+    const f = fake({ protocol: protocol([SERIES]), series: [seriesAt({ status: 1, sampleCount: 15, lastSampleBucket: 14n, lastSampleMarkSlot: 1_900n })] });
+    (f.ctx as { cfg: unknown }).cfg = { network: "devnet" };
+    f.send.mockImplementation(async (ixs: any[]) => {
+      const name = nameOf(ixs.find((i) => i.programAddress === UNWICKED_PROGRAM_ID));
+      f.sent.push({ name, opts: undefined });
+      if (name === "finalize_settlement") {
+        f.state.protocol = protocol([], 7n); // a recorded hedge would make the mainnet path hedge here
+        f.state.series = [];
+      }
+      return { signature: `sig-${f.sent.length}`, ok: true };
+    });
+    await settleJob(1_000).run(f.ctx);
+    await f.ctx.settle.drain();
+    expect(f.sent.map((s) => s.name)).toEqual(["finalize_settlement"]);
   });
 });

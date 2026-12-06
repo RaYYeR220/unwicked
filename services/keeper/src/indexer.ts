@@ -151,6 +151,15 @@ function safeStringify(x: unknown): string {
   try { return JSON.stringify(x, (_k, v) => (typeof v === "bigint" ? v.toString() : v)) ?? String(x); } catch { return String(x); }
 }
 
+/**
+ * A successful transaction whose only program instruction is `post_marks` (the devnet relay, every 8 s): it
+ * emits nothing the indexer stores, so it is not worth a `getTransaction`.
+ */
+export function isRelayOnly(logs: readonly string[] | null | undefined): boolean {
+  const ixs = (logs ?? []).filter((l) => l.startsWith("Program log: Instruction: "));
+  return ixs.length === 1 && ixs[0] === "Program log: Instruction: PostMarks";
+}
+
 export interface IndexedTx {
   signature: string;
   slot: number;
@@ -215,6 +224,10 @@ export class Indexer {
   /** Fetch a transaction and store it. Idempotent. */
   async ingestSignature(signature: string, hint?: { slot: number; err: unknown; logs: string[] }): Promise<void> {
     if (this.seen.has(signature)) return;
+    if (hint && !hint.err && isRelayOnly(hint.logs)) {
+      this.seen.add(signature);
+      return;
+    }
     let tx: Awaited<ReturnType<ReturnType<IndexerRpc["getTransaction"]>["send"]>> = null;
     for (let i = 0; i < 4 && !tx; i++) {
       try {

@@ -1,0 +1,168 @@
+import { describe, expect, it, vi } from "vitest";
+import { type Address, getAddressDecoder } from "@solana/kit";
+import { AccountRole } from "@solana/kit";
+import { FAUCET_WINDOW_MS, FaucetError, FaucetService } from "../src/faucet.js";
+import type { FaucetConfig } from "../src/config.js";
+import { MemoryStore, SqliteStore, type Store } from "../src/store.js";
+
+const dec = getAddressDecoder();
+const addr = (n: number): Address => {
+  const b = new Uint8Array(32);
+  b[0] = n;
+  b[31] = 3;
+  return dec.decode(b);
+};
+const cfg = (over: Partial<FaucetConfig> = {}): FaucetConfig & { explorerCluster: string } => ({
+  enabled: true, keypairPath: "x", usdcAmount: 1_000_000_000n, solTopUpLamports: 20_000_000n, solBelowLamports: 10_000_000n,
+  perWalletPerDay: 1, perIpPerDay: 3, globalPerDay: 200, minKeeperLamports: 200_000_000n, explorerCluster: "devnet", ...over,
+});
+const payer = { address: addr(1) };
+const authority = { address: addr(2) };
+const MINT = addr(3);
+
+function setup(o: { config?: Partial<FaucetConfig>; store?: Store; walletSol?: bigint; keeperSol?: bigint; delayMs?: number } = {}) {
+  const store = o.store ?? new MemoryStore();
+  const t = { now: 1_000_000_000_000 };
+  const sent: { ixs: any[] }[] = [];
+  const chain = {
+    rpc: {
+      getBalance: (a: Address) => ({ send: async () => ({ value: a === payer.address ? (o.keeperSol ?? 5_000_000_000n) : (o.walletSol ?? 0n) }) }),
+    },
+    simulate: vi.fn(async () => ({ ok: true })),
+    send: vi.fn(async (ixs: any[]) => {
+      if (o.delayMs) await new Promise((r) => setTimeout(r, o.delayMs));
+      sent.push({ ixs });
+      return { signature: `sig${sent.length}`, ok: true };
+    }),
+  };
+  const logs: string[] = [];
+  const svc = new FaucetService(cfg(o.config), chain as never, store, payer as never, authority as never, MINT, () => t.now, (m) => logs.push(m));
+  return { svc, store, chain, sent, t, logs };
+}
+const w = (n: number) => addr(100 + n);
+
+describe("faucet claim", () => {
+  it("mints 1,000 test USDC (6 decimals) from the faucet key and tops up SOL for an empty wallet, in one transaction", async () => {
+    const f = setup();
+    const r = await f.svc.claim({ wallet: w(1), ip: "1.1.1.1" });
+    expect(r).toMatchObject({ wallet: w(1), usdc: "1000000000", sol: "20000000", signature: "sig1" });
+    expect(r.explorer).toBe("https://explorer.solana.com/tx/sig1?cluster=devnet");
+    expect(r.nextClaimAt).toBe(new Date(f.t.now + FAUCET_WINDOW_MS).toISOString());
+    expect(f.sent).toHaveLength(1);
+    const ixs = f.sent[0]!.ixs;
+    // compute limit, create ATA (keeper pays), MintToChecked (faucet signs), System transfer
+    expect(ixs).toHaveLength(4);
+    const mint = ixs[2];
+    expect([...mint.data.subarray(0, 1)]).toEqual([14]);
+    expect(new DataView(mint.data.buffer, mint.data.byteOffset).getBigUint64(1, true)).toBe(1_000_000_000n);
+    expect(mint.data[9]).toBe(6);
+    expect(mint.accounts[0].address).toBe(MINT);
+    expect(mint.accounts[2]).toMatchObject({ address: authority.address, role: AccountRole.READONLY_SIGNER });
+    expect(ixs[1].accounts[0]).toMatchObject({ address: payer.address, role: AccountRole.WRITABLE_SIGNER });
+    expect(ixs[3].accounts[1].address).toBe(w(1));
+  });
+
+  it("sends no SOL to a wallet that already holds 0.01 SOL or more", async () => {
+    const f = setup({ walletSol: 10_000_000n });
+    const r = await f.svc.claim({ wallet: w(1), ip: "1.1.1.1" });
+    expect(r.sol).toBe("0");
+    expect(f.sent[0]!.ixs).toHaveLength(3);
+  });
+
+  it("rejects a second claim from the same wallet for 24 h, then allows it", async () => {
+    const f = setup();
+    await f.svc.claim({ wallet: w(1), ip: "1.1.1.1" });
+    const e = await f.svc.claim({ wallet: w(1), ip: "2.2.2.2" }).catch((x) => x);
+    expect(e).toBeInstanceOf(FaucetError);
+    expect(e).toMatchObject({ status: 429, code: "RateLimited", extra: { limit: "wallet", retryAfterSecs: 86_400 } });
+    f.t.now += FAUCET_WINDOW_MS - 1_000;
+    await expect(f.svc.claim({ wallet: w(1), ip: "2.2.2.2" })).rejects.toMatchObject({ extra: { limit: "wallet", retryAfterSecs: 1 } });
+    f.t.now += 1_001;
+    await expect(f.svc.claim({ wallet: w(1), ip: "2.2.2.2" })).resolves.toMatchObject({ signature: "sig2" });
+  });
+
+  it("allows 3 claims per IP in 24 h and refuses the fourth", async () => {
+    const f = setup();
+    for (let i = 1; i <= 3; i++) await f.svc.claim({ wallet: w(i), ip: "9.9.9.9" });
+    await expect(f.svc.claim({ wallet: w(4), ip: "9.9.9.9" })).rejects.toMatchObject({ status: 429, extra: { limit: "ip" } });
+    await expect(f.svc.claim({ wallet: w(4), ip: "8.8.8.8" })).resolves.toBeDefined();
+  });
+
+  it("stops at 200 claims a day in total", async () => {
+    const f = setup({ config: { globalPerDay: 5, perIpPerDay: 100 } });
+    for (let i = 1; i <= 5; i++) await f.svc.claim({ wallet: w(i), ip: `1.1.1.${i}` });
+    await expect(f.svc.claim({ wallet: w(6), ip: "1.1.1.6" })).rejects.toMatchObject({ status: 429, extra: { limit: "global" } });
+    expect(f.svc.stats()).toMatchObject({ claims24h: 5, remainingToday: 0, served: 5, rejected: { global: 1 } });
+  });
+
+  it("holds the wallet cap under concurrent requests: exactly one of ten parallel claims is served", async () => {
+    const f = setup({ delayMs: 20 });
+    const res = await Promise.allSettled(Array.from({ length: 10 }, (_, i) => f.svc.claim({ wallet: w(1), ip: `5.5.5.${i}` })));
+    expect(res.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+    expect(res.filter((r) => r.status === "rejected" && (r.reason as FaucetError).code === "RateLimited")).toHaveLength(9);
+    expect(f.sent).toHaveLength(1);
+  });
+
+  it("holds the IP and global caps under concurrent requests", async () => {
+    const a = setup({ delayMs: 20 });
+    const byIp = await Promise.allSettled(Array.from({ length: 12 }, (_, i) => a.svc.claim({ wallet: w(i), ip: "7.7.7.7" })));
+    expect(byIp.filter((r) => r.status === "fulfilled")).toHaveLength(3);
+    const b = setup({ delayMs: 20, config: { globalPerDay: 4, perIpPerDay: 100 } });
+    const global = await Promise.allSettled(Array.from({ length: 12 }, (_, i) => b.svc.claim({ wallet: w(i), ip: `6.6.6.${i}` })));
+    expect(global.filter((r) => r.status === "fulfilled")).toHaveLength(4);
+    expect(b.sent).toHaveLength(4);
+  });
+
+  it("holds the caps on the SQLite store too (same wallet, 10 parallel claims)", async () => {
+    const store = new SqliteStore(":memory:");
+    const f = setup({ store, delayMs: 10 });
+    const res = await Promise.allSettled(Array.from({ length: 10 }, (_, i) => f.svc.claim({ wallet: w(1), ip: `5.5.5.${i}` })));
+    expect(res.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+    expect(store.faucetCounts(f.t.now, FAUCET_WINDOW_MS)).toMatchObject({ last24h: 1, confirmed24h: 1 });
+    store.close();
+  });
+
+  it("gives the claim back when the transaction fails, so the wallet can retry", async () => {
+    const f = setup();
+    f.chain.send.mockRejectedValueOnce(new Error("blockhash not found"));
+    await expect(f.svc.claim({ wallet: w(1), ip: "1.1.1.1" })).rejects.toMatchObject({ status: 502, code: "FaucetFailed" });
+    expect(f.svc.stats().claims24h).toBe(0);
+    await expect(f.svc.claim({ wallet: w(1), ip: "1.1.1.1" })).resolves.toBeDefined();
+  });
+
+  it("gives the claim back when the simulation fails, and does not leak the detail to the caller", async () => {
+    const f = setup();
+    f.chain.simulate.mockResolvedValueOnce({ ok: false, errorName: "SomethingInternal" } as never);
+    const e = await f.svc.claim({ wallet: w(1), ip: "1.1.1.1" }).catch((x) => x);
+    expect(e).toMatchObject({ status: 502, code: "FaucetFailed" });
+    expect(JSON.stringify(e.extra) + e.message).not.toMatch(/SomethingInternal/);
+    expect(f.logs.join()).toMatch(/SomethingInternal/);
+    expect(f.chain.send).not.toHaveBeenCalled();
+    expect(f.svc.stats().claims24h).toBe(0);
+  });
+
+  it("refuses while the keeper is low on SOL for fees (503), without using a claim", async () => {
+    const f = setup({ keeperSol: 100_000_000n });
+    await expect(f.svc.claim({ wallet: w(1), ip: "1.1.1.1" })).rejects.toMatchObject({ status: 503, code: "FaucetEmpty" });
+    expect(f.svc.stats().claims24h).toBe(0);
+    expect(f.chain.send).not.toHaveBeenCalled();
+  });
+
+  it("rejects a malformed wallet, and the keeper / faucet / mint addresses, before taking a claim", async () => {
+    const f = setup();
+    for (const bad of ["", "not an address", "0xabc", addr(1), addr(2), MINT]) {
+      await expect(f.svc.claim({ wallet: bad, ip: "1.1.1.1" })).rejects.toMatchObject({ status: 400, code: "BadRequest" });
+    }
+    expect(f.svc.stats()).toMatchObject({ claims24h: 0, rejected: { invalid: 6 } });
+  });
+
+  it("info and stats report the caps and counters", async () => {
+    const f = setup();
+    await f.svc.claim({ wallet: w(1), ip: "1.1.1.1" });
+    expect(f.svc.info()).toMatchObject({
+      enabled: true, testUsdcMint: MINT, usdcPerClaim: "1000000000", solTopUpLamports: "20000000", solBelowLamports: "10000000",
+      caps: { perWalletPerDay: 1, perIpPerDay: 3, globalPerDay: 200 }, claims24h: 1, remainingToday: 199,
+    });
+    expect(f.svc.stats()).toMatchObject({ confirmed24h: 1, allTime: 1, served: 1 });
+  });
+});

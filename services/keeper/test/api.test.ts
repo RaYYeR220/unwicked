@@ -61,7 +61,7 @@ describe("api", () => {
       info: { programId: "Prog", cluster: "devnet", lookupTable: () => table, keeper: "K", riskAuthority: "R" },
     });
     expect((await get(a, "/config")).body).toEqual({
-      programId: "Prog", cluster: "devnet", lookupTable: null, keeper: "K", riskAuthority: "R", demo: null, maxLiveSeries: 24,
+      programId: "Prog", cluster: "devnet", lookupTable: null, keeper: "K", riskAuthority: "R", demo: null, maxLiveSeries: 24, network: "mainnet",
     });
     table = "ALT1"; // the keeper creates the table after start
     expect((await get(a, "/config")).body).toMatchObject({ lookupTable: "ALT1" });

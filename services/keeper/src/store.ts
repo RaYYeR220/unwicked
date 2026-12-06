@@ -63,6 +63,26 @@ export interface PositionRow {
   qty: string;
 }
 
+export interface FaucetLimits {
+  perWallet: number;
+  perIp: number;
+  global: number;
+  /** Window length in ms (24 h). */
+  windowMs: number;
+}
+
+export type FaucetReservation =
+  | { ok: true; id: number }
+  | { ok: false; limit: "wallet" | "ip" | "global"; retryAfterSecs: number };
+
+export interface FaucetCounts {
+  /** Claims in the last 24 h, pending ones included. */
+  last24h: number;
+  /** Of those, claims the chain confirmed. */
+  confirmed24h: number;
+  allTime: number;
+}
+
 export interface Store {
   addEvent(e: NewEvent): boolean;
   addRefusal(r: NewRefusal): boolean;
@@ -75,7 +95,32 @@ export interface Store {
   demoReserve(day: string, ip: string, perIp: number, global: number): boolean;
   /** Give a reserved slot back (the request failed before spending anything). */
   demoRelease(day: string, ip: string): void;
+  /**
+   * Atomically take one faucet claim for (wallet, ip) at `now` (ms) under rolling-window caps. A taken claim
+   * counts until `faucetRelease` (nothing was sent) removes it.
+   */
+  faucetReserve(now: number, wallet: string, ip: string, limits: FaucetLimits): FaucetReservation;
+  faucetRelease(id: number): void;
+  faucetConfirm(id: number, signature: string): void;
+  faucetCounts(now: number, windowMs: number): FaucetCounts;
   close(): void;
+}
+
+/** First cap that is reached, over `rows` inside the window, with when it frees up. */
+function faucetVerdict(now: number, rows: { ts: number; wallet: string; ip: string }[], wallet: string, ip: string, l: FaucetLimits):
+  { limit: "wallet" | "ip" | "global"; retryAfterSecs: number } | undefined {
+  const live = rows.filter((r) => r.ts > now - l.windowMs).sort((a, b) => a.ts - b.ts);
+  const check = (limit: "wallet" | "ip" | "global", mine: typeof live, cap: number) => {
+    if (mine.length < cap) return undefined;
+    // the claim that frees a place is the (len - cap + 1)-th oldest
+    const frees = mine[mine.length - cap]!.ts + l.windowMs;
+    return { limit, retryAfterSecs: Math.max(1, Math.ceil((frees - now) / 1000)) };
+  };
+  return (
+    check("wallet", live.filter((r) => r.wallet === wallet), l.perWallet) ??
+    check("ip", live.filter((r) => r.ip === ip), l.perIp) ??
+    check("global", live, l.global)
+  );
 }
 
 // ------------------------------------------------------------------ memory
@@ -85,6 +130,7 @@ export class MemoryStore implements Store {
   private refusals: (ActivityRow & { errorName: string })[] = [];
   private kv = new Map<string, string>();
   private demo = new Map<string, number>();
+  private faucet: { id: number; ts: number; wallet: string; ip: string; signature?: string }[] = [];
   private seq = 0;
 
   addEvent(e: NewEvent): boolean {
@@ -144,6 +190,24 @@ export class MemoryStore implements Store {
   demoRelease(day: string, ip: string): void {
     for (const k of [`${day}|*`, `${day}|${ip}`]) this.demo.set(k, Math.max(0, (this.demo.get(k) ?? 0) - 1));
   }
+  faucetReserve(now: number, wallet: string, ip: string, l: FaucetLimits): FaucetReservation {
+    const v = faucetVerdict(now, this.faucet, wallet, ip, l);
+    if (v) return { ok: false, ...v };
+    const id = ++this.seq;
+    this.faucet.push({ id, ts: now, wallet, ip });
+    return { ok: true, id };
+  }
+  faucetRelease(id: number): void {
+    this.faucet = this.faucet.filter((r) => r.id !== id);
+  }
+  faucetConfirm(id: number, signature: string): void {
+    const r = this.faucet.find((x) => x.id === id);
+    if (r) r.signature = signature;
+  }
+  faucetCounts(now: number, windowMs: number): FaucetCounts {
+    const win = this.faucet.filter((r) => r.ts > now - windowMs);
+    return { last24h: win.length, confirmed24h: win.filter((r) => r.signature).length, allTime: this.faucet.length };
+  }
   close() {}
 }
 
@@ -166,6 +230,16 @@ CREATE TABLE IF NOT EXISTS refusals (
 CREATE INDEX IF NOT EXISTS refusals_slot ON refusals(slot);
 CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS demo_usage (day TEXT NOT NULL, ip TEXT NOT NULL, n INTEGER NOT NULL, PRIMARY KEY(day, ip));
+CREATE TABLE IF NOT EXISTS faucet_claims (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER NOT NULL, wallet TEXT NOT NULL, ip TEXT NOT NULL, signature TEXT
+);
+CREATE INDEX IF NOT EXISTS faucet_ts ON faucet_claims(ts);
+CREATE TABLE IF NOT EXISTS faucet_claims (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER NOT NULL, wallet TEXT NOT NULL, ip TEXT NOT NULL, signature TEXT
+);
+CREATE INDEX IF NOT EXISTS faucet_ts ON faucet_claims(ts);
+CREATE INDEX IF NOT EXISTS faucet_wallet ON faucet_claims(wallet, ts);
+CREATE INDEX IF NOT EXISTS faucet_ip ON faucet_claims(ip, ts);
 `;
 
 type Row = Record<string, unknown>;
@@ -284,6 +358,40 @@ export class SqliteStore implements Store {
     const dec = this.db.prepare("UPDATE demo_usage SET n = MAX(0, n - 1) WHERE day = ? AND ip = ?");
     dec.run(day, "*");
     dec.run(day, ip);
+  }
+
+  faucetReserve(now: number, wallet: string, ip: string, l: FaucetLimits): FaucetReservation {
+    // BEGIN IMMEDIATE takes the write lock before the counts are read: two claims cannot both pass a cap
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      const rows = (this.db.prepare("SELECT ts, wallet, ip FROM faucet_claims WHERE ts > ?").all(now - l.windowMs) as Row[]).map((r) => ({
+        ts: Number(r.ts), wallet: String(r.wallet), ip: String(r.ip),
+      }));
+      const v = faucetVerdict(now, rows, wallet, ip, l);
+      if (v) {
+        this.db.exec("ROLLBACK");
+        return { ok: false, ...v };
+      }
+      const res = this.db.prepare("INSERT INTO faucet_claims(ts, wallet, ip) VALUES (?,?,?)").run(now, wallet, ip);
+      this.db.exec("COMMIT");
+      return { ok: true, id: Number(res.lastInsertRowid) };
+    } catch (e) {
+      this.db.exec("ROLLBACK");
+      throw e;
+    }
+  }
+  faucetRelease(id: number): void {
+    this.db.prepare("DELETE FROM faucet_claims WHERE id = ?").run(id);
+  }
+  faucetConfirm(id: number, signature: string): void {
+    this.db.prepare("UPDATE faucet_claims SET signature = ? WHERE id = ?").run(signature, id);
+  }
+  faucetCounts(now: number, windowMs: number): FaucetCounts {
+    const r = this.db
+      .prepare("SELECT COUNT(*) AS n, COALESCE(SUM(signature IS NOT NULL), 0) AS c FROM faucet_claims WHERE ts > ?")
+      .get(now - windowMs) as Row;
+    const all = this.db.prepare("SELECT COUNT(*) AS n FROM faucet_claims").get() as Row;
+    return { last24h: Number(r.n), confirmed24h: Number(r.c), allTime: Number(all.n) };
   }
 
   close() {

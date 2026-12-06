@@ -1,6 +1,7 @@
 /** Keeper entry point: wires config, chain, jobs, indexer, API and the demo signer. */
 import { existsSync } from "node:fs";
 import { serve } from "@hono/node-server";
+import { type Address, createSolanaRpc } from "@solana/kit";
 import { createApp } from "./api.js";
 import { LookupTableManager } from "./alt.js";
 import { Chain } from "./chain.js";
@@ -8,6 +9,9 @@ import { loadConfig, loadSigner } from "./config.js";
 import { PhoenixRest } from "./collateral.js";
 import { type Job, JobRunner, buildJobs } from "./cranks.js";
 import { DemoLimiter, DemoService } from "./demo.js";
+import { FaucetService } from "./faucet.js";
+import { MarkRelay } from "./relay.js";
+import { readDeploymentRecord, verifyStartup } from "./startup.js";
 import { UNWICKED_PROGRAM_ID } from "@unwicked/sdk";
 import { loadEvents } from "./events.js";
 import { Indexer } from "./indexer.js";
@@ -29,12 +33,27 @@ async function main() {
   const demoSigner = cfg.demo.enabled && existsSync(cfg.demoKeypairPath) ? await loadSigner(cfg.demoKeypairPath) : undefined;
   log(`keeper ${keeper.address}${riskAuthority ? ` risk-authority ${riskAuthority.address}` : " (no risk-authority key: oracle off)"}${demoSigner ? ` demo ${demoSigner.address}` : " (demo off)"}`);
 
-  const store = new SqliteStore(cfg.sqlitePath);
+  const devnet = cfg.network === "devnet";
+  const record = readDeploymentRecord(cfg.deploymentsPath);
+  let faucetSigner = undefined as Awaited<ReturnType<typeof loadSigner>> | undefined;
+  let faucetOff: string | undefined;
+  if (!cfg.faucet.enabled) faucetOff = devnet ? "FAUCET_ENABLED=0" : "the faucet exists on devnet only";
+  else if (cfg.dryRun) faucetOff = "DRY_RUN=1";
+  else if (!existsSync(cfg.faucet.keypairPath)) faucetOff = `no faucet keypair at ${cfg.faucet.keypairPath} (set FAUCET_KEYPAIR_PATH)`;
+  else faucetSigner = await loadSigner(cfg.faucet.keypairPath);
+
   const chain = new Chain(cfg);
+  const mainnetRpc = devnet ? createSolanaRpc(cfg.mainnetReadRpcUrl) : undefined;
+  // refuse to start when the cluster, program build, Config, MarkMirror or keys contradict NETWORK or the launch record
+  await verifyStartup({ network: cfg.network, rpc: chain.rpc, mainnetRpc, record, keeper: keeper.address, faucetSigner: faucetSigner?.address });
+  log(`network ${cfg.network}: cluster, program build and Config match ${cfg.deploymentsPath}`);
+
+  const store = new SqliteStore(cfg.sqlitePath);
   const state = new KeeperState(chain);
   const events = loadEvents(cfg.eventsPath);
   const oracle = new OracleSource(cfg.phoenixApiBase, cfg.deribitApiBase, new PacedHttp(cfg.httpPaceMs));
-  const lut = new LookupTableManager(chain, store, keeper, cfg.lookupTable, log);
+  const lut = new LookupTableManager(chain, store, keeper, cfg.lookupTable ?? (devnet ? record.lookupTable ?? undefined : undefined), log);
+  const relay = devnet && mainnetRpc ? new MarkRelay({ devnet: chain, mainnetRpc, keeper, maxAgeSlots: cfg.relay.maxAgeSlots, log }) : undefined;
 
   const jobs: Job[] = buildJobs(cfg).map((j) =>
     j.name === "oracle" && !riskAuthority ? { ...j, enabled: false, disabledReason: "no risk-authority keypair" } : j,
@@ -42,7 +61,7 @@ async function main() {
   const rest = new PhoenixRest(cfg.phoenixApiBase, new PacedHttp(250));
   const runner = new JobRunner(jobs, {
     cfg, chain, state, store, keeper, riskAuthority: riskAuthority ?? keeper, lut, oracle, events, rest,
-    hedgeGate: new HedgeGate(), clock: new ClockSkew(), settle: new SettleTracker(), log,
+    relay, hedgeGate: new HedgeGate(), clock: new ClockSkew(), settle: new SettleTracker(), log,
     noteFailure: (job, msg) => runner.noteFailure(job, msg),
   });
 
@@ -53,8 +72,19 @@ async function main() {
   const demoSource = new OracleSource(cfg.phoenixApiBase, cfg.deribitApiBase, new PacedHttp(0));
   const demo = demoSigner ? new DemoService(cfg, chain, state, store, demoSource, demoSigner, limiter) : undefined;
 
+  const faucet = faucetSigner && record.testUsdcMint
+    ? new FaucetService({ ...cfg.faucet, explorerCluster: cfg.explorerCluster }, chain, store, keeper, faucetSigner, record.testUsdcMint as Address, undefined, log)
+    : undefined;
+  if (devnet && !faucet && !faucetOff) faucetOff = "launch record has no testUsdcMint";
+  if (devnet) log(faucet ? "faucet on" : `faucet off: ${faucetOff}`);
+
   const app = createApp({ cfg, store, getSnapshot: () => state.snapshot, oracle: state.oracle, jobs: () => runner.status(), demo,
-    info: { programId: UNWICKED_PROGRAM_ID, cluster: cfg.explorerCluster || "mainnet-beta", lookupTable: () => lut.address, keeper: keeper.address, riskAuthority: riskAuthority?.address, demo: demoSigner?.address },
+    network: cfg.network, relay: relay ? () => relay.status : undefined, faucet, faucetOff,
+    info: {
+      programId: UNWICKED_PROGRAM_ID, cluster: cfg.explorerCluster || "mainnet-beta", lookupTable: () => lut.address, keeper: keeper.address,
+      riskAuthority: riskAuthority?.address, demo: demoSigner?.address,
+      ...(devnet ? { markMirror: record.markMirror ?? undefined, relayer: record.relayer ?? undefined, usdcMint: record.testUsdcMint ?? undefined } : {}),
+    },
   });
   const server = serve({ fetch: app.fetch, port: cfg.port }, (i) => log(`api listening on :${i.port}`));
 
