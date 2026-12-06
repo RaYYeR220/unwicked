@@ -18,6 +18,8 @@ test("mainnet_build_renders_the_mainnet_wording", async ({ page }) => {
   await expect(limits.getByRole("listitem")).toHaveCount(8);
   await expect(limits).toContainText("and are only as good as its NAV and its hedge.");
   await expect(limits).toContainText("An exit can wait. A close or a redeem can pause until hedge collateral comes back to the vault.");
+  await expect(limits).not.toContainText("relays the marks");
+  await expect(page.getByTestId("marks-note")).toHaveText("Prices are Phoenix marks.");
 
   const commands = page.getByTestId("verify-commands");
   await expect(commands).toContainText("$ solana-verify get-program-hash -u mainnet-beta ");

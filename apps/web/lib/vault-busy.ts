@@ -4,9 +4,11 @@
  * `CacheStale`; either way wait a few seconds, read again and try once more.
  */
 import { errorNameFromCode, extractCustomErrorCode, isVaultBusy } from "@unwicked/sdk";
+import { PRICES_REFRESHING_TEXT } from "./keeper";
 
 export const VAULT_BUSY_TITLE = "Refreshing prices";
-export const VAULT_BUSY_TEXT = "Refreshing prices \u2014 try again in a few seconds";
+/** The same words the demo shows when the keeper answers `PricesRefreshing`. */
+export const VAULT_BUSY_TEXT = PRICES_REFRESHING_TEXT;
 /** About 15 slots: the keeper updates every series every 10 s. */
 export const VAULT_BUSY_RETRY_MS = 6_000;
 

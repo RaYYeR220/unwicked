@@ -41,7 +41,7 @@ async function framesIn(page: Page, ms: number) {
 }
 
 /** lib/site.ts loaded by plain Node under a given NEXT_PUBLIC_NETWORK, as a build with that variable would see it. */
-function siteUnder(t: TestInfo, network: string): { proofLine: string; networkLabel: string; vaultIntro: string; exposureNote: string } {
+function siteUnder(t: TestInfo, network: string): { proofLine: string; networkLabel: string; vaultIntro: string; exposureNote: string; relayLimit: [string, string] | null } {
   const out = execFileSync(
     process.execPath,
     ["--input-type=module", "-e", "const { SITE } = await import(process.argv[1]); process.stdout.write(JSON.stringify(SITE));", pathToFileURL(web(t, "lib/site.ts")).href],
@@ -204,9 +204,14 @@ test("landing_network_words_come_from_site_ts", async ({ page }, testInfo) => {
   await expect(page.getByTestId("ticket-currency")).toHaveText("test USDC");
   await expect(page.getByTestId("vault-risk")).toContainText("It can lose. A price gap, a wrong mark");
   const limits = page.getByTestId("limits");
-  await expect(limits.getByRole("listitem")).toHaveCount(7);
+  await expect(limits.getByRole("listitem")).toHaveCount(8);
   await expect(limits).toContainText("and are only as good as its NAV.");
   await expect(limits).not.toContainText("An exit can wait.");
+  // devnet's own trust: the relayed marks and the unhedged vault are named among the limits, and where prices come from
+  expect(devnet.relayLimit).toEqual(["On devnet our keeper relays the marks", "(bounded on-chain) and the vault is not hedged."]);
+  expect(mainnet.relayLimit).toBeNull();
+  await expect(limits).toContainText("On devnet our keeper relays the marks (bounded on-chain) and the vault is not hedged.");
+  await expect(page.getByTestId("marks-note")).toHaveText("Prices are Phoenix marks, relayed to devnet by our keeper.");
   const commands = page.getByTestId("verify-commands");
   await expect(commands).toContainText("$ solana-verify get-program-hash -u devnet ");
   await expect(commands).toContainText("$ pnpm verify:onchain --cluster devnet");

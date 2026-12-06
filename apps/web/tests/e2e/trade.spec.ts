@@ -135,6 +135,46 @@ test("try_it_live_shows_signature_and_refusal", async ({ page }) => {
   await expect(ref.getByRole("link").first()).toHaveAttribute("href", /\/tx\//);
 });
 
+test("try_it_live_states_the_keepers_demo_margin", async ({ page }) => {
+  // the amount is the keeper's (GET /config demoTrade), never a number baked into the page
+  await page.goto("/trade?market=ETH");
+  const lede = page.getByTestId("try-live-lede");
+  await expect(lede).toContainText("with $15 of margin");
+  await page.getByTestId("try-live-button").click();
+  const res = page.getByTestId("demo-result");
+  await expect(res).toContainText("with $15 of margin");
+  // $15 opens its own floor at any leverage from 2x: no "joined an existing floor" note
+  await expect(res).not.toContainText("existing floor");
+
+  await page.route("**/fixture/config", async (route) => {
+    const c = (await (await route.fetch()).json()) as Record<string, unknown>;
+    await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ...c, demoTrade: { marginUsdc: "20000000", perIpPerDay: 3, globalPerDay: 40 } }) });
+  });
+  await page.reload();
+  await expect(page.getByTestId("try-live-lede")).toContainText("with $20 of margin");
+  expect(await page.getByTestId("try-live").innerText()).not.toMatch(/\$2 /);
+});
+
+test("try_it_live_says_prices_are_refreshing_and_names_other_refusals", async ({ page, consoleErrors }) => {
+  const answers = [
+    { status: 503, body: { error: "PricesRefreshing", message: "prices are refreshing; try again in a few seconds" } },
+    { status: 503, body: { error: "DemoWalletEmpty", message: "the demo wallet is empty right now" } },
+  ];
+  await page.route("**/fixture/demo/try", async (route) => {
+    const a = answers.shift()!;
+    await route.fulfill({ status: a.status, contentType: "application/json", body: JSON.stringify(a.body) });
+  });
+  await page.goto("/trade?market=BTC");
+  await page.getByTestId("try-live-button").click();
+  const alert = page.getByTestId("try-live").getByRole("alert");
+  await expect(alert).toHaveText("Refreshing prices — try again in a few seconds");
+  await expect(alert).not.toContainText("simulation");
+  await page.getByTestId("try-live-button").click();
+  await expect(alert).toHaveText("The demo wallet is out of funds right now. Try again in a few minutes, or connect a wallet to trade.");
+  // the two refusals are the only console errors (the browser logs a failed resource per non-2xx answer)
+  expect(consoleErrors.splice(0)).toEqual(Array(2).fill("Failed to load resource: the server responded with a status of 503 (Service Unavailable)"));
+});
+
 test("fixture_build_offers_only_the_preview_wallet", async ({ page }) => {
   // a real-looking wallet announces itself through the Wallet Standard before the app loads
   await page.addInitScript(() => {

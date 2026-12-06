@@ -222,6 +222,9 @@ function refusalCounts() {
   return REFUSALS.map((r) => ({ errorName: r.name, count: r.n })).sort((a, b) => b.count - a.count);
 }
 
+/** What one demo trade spends and its caps, as the keeper serves them in GET /config. */
+const DEMO_TRADE = { marginUsdc: "15000000", perIpPerDay: 3, globalPerDay: 40 } as const;
+
 async function demoTry(w: World, now: number, body: { market?: unknown; side?: unknown; leverage?: unknown } | null): Promise<FixtureResponse> {
   if (!body || typeof body.market !== "string" || (body.side !== "long" && body.side !== "short") || typeof body.leverage !== "number") {
     return err(400, "BadRequest", "expected {market: string, side: 'long'|'short', leverage: number}");
@@ -236,12 +239,13 @@ async function demoTry(w: World, now: number, body: { market?: unknown; side?: u
   if (!s) return err(503, "NoOpenSeries", `no open series on ${symbol} right now`);
   const side = body.side === "long" ? Side.Long : Side.Short;
   const lev = Math.min(body.leverage, maxLeverage(s.series.kind, m.market.maxLev));
-  const q = quoteBuy({ config: w.config, market: m.market, series: s.series, mark: fp(markAt(symbol, now)), now: BigInt(now), side, leverage: lev, marginUsdc: 2_000_000n, strict: false });
+  const q = quoteBuy({ config: w.config, market: m.market, series: s.series, mark: fp(markAt(symbol, now)), now: BigInt(now), side, leverage: lev, marginUsdc: BigInt(DEMO_TRADE.marginUsdc), strict: false });
   const sig = fakeSignature(`demo:${now}:${symbol}:${body.side}`);
   return ok({
     signatures: [sig], explorer: [`https://explorer.solana.com/tx/${sig}${IS_DEVNET ? "?cluster=devnet" : ""}`], market: symbol, side: body.side, series: s.address,
-    strikeIdx: q.strikeIdx, floorPrice: q.floorPrice.toString(), qty: q.qty.toString(), costUsdc: q.costUsdc.toString(), marginUsdc: "2000000",
-    usedExistingSlot: q.opensNewSlot ? true : undefined,
+    strikeIdx: q.strikeIdx, floorPrice: q.floorPrice.toString(), qty: q.qty.toString(), costUsdc: q.costUsdc.toString(), marginUsdc: DEMO_TRADE.marginUsdc,
+    // as the keeper: only a margin too small to open a new strike joins an existing one
+    usedExistingSlot: q.belowMinimum && q.opensNewSlot ? true : undefined,
   });
 }
 
@@ -321,6 +325,7 @@ export async function handleKeeper(method: string, path: string[], body: unknown
         cluster: IS_DEVNET ? "devnet" : "mainnet-beta",
         lookupTable: null,
         keeper: w.config.keeper,
+        demoTrade: DEMO_TRADE,
         network: IS_DEVNET ? "devnet" : "mainnet",
         ...(IS_DEVNET ? { markMirror: MARK_MIRROR_ACCOUNT, relayer: w.config.keeper, testUsdcMint: TEST_USDC_MINT, faucet: faucetInfo() } : {}),
       });

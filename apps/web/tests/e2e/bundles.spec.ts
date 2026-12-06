@@ -49,6 +49,8 @@ const DEVNET_ONLY = [
   "Phoenix mark, relayed on chain",
   "On devnet it is not hedged",
   "Mark relay",
+  "our keeper relays the marks",
+  "relayed to devnet by our keeper",
   "The faucet is off",
   "Already claimed today",
 ];

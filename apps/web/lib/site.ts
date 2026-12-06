@@ -40,6 +40,10 @@ interface Wording {
   appLine: string;
   /** What the ticket calls its price source. */
   markSource: string;
+  /** The landing's line on where prices come from. */
+  marksNote: string;
+  /** The landing's devnet-only honest limit: who posts the marks there, and that the vault is not hedged (null on mainnet). */
+  relayLimit: readonly [string, string] | null;
 }
 
 const WORDING: Wording =
@@ -58,6 +62,8 @@ const WORDING: Wording =
         exposureNote: "Holders' delta is what the vault is short; the hedge offsets it on Phoenix.",
         appLine: "",
         markSource: "Phoenix perp mark",
+        marksNote: "Prices are Phoenix marks.",
+        relayLimit: null,
       }
     : {
         label: "Solana devnet",
@@ -73,6 +79,8 @@ const WORDING: Wording =
         exposureNote: "Holders' delta is what the vault is short; on devnet nothing offsets it.",
         appLine: "Devnet · test USDC · prices are live Phoenix marks",
         markSource: "Phoenix mark, relayed on chain",
+        marksNote: "Prices are Phoenix marks, relayed to devnet by our keeper.",
+        relayLimit: ["On devnet our keeper relays the marks", "(bounded on-chain) and the vault is not hedged."],
       };
 
 /** Optional public source repository (GitHub-style URL); without it the landing names the docs instead of linking them. */
@@ -101,6 +109,10 @@ export const SITE = {
   appLine: WORDING.appLine,
   /** The ticket's price source: "Phoenix perp mark", or on devnet the same mark as relayed into the program's mirror. */
   markSource: WORDING.markSource,
+  /** "Prices are Phoenix marks." (on devnet: relayed by our keeper). */
+  marksNote: WORDING.marksNote,
+  /** Devnet only: the honest limit that names the relayed marks and the unhedged vault. */
+  relayLimit: WORDING.relayLimit,
   repoUrl: REPO_URL,
 } as const;
 

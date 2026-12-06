@@ -140,6 +140,8 @@ export interface KRelay {
   idleTicks: number;
   rateLimited: number;
   backoffUntil?: number;
+  /** Which rpc answered the 429 behind the current backoff. */
+  rateLimitedBy?: "mainnet" | "devnet";
   lastError?: string;
 }
 
@@ -162,12 +164,21 @@ export interface KHealth {
   }[];
 }
 
+/** What one "Try it live" trade spends and its daily caps (null when the demo is off). */
+export interface KDemoTrade {
+  /** Micro-USDC, as a string. */
+  marginUsdc: string;
+  perIpPerDay: number;
+  globalPerDay: number;
+}
+
 /** GET /config (devnet fields are absent on a mainnet keeper). */
 export interface KConfig {
   programId?: string;
   cluster?: string;
   lookupTable?: string | null;
   keeper?: string;
+  demoTrade?: KDemoTrade | null;
   network?: "devnet" | "mainnet";
   markMirror?: string | null;
   relayer?: string | null;
@@ -274,16 +285,23 @@ export async function keeperPost<T>(path: string, body: unknown): Promise<T> {
   return parse<T>(res);
 }
 
-/** Plain words for the demo signer's refusals. */
-export function demoErrorText(e: unknown): string {
+/** The keeper's answer when a mark, a series cache or the NAV is between two refreshes. */
+export const PRICES_REFRESHING_TEXT = "Refreshing prices — try again in a few seconds";
+
+/** Plain words for the demo signer's refusals. `caps` are the keeper's own (GET /config `demoTrade`), when known. */
+export function demoErrorText(e: unknown, caps?: Pick<KDemoTrade, "perIpPerDay" | "globalPerDay"> | null): string {
   if (!(e instanceof KeeperError)) return (e as Error)?.message ?? "The demo did not run.";
   switch (e.code) {
     case "RateLimited":
-      return "The demo allowance for today is used up (3 per visitor, 40 in total, per UTC day). Connect a wallet to trade.";
+      return `The demo allowance for today is used up (${caps?.perIpPerDay ?? 3} per visitor, ${caps?.globalPerDay ?? 40} in total, per UTC day). Connect a wallet to trade.`;
+    case "PricesRefreshing":
+      return PRICES_REFRESHING_TEXT;
+    case "DemoWalletEmpty":
+      return "The demo wallet is out of funds right now. Try again in a few minutes, or connect a wallet to trade.";
     case "DemoDisabled":
       return "The demo wallet is switched off right now. Connect a wallet to trade.";
     case "NeedsExistingStrike":
-      return "A $2 demo can only add to an existing floor, and there is none near that leverage yet. Try another leverage.";
+      return "At that leverage the demo margin is too small to open a new floor, and there is none near it yet. Try another leverage.";
     case "NoOpenSeries":
       return "No series is open on this market right now.";
     case "ClientIpUnknown":

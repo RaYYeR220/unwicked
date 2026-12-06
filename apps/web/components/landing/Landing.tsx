@@ -532,8 +532,8 @@ function Markets() {
           </div>
         </div>
         <p className={s.mkN} data-io="">
-          {lev(MAX_LEV)} is offered on daily series only: at {lev(MAX_LEV)}, a week of protection costs <Pct m={FEE_MAX_LONG} /> of the margin on a long.
-          Prices are Phoenix marks.
+          {lev(MAX_LEV)} is offered on daily series only: at {lev(MAX_LEV)}, a week of protection costs <Pct m={FEE_MAX_LONG} /> of the margin on a long.{" "}
+          <span data-testid="marks-note">{SITE.marksNote}</span>
         </p>
       </div>
     </section>
@@ -724,6 +724,7 @@ const LIMITS: (readonly [string, string] | null)[] = [
   ["The backtest flatters the perp.", "Binance spot stands in for Phoenix perps, no funding is modelled, and perp liquidations fill with no penalty."],
   ["Payouts are backed by the vault,", `and are only as good as ${SITE.payoutsBackedBy}.`],
   ["Prices come from Phoenix's mark,", "and volatility, skew and funding from one risk-oracle key whose powers are bounded on-chain."],
+  SITE.relayLimit,
   SITE.exitsWaitForHedge ? ["An exit can wait.", "A close or a redeem can pause until hedge collateral comes back to the vault."] : null,
   ["Settlement can be nudged, not steered.", "It averages bucketed mark samples; a sampler can still choose which buckets."],
   ["The program is not audited.", "The tests and the documents are our own."],
