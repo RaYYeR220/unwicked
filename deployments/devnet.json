@@ -3,7 +3,7 @@
   "cluster": "devnet",
   "programId": "uWeaZE11ceKe4bGXEYf8iLDVEWLQsczn3U7mHA7LKyG",
   "deployer": "4jT49J3RBwYCAQCCaLPDLZGW7xt21CiaY83giuvfuFgT",
-  "executableHash": "e8a7d0c6a6a6440056695b2cca4e4105e9d0b5134f66b434fb8a6ed5495cb063",
+  "executableHash": "af35f04055abe318fd2661abf8fe29b039c3efcc87cb6b5d6ea59876b52e6ffc",
   "config": {
     "admin": "4jT49J3RBwYCAQCCaLPDLZGW7xt21CiaY83giuvfuFgT",
     "keeper": null,
@@ -38,5 +38,5 @@
     "init": [],
     "smoke": []
   },
-  "notes": "Placeholders until the devnet launch. executableHash is the sha256 of the devnet build's program data with trailing zero padding removed (solana-verify get-executable-hash), taken from `anchor build --tools-version v1.52 --arch v0 -- --features devnet` (the plain cargo build-sbf output differs). It belongs to the commit that was built: rebuild and re-record it after any change under programs/unwicked. init-devnet --send fills the keys, the test mint, the lookup table and the init signatures; add the deploy signature by hand. pnpm verify:onchain --cluster devnet reads this file."
+  "notes": "Placeholders until the devnet launch. executableHash is the sha256 of the devnet build's program data with trailing zero padding removed (solana-verify get-executable-hash), taken from `anchor build -- --features devnet` (platform-tools v1.57, SBPF v3: devnet refuses v0-v2 deployments; the plain cargo build-sbf output differs). It belongs to the commit that was built: rebuild and re-record it after any change under programs/unwicked. init-devnet --send fills the keys, the test mint, the lookup table and the init signatures; add the deploy signature by hand. pnpm verify:onchain --cluster devnet reads this file."
 }

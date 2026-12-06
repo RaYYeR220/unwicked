@@ -1,5 +1,8 @@
-# Build: anchor build --tools-version v1.52 --arch v0
-# (anchor 1.2 defaults to platform-tools v1.57 / sbpf v3; v1.52 + v0 is the proven combo for the Phoenix crates)
+# Mainnet build: anchor build --tools-version v1.52 --arch v0   (pnpm build:program; SBPF v0, the proven combo
+#   for the Phoenix crates; hash in deployments/mainnet.json)
+# Devnet build:  anchor build -- --features devnet             (Anchor 1.2 defaults: platform-tools v1.57, SBPF v3;
+#   devnet refuses v0-v2 deployments; hash in deployments/devnet.json)
+# The two need different platform-tools: DEPLOY.md, section 2.
 
 [toolchain]
 package_manager = "pnpm"

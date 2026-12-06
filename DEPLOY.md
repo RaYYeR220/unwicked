@@ -143,6 +143,20 @@ Build from a clean checkout of the commit you are launching, without the `localn
 
 Verifiable build: `solana-verify build` builds in its own container with its own toolchain. This program needs platform-tools v1.52 with `--arch v0`; use `solana-verify` only if its image can be pinned to that, otherwise the hash will not match your local build and it proves nothing. The hash of record is the executable hash of the binary you deploy. `pnpm verify:onchain` compares `deployments/mainnet.json`'s `executableHash` with the on-chain program (trailing zero padding stripped, the way `solana-verify get-program-hash` does).
 
+**SBPF v0 on mainnet.** The mainnet build is SBPF v0 (platform-tools v1.52, `--arch v0`), which mainnet still accepts: the feature that stops v0, v1 and v2 deployments (`disable_sbpf_v0_v1_v2_deployment`, `B8JJXCy5amZyWG9r7EnUYLwzXSXTxG7GZ1qZ1qggo83g`) is pending there. Once it is active, neither a first deploy nor an upgrade of this binary goes through; a deployed v0 program keeps running. Check before deploying with `solana feature status B8JJXCy5amZyWG9r7EnUYLwzXSXTxG7GZ1qZ1qggo83g --url https://api.mainnet-beta.solana.com`; if it is active, the mainnet build has to move to v3 like the devnet one (new binary, new hash, the LiteSVM suites rerun on it).
+
+### Devnet build
+
+Devnet has that feature active (since slot 528,768,000), so the devnet build is SBPF v3 with Anchor's defaults, platform-tools v1.57:
+
+```sh
+anchor build -- --features devnet        # platform-tools v1.57, --arch v3
+ls -l target/deploy/unwicked.so          # 737,024 bytes
+solana-verify get-executable-hash target/deploy/unwicked.so
+```
+
+Record the executable hash in `deployments/devnet.json` (`af35f04055abe318fd2661abf8fe29b039c3efcc87cb6b5d6ea59876b52e6ffc`, 737,009 bytes trimmed, for the current source). The devnet LiteSVM suite runs on this binary and refuses any other (`cargo test -p unwicked --features devnet --test devnet`). The two builds need different platform-tools. `cargo-build-sbf` switches them with `--tools-version` where it may create symlinks; where it cannot (Windows without symlink rights), point the `platform-tools` junction under the Solana CLI's `platform-tools-sdk/sbf/dependencies` at `~/.cache/solana/v1.52/platform-tools` for the mainnet and LiteSVM test builds and at `v1.57` for the devnet build, then build. Build the mainnet binary last before a mainnet deploy, so `target/deploy/unwicked.so` is the one you mean.
+
 ## 3. Deploy
 
 Use a paid RPC and a priority fee; the public endpoint drops write transactions.

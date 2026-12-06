@@ -2,12 +2,15 @@
 // LiteSVM's failed-transaction metadata is a large error type.
 #![allow(clippy::result_large_err)]
 //! The devnet build on LiteSVM, without any Phoenix program: marks come
-//! from the MarkMirror, nothing hedges.
+//! from the MarkMirror, nothing hedges. Devnet only deploys SBPF v3, so the
+//! suite runs the v3 binary and refuses any other (LiteSVM's mainnet
+//! feature set executes v3):
 //!
-//!   anchor build --tools-version v1.52 --arch v0 -- --features devnet
+//!   anchor build -- --features devnet        (platform-tools v1.57, SBPF v3)
 //!   cargo test -p unwicked --features devnet --test devnet
 //!
-//! then `pnpm build:program` to get the production build back.
+//! then `pnpm build:program` (platform-tools v1.52, SBPF v0) for the
+//! production build again; DEPLOY.md has the toolchain switch.
 
 use anchor_lang::error::ErrorCode;
 use anchor_lang::solana_program::clock::Clock;
@@ -32,7 +35,7 @@ use unwicked::math::bs::{Side, VolParams};
 use unwicked::math::quote::strike_at;
 use unwicked::phoenix::read::qlpbl_to_fp;
 use unwicked::state::mirror::{MarkPost, MirrorEntry, MARKS_SEED, MARK_MIRROR_ID};
-use unwicked::state::{Config, MarkMirror, Market, Series, Vault};
+use unwicked::state::{Config, MarkMirror, Market, Series, StrikeSlot, Vault};
 
 type Sent = Result<TransactionMetadata, FailedTransactionMetadata>;
 
@@ -308,9 +311,15 @@ fn base_env() -> Env {
         env!("CARGO_MANIFEST_DIR"),
         "/../../target/deploy/unwicked.so"
     );
+    let elf = std::fs::read(so).expect("build the devnet program first");
+    // ELF e_flags carry the SBPF version
+    assert_eq!(
+        u32::from_le_bytes(elf[0x30..0x34].try_into().unwrap()),
+        3,
+        "target/deploy/unwicked.so is not the SBPF v3 devnet build: anchor build -- --features devnet"
+    );
     let mut svm = LiteSVM::new();
-    svm.add_program_from_file(unwicked::ID, so)
-        .expect("build the devnet program first");
+    svm.add_program(unwicked::ID, &elf).unwrap();
     let admin = Keypair::new();
     let relayer = Keypair::new();
     svm.airdrop(&admin.pubkey(), 1_000_000_000_000).unwrap();
@@ -410,7 +419,7 @@ fn new_env() -> Env {
         assert!(
             !format!("{:?}", e.err).contains(&fallback),
             "target/deploy/unwicked.so is not the devnet build: \
-             anchor build --tools-version v1.52 --arch v0 -- --features devnet"
+             anchor build -- --features devnet"
         );
     }
     ok(r, "init_mark_mirror");
@@ -580,12 +589,16 @@ fn init_mint_ix(env: &Env, expiry: i64, idx: i16, side: Side) -> Instruction {
 }
 
 fn update_series_ix(expiry: i64) -> Instruction {
+    update_series_of_ix(&sol(), expiry)
+}
+
+fn update_series_of_ix(a: &Asset, expiry: i64) -> Instruction {
     Instruction {
         program_id: unwicked::ID,
         accounts: unwicked::accounts::UpdateSeries {
             config: pda(&[CONFIG_SEED]),
-            market: market_pda(&sol()),
-            series: series_pda(&sol(), expiry),
+            market: market_pda(a),
+            series: series_pda(a, expiry),
             perp_asset_map: MARK_MIRROR_ID,
             global_config: MARK_MIRROR_ID,
         }
@@ -958,12 +971,13 @@ fn sample_three(w: &mut World, ticks: [u64; 3]) -> [u128; 3] {
 
 /// `finalize_settlement` once the window has closed; it must settle on the
 /// mean of `marks`.
-fn finalize(w: &mut World, marks: [u128; 3]) {
+fn finalize(w: &mut World, marks: [u128; 3]) -> TransactionMetadata {
     set_now(&mut w.env, w.e + SETTLE_WINDOW_SECS);
     let ix = finalize_ix(w.e);
     let meta = ok(send_admin(&mut w.env, &[ix]), "finalize_settlement");
     let ev: Settled = event(&meta);
     assert_eq!(ev.settle_price, marks.iter().sum::<u128>() / 3);
+    meta
 }
 
 /// The SOL price of `ticks` (FP), as the program converts it.
@@ -1704,4 +1718,321 @@ fn post_marks_cu_ten_entries() {
 fn bincode_len(tx: &Transaction) -> usize {
     let sigs = tx.signatures.len();
     1 + 64 * sigs + tx.message.serialize().len()
+}
+
+// ---- compute units --------------------------------------------------------
+
+/// CU of each top-level instruction of ours in the transaction, in order.
+fn our_cus(meta: &TransactionMetadata) -> Vec<u64> {
+    let prefix = format!("Program {} consumed ", unwicked::ID);
+    meta.logs
+        .iter()
+        .filter_map(|l| l.strip_prefix(&prefix))
+        .filter_map(|rest| rest.split_whitespace().next()?.parse().ok())
+        .collect()
+}
+
+/// Limits the SDK and keeper request (packages/sdk/src/cu.ts, tx.ts and
+/// services/keeper/src/ix.ts). Each is a whole-transaction limit.
+mod budget {
+    pub const TRADE: u64 = 400_000;
+    pub const SETTLE: u64 = 400_000;
+    pub const CREATE_SERIES: u64 = 70_000;
+    pub const VAULT_IX: u64 = 120_000;
+    pub fn post_marks(n: u64) -> u64 {
+        30_000 + 8_000 * n.max(1)
+    }
+    pub fn update_series(used: u64) -> u64 {
+        20_000 + 58_000 * used
+    }
+    pub fn refresh_nav(live: u64) -> u64 {
+        175_000 + 3_500 * live
+    }
+}
+
+/// One measured transaction: our program's CU and the whole transaction's
+/// (compute-budget instruction included) against the limit requested.
+struct CuRow {
+    name: String,
+    program: u64,
+    tx: u64,
+    budget: u64,
+}
+
+fn cu_row(rows: &mut Vec<CuRow>, name: &str, meta: &TransactionMetadata, budget: u64) {
+    rows.push(CuRow {
+        name: name.into(),
+        program: our_cus(meta).iter().sum(),
+        tx: meta.compute_units_consumed,
+        budget,
+    });
+}
+
+/// The launch symbols, for a ten-market layout.
+const LAUNCH: [&str; 10] = [
+    "BTC", "ETH", "SOL", "NVDA", "TSLA", "SPY", "QQQ", "GOLD", "WTIOIL", "EURUSD",
+];
+
+fn launch_asset(i: usize) -> Asset {
+    Asset {
+        index: 50 + i as u32,
+        symbol: LAUNCH[i],
+        market: Pubkey::new_from_array([50 + i as u8; 32]),
+        tick_size: 100,
+        asset_id: 500 + i as u32,
+        decimals: 2,
+    }
+}
+
+/// A position in the series' last strike slot (so the emptiness check reads
+/// all 16) and a cache stamped now.
+fn seed_last_slot(env: &mut Env, key: &Pubkey) {
+    let mut s: Series = load(env, key);
+    s.slots[15] = StrikeSlot {
+        idx: -10,
+        used: true,
+        long_qty: UNIT,
+        short_qty: 0,
+    };
+    s.liability_usdc = 5 * USDC;
+    s.stress_up_usdc = 6 * USDC;
+    s.stress_down_usdc = 4 * USDC;
+    s.cache_slot = slot(env);
+    store(env, key, &s);
+}
+
+/// `n` used strike slots holding both sides, around the money.
+fn seed_used_slots(env: &mut Env, key: &Pubkey, n: usize) {
+    let mut s: Series = load(env, key);
+    for (i, sl) in s.slots.iter_mut().enumerate() {
+        *sl = if i < n {
+            StrikeSlot {
+                idx: i as i16 - 8,
+                used: true,
+                long_qty: UNIT + i as u64,
+                short_qty: 2 * UNIT + i as u64,
+            }
+        } else {
+            StrikeSlot::default()
+        };
+    }
+    store(env, key, &s);
+}
+
+/// Every instruction the keeper, SDK and web send on devnet, measured on the
+/// devnet build (SBPF v3) against the limits they request. Prints the table
+/// (`-- --nocapture`).
+#[test]
+fn compute_units_by_instruction() {
+    let mut rows: Vec<CuRow> = vec![];
+
+    // post_marks x10: create, then update
+    let mut env = new_env();
+    let assets: Vec<Asset> = (0..10).map(launch_asset).collect();
+    let ps: Vec<MarkPost> = assets.iter().map(|a| mark(&mut env, a, 5_000)).collect();
+    let m = ok(post(&mut env, ps), "post x10 create");
+    cu_row(
+        &mut rows,
+        "post_marks x10 (create)",
+        &m,
+        budget::post_marks(10),
+    );
+    warp(&mut env, 1);
+    let ps: Vec<MarkPost> = assets.iter().map(|a| mark(&mut env, a, 5_050)).collect();
+    let m = ok(post(&mut env, ps), "post x10 update");
+    cu_row(
+        &mut rows,
+        "post_marks x10 (update)",
+        &m,
+        budget::post_marks(10),
+    );
+
+    // refresh_nav over the launch layout: ten markets, 0 to 24 live series,
+    // each holding a position in its last strike slot
+    let ixs: Vec<Instruction> = assets.iter().map(|a| add_market_ix(&env, a)).collect();
+    ok(send_admin(&mut env, &ixs), "add ten markets");
+    let t0 = now(&env);
+    let mut live = 0u64;
+    for target in [0u64, 1, 4, 8, 12, 16, 20, 24] {
+        while live < target {
+            let a = &assets[(live / 4) as usize];
+            let e = t0 + MIN_EXPIRY_SECS + (live % 4) as i64 * 3_600;
+            let ix = create_series_ix(&env, a, e);
+            ok(send_admin(&mut env, &[ix]), "create_series");
+            seed_last_slot(&mut env, &series_pda(a, e));
+            live += 1;
+        }
+        let ix = refresh_nav_ix(&env);
+        let m = ok(send_admin(&mut env, &[ix]), "refresh_nav");
+        let name = format!("refresh_nav, {target} live series");
+        cu_row(&mut rows, &name, &m, budget::refresh_nav(target));
+    }
+
+    // update_series by used strike slots, on the first of those series
+    let (a, e) = (assets[0], t0 + MIN_EXPIRY_SECS);
+    for used in [1usize, 2, 4, 8, 12, 16] {
+        seed_used_slots(&mut env, &series_pda(&a, e), used);
+        warp(&mut env, 1);
+        let m = ok(
+            send_admin(&mut env, &[update_series_of_ix(&a, e)]),
+            "update_series",
+        );
+        let name = format!("update_series, {used} used slots");
+        cu_row(&mut rows, &name, &m, budget::update_series(used as u64));
+    }
+
+    // the SOL market: series, trading, vault, settlement
+    let mut w = world();
+    let e2 = w.e + 3_600;
+    let ix = create_series_ix(&w.env, &sol(), e2);
+    let m = ok(send_admin(&mut w.env, &[ix]), "create_series");
+    cu_row(
+        &mut rows,
+        "create_series (daily)",
+        &m,
+        budget::CREATE_SERIES,
+    );
+    let mut ix = create_series_ix(&w.env, &sol(), e2 + 3_600);
+    ix.data = unwicked::instruction::CreateSeries {
+        expiry_ts: e2 + 3_600,
+        kind: KIND_EVENT,
+        label: [0u8; 24],
+        event_ts: e2,
+        event_var_ppm: 4_000,
+        sale_cutoff_secs: SALE_CUTOFF_LONG_SECS,
+    }
+    .data();
+    let m = ok(send_admin(&mut w.env, &[ix]), "create_series event");
+    cu_row(
+        &mut rows,
+        "create_series (event)",
+        &m,
+        budget::CREATE_SERIES,
+    );
+
+    // init_position_mint + first buy in one transaction, as the SDK sends
+    // them; then a buy into the existing token account and a close
+    let ixs = [
+        init_mint_ix(&w.env, w.e, -20, Side::Long),
+        buy_ix(&w.buyer, w.e, -20, Side::Long, 2 * UNIT),
+    ];
+    let (buyer, admin) = (w.buyer.key.insecure_clone(), w.env.admin.insecure_clone());
+    let m = ok(
+        send(&mut w.env, &ixs, &[&buyer, &admin]),
+        "init_position_mint + buy",
+    );
+    let cus = our_cus(&m);
+    rows.push(CuRow {
+        name: "init_position_mint (in the buy tx)".into(),
+        program: cus[0],
+        tx: 0,
+        budget: 0,
+    });
+    rows.push(CuRow {
+        name: "buy, new token account (in the same tx)".into(),
+        program: cus[1],
+        tx: 0,
+        budget: 0,
+    });
+    cu_row(
+        &mut rows,
+        "init_position_mint + buy (tx)",
+        &m,
+        budget::TRADE,
+    );
+    let m = ok(buy(&mut w, -20, Side::Long, UNIT), "buy");
+    cu_row(&mut rows, "buy", &m, budget::TRADE);
+    let m = ok(close(&mut w, -20, Side::Long, UNIT), "close");
+    cu_row(&mut rows, "close", &m, budget::TRADE);
+
+    // deposit / withdraw, each behind its refresh_nav (one live series)
+    let lp2 = new_user(&mut w.env, 1_000 * USDC);
+    let m = ok(deposit(&mut w.env, &lp2, 1_000 * USDC), "deposit");
+    let cus = our_cus(&m);
+    rows.push(CuRow {
+        name: "deposit (instruction)".into(),
+        program: cus[1],
+        tx: 0,
+        budget: budget::VAULT_IX,
+    });
+    cu_row(
+        &mut rows,
+        "refresh_nav + deposit (tx, 2 live series)",
+        &m,
+        budget::refresh_nav(2) + budget::VAULT_IX,
+    );
+    let shares = token_amount(&w.env, &lp2.shares);
+    let m = ok(withdraw(&mut w.env, &lp2, shares / 2), "withdraw");
+    let cus = our_cus(&m);
+    rows.push(CuRow {
+        name: "withdraw (instruction)".into(),
+        program: cus[1],
+        tx: 0,
+        budget: budget::VAULT_IX,
+    });
+    cu_row(
+        &mut rows,
+        "refresh_nav + withdraw (tx, 2 live series)",
+        &m,
+        budget::refresh_nav(2) + budget::VAULT_IX,
+    );
+
+    // settlement of a series with all 16 strike slots used, both sides
+    let key = series_pda(&sol(), w.e);
+    let mut s = series(&w);
+    let held = s.slots[0];
+    for (i, sl) in s.slots.iter_mut().enumerate().skip(1) {
+        *sl = StrikeSlot {
+            idx: i as i16 * 3 - 24,
+            used: true,
+            long_qty: UNIT + i as u64,
+            short_qty: 2 * UNIT + i as u64,
+        };
+    }
+    assert!(held.used && held.long_qty == 2 * UNIT);
+    store(&mut w.env, &key, &s);
+    let mut sample_cu = vec![];
+    for (i, t) in [15_000u64, 15_100, 15_200].into_iter().enumerate() {
+        set_now(&mut w.env, w.e + i as i64 * SETTLE_MIN_SAMPLE_GAP_SECS);
+        post_sol(&mut w.env, t);
+        let m = ok(sample(&mut w), "record_sample");
+        sample_cu.push(m);
+    }
+    for m in &sample_cu {
+        cu_row(&mut rows, "record_sample", m, budget::SETTLE);
+    }
+    let m = finalize(&mut w, [sol_fp(15_000), sol_fp(15_100), sol_fp(15_200)]);
+    cu_row(
+        &mut rows,
+        "finalize_settlement (16 slots)",
+        &m,
+        budget::SETTLE,
+    );
+    let m = ok(redeem(&mut w, -20, Side::Long, UNIT), "redeem");
+    cu_row(&mut rows, "redeem", &m, budget::TRADE);
+
+    println!("| instruction | program CU | tx CU | limit requested |");
+    println!("| --- | --- | --- | --- |");
+    for r in &rows {
+        let tx = if r.tx > 0 {
+            r.tx.to_string()
+        } else {
+            "-".into()
+        };
+        let b = if r.budget > 0 {
+            r.budget.to_string()
+        } else {
+            "-".into()
+        };
+        println!("| {} | {} | {} | {} |", r.name, r.program, tx, b);
+    }
+    for r in &rows {
+        let used = if r.tx > 0 { r.tx } else { r.program };
+        assert!(
+            r.budget == 0 || used <= r.budget,
+            "{}: {used} CU over the {} requested",
+            r.name,
+            r.budget
+        );
+    }
 }

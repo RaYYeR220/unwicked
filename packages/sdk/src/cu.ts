@@ -2,6 +2,10 @@
  * Compute-unit numbers for the program built with opt-level "z", and the limits the transaction
  * builders and the keeper request. `MEASURED_CU` are observed values (the worst case seen); every
  * budget below keeps at least 30% headroom over them.
+ *
+ * The same limits serve devnet. Its build (SBPF v3, no Phoenix) measures 3% to 10% below the same
+ * source built as v0, and every devnet transaction stays well under these limits (the table in
+ * `compute_units_by_instruction`, programs/unwicked/tests/devnet.rs).
  */
 import { MAX_STRIKE_SLOTS } from "./math/quote.js";
 

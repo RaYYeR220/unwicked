@@ -1131,7 +1131,7 @@ export async function postMarksIx(relayer: Signerish, marks: MarkPost[]): Promis
   return ixOf(UNWICKED_PROGRAM_ID, [signer(relayer), rw(mirror)], encodeIx("post_marks", [{ t: "raw", v: encodeMarkPosts(marks) }]));
 }
 
-/** Compute limit for `post_marks` of `n` entries (41.1k CU measured for 10 updates, 39.7k creating, plus headroom). */
+/** Compute limit for `post_marks` of `n` entries (39.2k CU measured for 10 updates, 37.9k creating, on the SBPF v3 devnet build, plus headroom). */
 export const postMarksCu = (n: number): number => 30_000 + 8_000 * Math.max(1, n);
 
 /** Compute-unit limit + `post_marks`. 10 entries without the limit instruction is a 1,026 byte transaction. */
