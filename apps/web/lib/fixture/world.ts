@@ -326,7 +326,7 @@ const CONFIG_BASE: Omit<Config, "markets" | "marketCount" | "totalLiveSeries" | 
   keeper: fakeAddress("keeper"),
   usdcMint: IS_DEVNET ? TEST_USDC_MINT : USDC_MINT,
   paused: false,
-  markFreshSlots: 50n,
+  markFreshSlots: 40n,
   cacheFreshSlots: 150n,
   navFreshSlots: 150n,
   paramsStaleSecs: 10_800n,
@@ -409,10 +409,14 @@ const PREVIEW_BOOK: { symbol: string; tag: Tag[]; side: Side; leverage: number; 
 
 const cache = new Map<string, Promise<World>>();
 
-/** The world at `now` (unix seconds). Structure is cached per calendar state; marks move every call. */
+/**
+ * The world at `now` (unix seconds). Structure is cached per calendar state and clock hour (recorded closes and the preview book
+ * are priced by hour, so a cache that outlived the hour would let the keeper routes and the browser disagree about strikes);
+ * marks move every call.
+ */
 export function world(now: number): Promise<World> {
   const ps = plans(now);
-  const key = [lastSettledDaily(now), ...MARKET_DEFS.flatMap((d) => (ps.get(d.symbol) ?? []).map((p) => `${d.symbol}:${p.expiryTs}`))].join("|");
+  const key = [lastSettledDaily(now), Math.floor(now / HOUR), ...MARKET_DEFS.flatMap((d) => (ps.get(d.symbol) ?? []).map((p) => `${d.symbol}:${p.expiryTs}`))].join("|");
   let w = cache.get(key);
   if (!w) {
     w = build(now, key);
@@ -590,9 +594,10 @@ export const devnetSlotAt = (t: number) => 441_000_000 + Math.floor((t - 1_796_3
 /** The relayer posts every 8 s; the preview's last post is the latest multiple of 8 s. */
 const POST_EVERY = 8;
 
-/** The MarkMirror the preview's relayer keeps: every market's current mark, posted at most 8 s ago, source 2 mainnet slots behind. */
-export function mirrorAt(w: World, now: number): MarkMirror {
-  const posted = Math.floor(now / POST_EVERY) * POST_EVERY;
+/** The MarkMirror the preview's relayer keeps (`stalled`: the relay stopped two minutes ago): every market's current mark, posted at most 8 s ago, source 2 mainnet slots behind. */
+export function mirrorAt(w: World, now: number, stalled = false): MarkMirror {
+  // a stalled relay last posted two minutes ago: older than any mark window
+  const posted = Math.floor((stalled ? now - 120 : now) / POST_EVERY) * POST_EVERY;
   return {
     relayer: w.config.keeper,
     bump: 255,

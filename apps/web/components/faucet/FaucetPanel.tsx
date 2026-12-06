@@ -25,6 +25,8 @@ function FaucetPanelImpl({ variant = "card" }: { variant?: "card" | "compact" })
   const [phase, setPhase] = useState<Phase>({ kind: "idle" });
   const busy = phase.kind === "busy";
   const off = info?.enabled === false;
+  // a claim that was sent but is unconfirmed already counts against the limit: no second click until the page is reloaded
+  const pending = phase.kind === "fail" && !!phase.v.signature;
 
   const claim = async () => {
     if (!account) {
@@ -45,17 +47,17 @@ function FaucetPanelImpl({ variant = "card" }: { variant?: "card" | "compact" })
   };
 
   const perClaim = info?.usdcPerClaim ? Number(BigInt(info.usdcPerClaim) / 1_000_000n) : 1_000;
-  const label = busy ? "Sending…" : !account ? `Connect a wallet to get ${SITE.usdc}` : off ? "Faucet is off" : `Get ${perClaim.toLocaleString("en-US")} ${SITE.usdc}`;
+  const label = busy ? "Sending…" : pending ? "Waiting for the network" : !account ? `Connect a wallet to get ${SITE.usdc}` : off ? "Faucet is off" : `Get ${perClaim.toLocaleString("en-US")} ${SITE.usdc}`;
 
   return (
-    <section className={`${s.panel} ${variant === "compact" ? s.compact : ""}`} aria-label={`Get ${SITE.usdc}`} data-testid={variant === "compact" ? "faucet-menu" : "faucet"}>
+    <section className={`${s.panel} ${variant === "compact" ? s.compact : ""}`} aria-label={variant === "compact" ? `Get ${SITE.usdc} (wallet menu)` : `Get ${SITE.usdc}`} data-testid={variant === "compact" ? "faucet-menu" : "faucet"}>
       {variant === "card" ? <h2 className={s.head}>Need {SITE.usdc}?</h2> : <p className={s.head}>{SITE.usdc}</p>}
       <p className={s.note}>
         {SITE.usdc} has no value; it only pays margin and vault deposits on devnet. One claim per wallet a day{" "}
         {info?.solTopUpLamports ? `(it adds ${Number(BigInt(info.solTopUpLamports) / 10_000n) / 100_000} devnet SOL if the wallet is nearly empty).` : "(with a little devnet SOL if the wallet is nearly empty)."}
       </p>
       <div className={s.row}>
-        <button type="button" className={`${ui.btn} ${ui.primary}`} onClick={claim} disabled={busy || off} data-testid="faucet-claim">
+        <button type="button" className={`${ui.btn} ${ui.primary}`} onClick={claim} disabled={busy || off || pending} data-testid="faucet-claim">
           {label}
         </button>
       </div>

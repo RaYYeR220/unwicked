@@ -190,10 +190,14 @@ export const rpcChain: ChainSource = {
     return { config, vault, markets, phoenix: devnetPhoenixContext(config.usdcMint), network: "devnet" };
   },
 
+  async markFreshSlots() {
+    return (await configAccount()).markFreshSlots;
+  },
+
   async markMirror() {
     if (process.env.NEXT_PUBLIC_NETWORK === "mainnet") throw new Error("There is no mark mirror on mainnet.");
-    const [mirror, slot] = await Promise.all([fetchMarkMirror(rpc, MARK_MIRROR_ADDRESS), rpc.getSlot({ commitment: "confirmed" }).send()]);
-    return { mirror, slot };
+    const [mirror, slot, config] = await Promise.all([fetchMarkMirror(rpc, MARK_MIRROR_ADDRESS), rpc.getSlot({ commitment: "confirmed" }).send(), configAccount()]);
+    return { mirror, slot, markFreshSlots: config.markFreshSlots };
   },
 
   async vaultFreshness(protocol) {

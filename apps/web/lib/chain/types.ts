@@ -43,7 +43,10 @@ export interface SimResult {
 /** The MarkMirror account and the cluster slot it was read at (devnet builds). */
 export interface MirrorRead {
   mirror: MarkMirror;
+  /** The cluster slot at the time of the read. */
   slot: bigint;
+  /** `Config.mark_fresh_slots` at the same read. */
+  markFreshSlots: bigint;
 }
 
 export interface ChainSource {
@@ -57,6 +60,8 @@ export interface ChainSource {
   fills(owner: Address, positions: PositionRef[]): Promise<Map<string, Fill>>;
   vaultHolder(shareMint: Address, owner?: Address): Promise<VaultHolder>;
   protocol(): Promise<Protocol>;
+  /** `Config.mark_fresh_slots`: how old (devnet slots) a mark may be before the program refuses a sale. */
+  markFreshSlots(): Promise<bigint>;
   /** The MarkMirror PDA, decoded: the marks the devnet program prices from. Rejects on mainnet builds. */
   markMirror(): Promise<MirrorRead>;
   /** Cluster slot and the cache slot of every live series, for planning which update_series a vault transaction needs. */

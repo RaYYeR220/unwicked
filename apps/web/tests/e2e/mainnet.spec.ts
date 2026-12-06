@@ -68,3 +68,20 @@ test("mainnet_build_keeps_the_hedge_surfaces_and_carries_no_devnet_ui", async ({
   await expect(page.getByTestId("ticket-mark")).toContainText(/\d/);
   expect(rest.length).toBeGreaterThan(0);
 });
+
+test("mainnet widget says USDC and keeps Phoenix's REST mark; a devnet keeper is flagged", async ({ page, baseURL }) => {
+  const rest: string[] = [];
+  page.on("request", (r) => {
+    if (r.url().includes("/mark-price")) rest.push(r.url());
+  });
+  await page.goto(`/widget?market=SOL&side=long&leverage=5&origin=${encodeURIComponent(new URL(baseURL!).origin)}`);
+  await expect(page.getByTestId("uw-margin").locator("xpath=following-sibling::span")).toHaveText("USDC");
+  await expect.poll(() => rest.length).toBeGreaterThan(0);
+
+  await page.route("**/fixture/config", async (route) => {
+    const c = await (await route.fetch()).json();
+    await route.fulfill({ json: { ...c, network: "devnet" } });
+  });
+  await page.goto("/vault");
+  await expect(page.getByTestId("network-mismatch")).toContainText("built for mainnet, but its keeper reports devnet");
+});

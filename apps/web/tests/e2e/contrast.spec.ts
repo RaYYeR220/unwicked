@@ -118,8 +118,11 @@ for (const p of PAGES) {
     await page.goto(p.path);
     if (p.wallet) await connectPreviewWallet(page);
     await expect(page.locator(p.ready).first()).toBeVisible();
-    // let the entrance animations, skeletons and data settle
-    await page.waitForTimeout(4_000);
+    // settled: no skeleton left, no finite animation still running or waiting to start (the landing's entrances)
+    await expect(page.locator('[class*="skeleton"]')).toHaveCount(0);
+    await expect
+      .poll(() => page.evaluate(() => document.getAnimations().filter((a) => a.effect?.getTiming().iterations !== Infinity && a.playState === "running").length))
+      .toBe(0);
     const { checked, bad } = await violations(page);
     expect(checked).toBeGreaterThan(20);
     expect(bad, JSON.stringify(bad, null, 1)).toEqual([]);

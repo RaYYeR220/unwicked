@@ -93,7 +93,7 @@ test("landing_canvas_animates_and_pauses_off_screen_or_hidden", async ({ page })
     .poll(
       async () => {
         const a = await frame(page);
-        await page.waitForTimeout(350);
+        await page.waitForTimeout(350); // the sampling interval between two frames, not a settle wait
         return a !== (await frame(page));
       },
       { timeout: 20_000 },
@@ -103,7 +103,7 @@ test("landing_canvas_animates_and_pauses_off_screen_or_hidden", async ({ page })
 
   // off screen: the loop stops asking for frames
   await page.getByRole("contentinfo").scrollIntoViewIfNeeded();
-  await page.waitForTimeout(800);
+  await expect.poll(() => framesIn(page, 300)).toBeLessThan(2);
   expect(await framesIn(page, 1000)).toBeLessThan(3);
   await page.getByTestId("thread-band").scrollIntoViewIfNeeded();
   await expect.poll(() => framesIn(page, 500)).toBeGreaterThan(10);
@@ -115,7 +115,7 @@ test("landing_canvas_animates_and_pauses_off_screen_or_hidden", async ({ page })
       document.dispatchEvent(new Event("visibilitychange"));
     }, hidden);
   await setHidden(true);
-  await page.waitForTimeout(100);
+  await expect.poll(() => framesIn(page, 300)).toBeLessThan(2);
   expect(await framesIn(page, 1000)).toBeLessThan(3);
   await setHidden(false);
   await expect.poll(() => framesIn(page, 500)).toBeGreaterThan(10);

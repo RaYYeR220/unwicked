@@ -15,10 +15,20 @@ import { type Mark as RestMark, fetchMark as fetchPhoenixMark } from "./phoenix"
 export interface Mark extends RestMark {
   /** Devnet slots since the mirror entry was posted (devnet builds only). */
   ageSlots?: number;
+  /** The program's mark window (`Config.mark_fresh_slots`, devnet slots) as read from the chain: older than this and a sale refuses. */
+  windowSlots?: number;
 }
 
-/** The program's mark window on devnet (`Config.mark_fresh_slots`, 50 as initialised): older than this and a sale refuses. */
-export const MARK_WINDOW_SLOTS = 50;
+/** The window changes only by an admin transaction: read it every few minutes. */
+let windowMemo: { at: number; v: Promise<number> } | undefined;
+export function markWindowSlots(): Promise<number> {
+  if (!windowMemo || Date.now() - windowMemo.at > 300_000) {
+    const v = chain().then((c) => c.markFreshSlots()).then(Number);
+    windowMemo = { at: Date.now(), v };
+    v.catch(() => (windowMemo = undefined));
+  }
+  return windowMemo.v;
+}
 
 /** One mirror read answers every symbol asked within this window. */
 const SHARE_MS = 1_500;
@@ -38,11 +48,11 @@ async function mirrorRead() {
 
 export async function fetchMark(symbol: string): Promise<Mark> {
   if (process.env.NEXT_PUBLIC_NETWORK === "mainnet") return fetchPhoenixMark(symbol);
-  const { mirror, slot } = await mirrorRead();
+  const [{ mirror, slot }, windowSlots] = await Promise.all([mirrorRead(), markWindowSlots()]);
   const e = mirror.entries.find((x) => mirrorSymbol(x) === symbol);
   if (!e) throw new Error(`The mark mirror holds no ${symbol} mark.`);
-  return { price: fpToNumber(mirrorMarkFp(e)), slot: Number(e.sourceSlot), ageSlots: Number(slot - e.postedSlot) };
+  return { price: fpToNumber(mirrorMarkFp(e)), slot: Number(e.sourceSlot), ageSlots: Number(slot - e.postedSlot), windowSlots };
 }
 
 /** True when a devnet mark is older than the program accepts (its sales refuse). */
-export const markIsStale = (m: Mark | undefined): boolean => m?.ageSlots !== undefined && m.ageSlots > MARK_WINDOW_SLOTS;
+export const markIsStale = (m: Mark | undefined): boolean => m?.ageSlots !== undefined && m.windowSlots !== undefined && m.ageSlots > m.windowSlots;

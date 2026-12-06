@@ -26,7 +26,11 @@ export const useMarkets = () => useSWR<KMarket[]>(["k", "/markets"], () => keepe
 export const useSeriesList = () => useSWR<KSeries[]>(["k", "/series"], () => keeperGet<KSeries[]>("/series"), opts(15_000));
 export const useVault = () => useSWR<KVault>(["k", "/vault"], () => keeperGet<KVault>("/vault"), opts(15_000));
 export const useHealth = () => useSWR<KHealth>(["k", "/health"], () => keeperGet<KHealth>("/health"), opts(20_000));
-export const useConfig = () => useSWR<KConfig>(["k", "/config"], () => keeperGet<KConfig>("/config"), opts(300_000));
+/** The keeper's config rarely changes: read it once, refresh every five minutes, not on every focus. */
+export const useConfig = () => useSWR<KConfig>(["k", "/config"], () => keeperGet<KConfig>("/config"), { ...opts(300_000), revalidateOnFocus: false });
+/** The program's mark window in slots (`Config.mark_fresh_slots`), devnet builds only. */
+export const useMarkWindow = () =>
+  useSWR<number>(process.env.NEXT_PUBLIC_NETWORK === "mainnet" ? null : ["chain", "mark-window"], async () => Number(await (await chain()).markFreshSlots()), { ...opts(300_000), revalidateOnFocus: false });
 export const useFaucetInfo = () => useSWR<KFaucetInfo>(["k", "/faucet"], () => keeperGet<KFaucetInfo>("/faucet"), opts(60_000));
 export const useOracle = () => useSWR<KOracle[]>(["k", "/oracle"], () => keeperGet<KOracle[]>("/oracle"), opts(60_000));
 export const useActivity = (type: ActivityType, limit = 100, enabled = true) =>

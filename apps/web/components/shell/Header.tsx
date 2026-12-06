@@ -2,8 +2,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { FIXTURE } from "@/lib/config";
-import { useConfig, useHealth } from "@/lib/data";
-import { MARK_WINDOW_SLOTS } from "@/lib/marks";
+import { useConfig, useHealth, useMarkWindow } from "@/lib/data";
 import { SITE } from "@/lib/site";
 import { BrandMark } from "./BrandMark";
 import { WalletButton } from "./WalletButton";
@@ -18,6 +17,7 @@ const NAV = [
 
 function StatusPill() {
   const { data, error } = useHealth();
+  const { data: markWindow } = useMarkWindow();
   if (FIXTURE) {
     return (
       <span className={s.pill} data-testid="status-pill" title="Prices, positions and signatures are simulated">
@@ -31,7 +31,7 @@ function StatusPill() {
   const down = !!error || (!!data && !isKeeper);
   const live = isKeeper && !!data.ok && age !== null && age !== undefined && age < 90_000;
   // devnet: the program refuses sales on a mark older than its window, so say so when any market's mirror is
-  const marksStale = !!data?.relay?.markets.some((m) => Number(m.mirrorAgeDevnetSlots ?? 0) > MARK_WINDOW_SLOTS);
+  const marksStale = markWindow !== undefined && !!data?.relay?.markets.some((m) => Number(m.mirrorAgeDevnetSlots ?? 0) > markWindow);
   const label = down ? "keeper offline" : !data ? "connecting" : marksStale ? "marks stale" : live ? "live" : "stale";
   return (
     <span className={s.pill} data-testid="status-pill" title={age != null ? `Chain view ${Math.round(age / 1000)} s old` : undefined}>
@@ -72,13 +72,15 @@ export function Header() {
  */
 export function NetworkLine() {
   const { data: config } = useConfig();
-  if (!SITE.appLine) return null;
+  // either way round: a devnet site on a mainnet keeper, or a mainnet site on a devnet one
   const mismatch = config?.network !== undefined && config.network !== SITE.network;
   return (
     <>
-      <p className={s.netLine} data-testid="network-line">
-        {SITE.appLine}
-      </p>
+      {SITE.appLine ? (
+        <p className={s.netLine} data-testid="network-line">
+          {SITE.appLine}
+        </p>
+      ) : null}
       {mismatch ? (
         <p className={s.netMismatch} role="alert" data-testid="network-mismatch">
           This site is built for {SITE.network}, but its keeper reports {config?.network}. Do not sign anything until that is fixed.

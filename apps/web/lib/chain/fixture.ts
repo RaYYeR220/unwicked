@@ -7,6 +7,15 @@ import { type ChainSource, type Fill, positionKey } from "./types";
 const nowSecs = () => Math.floor(Date.now() / 1000);
 const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+/** Preview only: a test (or a curious visitor) can stall the relay with localStorage "unwicked.fixture.relay" = "stalled". */
+const stalledRelay = () => {
+  try {
+    return typeof localStorage !== "undefined" && localStorage.getItem("unwicked.fixture.relay") === "stalled";
+  } catch {
+    return false;
+  }
+};
+
 export const fixtureChain: ChainSource = {
   preview: true,
 
@@ -77,9 +86,14 @@ export const fixtureChain: ChainSource = {
     return protocolOf(await world(now), now);
   },
 
+  async markFreshSlots() {
+    return (await world(nowSecs())).config.markFreshSlots;
+  },
+
   async markMirror() {
     const now = nowSecs();
-    return { mirror: mirrorAt(await world(now), now), slot: BigInt(devnetSlotAt(now)) };
+    const w = await world(now);
+    return { mirror: mirrorAt(w, now, stalledRelay()), slot: BigInt(devnetSlotAt(now)), markFreshSlots: w.config.markFreshSlots };
   },
 
   async vaultFreshness(protocol) {

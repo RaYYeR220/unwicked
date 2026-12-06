@@ -102,6 +102,7 @@ test("proof_shows_the_mark_relay_per_market", async ({ page }) => {
   await expect(relayerLink).toHaveAttribute("href", new RegExp(`/account/${config.relayer}\\?cluster=devnet$`));
   await expect(section.getByRole("link", { name: config.markMirror! })).toHaveAttribute("href", /\?cluster=devnet$/);
 
+  await expect(section.getByTestId("mark-window")).toHaveText("40 slots");
   const num = (t: string) => Number(t.replace(/,/g, ""));
   for (const { symbol } of health.relay!.markets) {
     const row = section.locator(`[data-testid="relay-row"][data-symbol="${symbol}"]`);
@@ -115,10 +116,10 @@ test("proof_shows_the_mark_relay_per_market", async ({ page }) => {
         return { sameSlot: slot === Number(now.mainnetMarkSlot), lagClose: Math.abs(lag - Number(now.mirrorLagSlots)) <= 25 };
       })
       .toEqual({ sameSlot: true, lagClose: true });
-    // the age is read from the mirror account itself and is inside the program's 50-slot window
+    // the age is read from the mirror account itself and is inside the program's window (the preview's config says 40)
     const age = num((await row.getByTestId("relay-age").innerText()).match(/^([0-9,]+) slots?/)![1]!);
     expect(age).toBeGreaterThanOrEqual(0);
-    expect(age).toBeLessThanOrEqual(50);
+    expect(age).toBeLessThanOrEqual(40);
     await expect(row).toContainText("fresh");
   }
   await expect(section.getByRole("link", { name: /^[1-9A-HJ-NP-Za-km-z]{8}…/ }).first()).toHaveAttribute("href", /\/tx\/.*\?cluster=devnet$/);
@@ -133,7 +134,8 @@ test("devnet_quotes_are_priced_on_the_mirror_not_on_phoenix_rest", async ({ page
   await expect(page.getByTestId("ticket-mark")).toContainText(/\d/);
   await expect(page.getByTestId("row-fee")).toContainText("$");
   await expect(page.getByTestId("quote")).toHaveAttribute("data-mark", /^\d{13,}$/);
-  await page.waitForTimeout(1_500);
+  // the mark hook has run (the figure is on screen) and the page is quiet: any Phoenix REST call would have been made
+  await page.waitForLoadState("networkidle");
   expect(rest).toEqual([]);
   await expect(page.getByText("Phoenix mark, relayed on chain")).toBeVisible();
 });
@@ -160,7 +162,7 @@ test("faucet_gives_test_usdc_to_the_connected_wallet", async ({ page }) => {
   await expect(page.getByTestId("toast").filter({ hasText: "Sent 1,000 test USDC and 0.02 devnet SOL" })).toBeVisible();
 });
 
-test("faucet_on_the_vault_page_refreshes_nothing_it_should_not_and_reports_the_claim", async ({ page }) => {
+test("faucet_on_the_vault_page_reports_the_claim", async ({ page }) => {
   await page.goto("/vault");
   await connectPreviewWallet(page);
   const panel = page.locator("section[data-testid='faucet']").last();
@@ -348,4 +350,59 @@ test.describe("at 390 px", () => {
     await expect(panelFaucet.getByTestId("faucet-done")).toContainText("Sent 1,000 test USDC");
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   });
+});
+
+// ------------------------------------------------------------ the mark window is the program's, and staleness says so
+
+test("a stalled relay shows as stale against the window read from the chain config", async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("unwicked.fixture.relay", "stalled"));
+  // the trade ticket refuses to look fine: the program would refuse the sale
+  await page.goto("/trade");
+  const warn = page.getByTestId("mark-stale");
+  await expect(warn).toBeVisible();
+  await expect(warn).toContainText("older than 40 slots");
+
+  // /proof: every row stale, against the 40-slot window
+  await page.goto("/proof");
+  const rows = page.getByTestId("relay-row");
+  await expect(rows).toHaveCount(10);
+  for (const row of await rows.all()) await expect(row).toContainText("stale, sales stopped");
+  await expect(page.getByTestId("mark-window")).toHaveText("40 slots");
+  await expect(page.getByTestId("relay-asof")).toContainText("at the last read");
+});
+
+// ------------------------------------------------------------ keeper on the wrong network
+
+test("a keeper that reports another network gets a warning, in either direction", async ({ page }) => {
+  await page.route("**/fixture/config", async (route) => {
+    const c = (await (await route.fetch()).json()) as KConfig;
+    await reply(route, 200, { ...c, network: "mainnet" });
+  });
+  await page.goto("/trade");
+  await expect(page.getByTestId("network-mismatch")).toContainText("built for devnet, but its keeper reports mainnet");
+});
+
+// ------------------------------------------------------------ /embed and /widget
+
+test("the framed widget speaks test USDC and prices on the mirror", async ({ page, baseURL }) => {
+  const rest: string[] = [];
+  page.on("request", (r) => {
+    if (r.url().includes("/mark-price")) rest.push(r.url());
+  });
+  await page.goto(`/widget?market=SOL&side=long&leverage=5&origin=${encodeURIComponent(new URL(baseURL!).origin)}`);
+  await expect(page.getByTestId("uw-margin").locator("xpath=following-sibling::span")).toHaveText("test USDC");
+  await expect(page.getByText("USDC", { exact: true })).toHaveCount(0);
+  await expect(page.getByTestId("uw-margin")).toBeVisible();
+  // a quote is on the ticket, built on the mirror's mark
+  await expect(page.getByTestId("uw-max-loss")).toContainText("$");
+  await page.waitForLoadState("networkidle");
+  expect(rest).toEqual([]);
+});
+
+test("the embed page says test USDC wherever it names the margin", async ({ page }) => {
+  await page.goto("/embed");
+  await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+  const text = await page.locator("body").innerText();
+  expect(text).not.toMatch(/(?<!test )\bUSDC\b/);
+  expect(text).not.toMatch(/mainnet/i);
 });

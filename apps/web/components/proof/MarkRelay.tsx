@@ -7,7 +7,6 @@
 import { mirrorMarkFp, mirrorSymbol } from "@unwicked/sdk";
 import { useChain, useConfig, useHealth } from "@/lib/data";
 import { fmtPrice, fpToNumber } from "@/lib/format";
-import { MARK_WINDOW_SLOTS } from "@/lib/marks";
 import { AddrLink, SectionHead, Skeleton, TxLink, ui } from "@/components/ui";
 import s from "./proof.module.css";
 
@@ -24,6 +23,7 @@ function MarkRelayImpl() {
   const relay = health?.relay ?? undefined;
   const byAsset = new Map((relay?.markets ?? []).map((m) => [m.assetIndex, m]));
   const mirror = read?.mirror;
+  const windowSlots = read ? Number(read.markFreshSlots) : undefined;
 
   return (
     <section aria-labelledby="relay" className={s.section} data-testid="mark-relay">
@@ -47,9 +47,12 @@ function MarkRelayImpl() {
         </div>
         <div>
           <dt>Sales stop after</dt>
-          <dd className="num">{MARK_WINDOW_SLOTS} slots</dd>
+          <dd className="num" data-testid="mark-window">{windowSlots !== undefined ? `${windowSlots} slots` : <Skeleton w={8} />}</dd>
         </div>
       </dl>
+      <p className={ui.faint} data-testid="relay-asof">
+        Ages are against the devnet slot at the last read{read ? ` (${slots(Number(read.slot))})` : ""}, refreshed every 5 s. The window is the program's own setting, read from its config.
+      </p>
       {error ? (
         <p className={ui.empty} data-testid="mark-relay-error">
           The mark account could not be read: {(error as Error).message}
@@ -81,7 +84,7 @@ function MarkRelayImpl() {
                   const symbol = mirrorSymbol(e);
                   const live = byAsset.get(e.assetIndex);
                   const age = Number(read.slot - e.postedSlot);
-                  const stale = age > MARK_WINDOW_SLOTS;
+                  const stale = age > windowSlots!;
                   const lag = live?.mirrorLagSlots !== undefined ? Number(live.mirrorLagSlots) : undefined;
                   return (
                     <tr key={e.assetIndex} data-testid="relay-row" data-symbol={symbol}>

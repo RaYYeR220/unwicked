@@ -16,7 +16,7 @@ import { fpFromUsd, toMarket, toSeries } from "@/lib/adapt";
 import { useAttestation } from "@/lib/attest";
 import { chain } from "@/lib/chain";
 import { BUY_SLIPPAGE_BPS } from "@/lib/config";
-import { MARK_WINDOW_SLOTS, markIsStale } from "@/lib/marks";
+import { markIsStale } from "@/lib/marks";
 import { useCloses, useMark, useMarkets, useMarks, useNow, useSeriesList, useVault } from "@/lib/data";
 import { fetchMark } from "@/lib/marks";
 import { fmtCents, fmtLev, fmtPct, fmtPrice, fmtUsd, fmtUtc, fpToNumber, parseUsd, utcHm, utcDow } from "@/lib/format";
@@ -143,7 +143,7 @@ export function TradeView({ initialMarket, initialSide }: { initialMarket: strin
         {markIsStale(mark) ? (
           <div className={`${ui.caution} ${s.keeperDown}`} role="alert" data-testid="mark-stale">
             <strong>The on-chain mark is {mark?.ageSlots} slots old.</strong>
-            The program refuses sales on a mark older than {MARK_WINDOW_SLOTS} slots. The relayer posts every few seconds; sales resume with the next post.
+            The program refuses sales on a mark older than {mark?.windowSlots} slots. The relayer posts every few seconds; sales resume with the next post.
           </div>
         ) : null}
         <section className={s.ticket} aria-labelledby="ticket-title">

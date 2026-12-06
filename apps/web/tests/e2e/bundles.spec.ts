@@ -27,6 +27,8 @@ const MAINNET_ONLY = [
   "Live on Solana mainnet",
   "Solana mainnet",
   "· hedged on Phoenix",
+  // the program's own doc comments, which ride in the IDL unless the SDK strips them
+  "hedged on Phoenix perps",
   "A gap past the hedge",
   "its NAV and its hedge",
   "hedges the delta on Phoenix perps",
