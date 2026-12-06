@@ -4,10 +4,13 @@ import { usePathname } from "next/navigation";
 import { Header, PreviewBanner } from "./Header";
 import s from "./shell.module.css";
 
-/** The site frame. The framed widget route (`/widget`) renders bare: no banner, no header, no page padding. */
+/**
+ * The app frame. Two routes render bare: the landing (`/`), which brings its own header, main and footer,
+ * and the framed widget (`/widget`): no banner, no header, no page padding.
+ */
 export function Chrome({ children }: { children: ReactNode }) {
   const path = usePathname();
-  if (path === "/widget" || path.startsWith("/widget/")) return <>{children}</>;
+  if (path === "/" || path === "/widget" || path.startsWith("/widget/")) return <>{children}</>;
   return (
     <>
       <PreviewBanner />

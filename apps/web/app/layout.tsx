@@ -1,9 +1,12 @@
 import type { Metadata, Viewport } from "next";
+import { Archivo } from "next/font/google";
 import { GeistMono } from "geist/font/mono";
-import { GeistSans } from "geist/font/sans";
 import { Providers } from "@/components/shell/Providers";
 import { Chrome } from "@/components/shell/Chrome";
 import "./globals.css";
+
+// self-hosted by next/font at build time: no font request leaves the site at runtime
+const archivo = Archivo({ subsets: ["latin"], axes: ["wdth"], display: "swap", variable: "--font-archivo" });
 
 export const metadata: Metadata = {
   title: { default: "Unwicked", template: "%s · Unwicked" },
@@ -13,14 +16,15 @@ export const metadata: Metadata = {
 };
 
 export const viewport: Viewport = {
-  themeColor: "#f2f0ea",
+  themeColor: "#0a0d0c",
+  colorScheme: "dark",
   width: "device-width",
   initialScale: 1,
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en" className={`${GeistSans.variable} ${GeistMono.variable}`}>
+    <html lang="en" className={`${archivo.variable} ${GeistMono.variable}`} data-scroll-behavior="smooth">
       <body>
         <Providers>
           <Chrome>{children}</Chrome>

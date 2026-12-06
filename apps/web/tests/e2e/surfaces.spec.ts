@@ -115,8 +115,10 @@ test("every_surface_renders_without_console_errors", async ({ page }) => {
     await expect(page.getByTestId("status-pill")).toHaveText("Preview data");
   }
   expect(await page.locator("html").getAttribute("lang")).toBe("en");
+  // the landing is its own page now, with the way into the app in its nav
   await page.goto("/");
-  await expect(page).toHaveURL(/\/trade$/);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Leverage that can't be liquidated.");
+  await expect(page.getByRole("link", { name: "Open app" })).toHaveAttribute("href", "/trade");
 });
 
 test("metadata route validates the mint and the images are static files", async ({ request }) => {

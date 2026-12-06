@@ -11,6 +11,11 @@ html {
   text-size-adjust: 100%;
 }
 
+/* in-page anchors on the landing glide; Next turns this off during route changes (data-scroll-behavior on <html>) */
+html:has([data-landing]) {
+  scroll-behavior: smooth;
+}
+
 body {
   margin: 0;
   background: var(--ground);
@@ -18,8 +23,8 @@ body {
   font-family: var(--font-body);
   font-size: var(--t-body);
   line-height: 1.45;
-  font-feature-settings: "ss01", "cv11";
   -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
   text-rendering: optimizeLegibility;
 }
 
@@ -74,7 +79,7 @@ button:disabled {
 }
 
 ::selection {
-  background: var(--accent-wash);
+  background: color-mix(in srgb, var(--accent) 28%, transparent);
 }
 
 .num {
@@ -96,6 +101,9 @@ button:disabled {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  html:has([data-landing]) {
+    scroll-behavior: auto;
+  }
   *,
   *::before,
   *::after {

@@ -8,10 +8,11 @@
   justify-content: space-between;
   gap: var(--s-5);
   padding-bottom: var(--s-5);
-  border-bottom: 1px solid var(--ink);
+  border-bottom: 1px solid var(--rule-strong);
 }
 .head h1 {
   font-family: var(--font-display);
+  font-stretch: var(--display-stretch);
   font-size: var(--t-title);
   font-weight: var(--display-weight);
   letter-spacing: var(--display-tracking);
@@ -79,7 +80,7 @@
   gap: 6px;
 }
 .tagStrong {
-  border-color: var(--ink);
+  border-color: var(--rule-strong);
   color: var(--ink);
 }
 
@@ -103,8 +104,9 @@
   display: grid;
   gap: var(--s-3);
   padding: var(--s-4);
-  border: 1px solid var(--ink);
-  border-radius: var(--radius-s);
+  border: 1px solid var(--rule-strong);
+  border-radius: var(--radius-l);
+  background: var(--ground-raised);
   font-size: 13px;
 }
 .panelActions {

@@ -10,6 +10,7 @@ import { useActivity, useChain, useMarkets, useMarks, useNow, useSeriesList, use
 import { fmtAgo, fmtPrice, fmtUnits, fmtUsd, fmtUsdCompact, fpToNumber, parseUnits, parseUsd } from "@/lib/format";
 import type { KActivity } from "@/lib/keeper";
 import { fitAccountLimit } from "@/lib/fit";
+import { SITE } from "@/lib/site";
 import { TxError, explainError, sendInstructions } from "@/lib/tx";
 import { VAULT_BUSY_TEXT, VAULT_BUSY_TITLE, withVaultBusyRetry } from "@/lib/vault-busy";
 import { useSender } from "@/lib/wallet/WalletProvider";
@@ -72,9 +73,8 @@ export function VaultView() {
     <div className={s.page}>
       <header className={s.head}>
         <h1>Vault</h1>
-        <p className={ui.muted}>
-          The vault sells every protected position, hedges the delta on Phoenix perps, and keeps the protection fees. Depositors own it pro rata
-          through vault shares.
+        <p className={ui.muted} data-testid="vault-intro">
+          {SITE.vaultIntro} Depositors own it pro rata through vault shares.
         </p>
       </header>
 
@@ -141,7 +141,7 @@ function Exposure({
   const fmtU = (x: number) => (Math.abs(x) >= 100 ? x.toFixed(1) : Math.abs(x) >= 1 ? x.toFixed(3) : x.toFixed(4));
   return (
     <section aria-labelledby="exposure" className={s.exposure}>
-      <SectionHead id="exposure" title="Exposure by market" note="Holders' delta is what the vault is short; the hedge offsets it on Phoenix." />
+      <SectionHead id="exposure" title="Exposure by market" note={SITE.exposureNote} />
       <div className={s.tableWrap}>
         <table className={s.table} data-testid="exposure-table">
           <thead>

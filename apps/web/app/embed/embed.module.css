@@ -4,6 +4,8 @@
   padding-top: var(--s-6);
 }
 .head h1 {
+  font-family: var(--font-display);
+  font-stretch: var(--display-stretch);
   font-size: var(--t-title);
   font-weight: var(--display-weight);
   letter-spacing: var(--display-tracking);
@@ -15,7 +17,7 @@
 }
 .host {
   width: 100%;
-  border: 1px solid var(--ink);
+  border: 1px solid var(--hairline-strong);
   border-radius: var(--radius-l);
 }
 .hostBar {
@@ -113,8 +115,9 @@
   display: grid;
   gap: var(--s-2);
   padding: var(--s-3);
-  border: 1px solid var(--ink);
-  border-radius: var(--radius-s);
+  border: 1px solid var(--rule-strong);
+  border-radius: var(--radius-l);
+  background: var(--ground-raised);
 }
 .approveBtns {
   display: flex;

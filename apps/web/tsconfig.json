@@ -35,10 +35,13 @@
     ".next/types/**/*.ts",
     ".next/dev/types/**/*.ts",
     ".next-fixture/types/**/*.ts",
-    ".next-fixture/dev/types/**/*.ts"
+    ".next-fixture/dev/types/**/*.ts",
+    ".next-fixture-mainnet/types/**/*.ts",
+    ".next-fixture-mainnet/dev/types/**/*.ts"
   ],
   "exclude": [
     "node_modules",
-    ".next-fixture"
+    ".next-fixture",
+    ".next-fixture-mainnet"
   ]
 }

@@ -2,10 +2,11 @@
 import { useMemo } from "react";
 import { address } from "@solana/kit";
 import { ERROR_MESSAGES, ERROR_NAMES, SETTLE_MIN_SAMPLES, UNWICKED_PROGRAM_ID, type UnwickedErrorName, seriesLabel } from "@unwicked/sdk";
-import { CLUSTER_LABEL, FIXTURE, VERIFIED_BUILD_HASH } from "@/lib/config";
+import { FIXTURE, VERIFIED_BUILD_HASH } from "@/lib/config";
 import { useActivity, useChain, useHealth, useMarkets, useNow, useOracle, useVault } from "@/lib/data";
 import { fmtAgo, fmtPrice, fmtUsd, fpToNumber } from "@/lib/format";
 import type { KActivity } from "@/lib/keeper";
+import { SITE } from "@/lib/site";
 import { AddrLink, SectionHead, Skeleton, TxLink, ui } from "@/components/ui";
 import s from "./proof.module.css";
 
@@ -87,12 +88,12 @@ export function ProofView() {
           <div>
             <dt>Verified build</dt>
             <dd className="num" data-testid="build-hash">
-              {VERIFIED_BUILD_HASH || <span className={ui.faint}>published with the mainnet deploy</span>}
+              {VERIFIED_BUILD_HASH || <span className={ui.faint}>published with the deploy</span>}
             </dd>
           </div>
           <div>
             <dt>Cluster</dt>
-            <dd>{FIXTURE ? "Preview data" : CLUSTER_LABEL}</dd>
+            <dd>{FIXTURE ? "Preview data" : SITE.networkLabel}</dd>
           </div>
           <div>
             <dt>Keeper</dt>

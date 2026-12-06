@@ -35,8 +35,6 @@ export const VERIFIED_BUILD_HASH = process.env.NEXT_PUBLIC_VERIFIED_BUILD_HASH |
 /** Wallet Standard chain id for the configured cluster. */
 export const CHAIN_ID: `solana:${string}` = CLUSTER === "mainnet-beta" ? "solana:mainnet" : `solana:${CLUSTER}`;
 
-export const CLUSTER_LABEL = CLUSTER === "mainnet-beta" ? "Mainnet" : CLUSTER === "devnet" ? "Devnet" : "Testnet";
-
 /** Slippage tolerances in bps. */
 export const BUY_SLIPPAGE_BPS = 50;
 export const CLOSE_SLIPPAGE_BPS = 100;
