@@ -4,13 +4,9 @@
  * No network, no chain: `init-devnet.ts` and `verify-onchain.ts --cluster devnet` do the I/O.
  */
 import { dirname, join } from "node:path";
-import type { Address } from "@solana/kit";
 import {
   CACHE_FRESH_SLOTS,
   GENESIS_HASH,
-  MAINNET_MARK_MAX_AGE_SLOTS,
-  MIRROR_MAX_STEP_BPS,
-  type MarkPost,
   type MirrorEntry,
   type Network,
   networkOfGenesisHash,
@@ -18,7 +14,6 @@ import {
 } from "@unwicked/sdk";
 import { DEFAULT_KEEPER_KEYPAIR, KEY_DIR } from "./constants.ts";
 import { DEFAULTS, LAUNCH_MARKETS, type LaunchMarket } from "./markets.ts";
-import type { MapMarkEntry } from "./perp-map.ts";
 
 export const DEVNET_RPC = "https://api.devnet.solana.com";
 /** Read-only source of the marks. Nothing is ever sent to it. */
@@ -57,91 +52,9 @@ export function clusterProblems(genesisHash: string, want: Network): string[] {
   return [`the rpc is ${got ?? `an unknown cluster (genesis ${genesisHash})`}, expected ${want} (genesis ${GENESIS_HASH[want]})`];
 }
 
-// ------------------------------------------------------------------ relay selection
+// ------------------------------------------------------------------ relay selection (shared with the keeper)
 
-export interface PostableInput {
-  /** Launch symbols in the order they are posted. */
-  symbols: readonly string[];
-  /** Phoenix mainnet PerpAssetMap entries by symbol, as read now. */
-  entries: ReadonlyMap<string, MapMarkEntry>;
-  /** Current mainnet slot (the clock the mark's age is judged on). */
-  mainnetSlot: bigint;
-  /** Current devnet slot. */
-  devnetSlot: bigint;
-  /** The mirror's entries now (empty before the first post). */
-  mirror: readonly MirrorEntry[];
-  maxAgeSlots?: bigint;
-}
-
-export interface Skipped {
-  symbol: string;
-  reason: string;
-}
-
-export interface Postable {
-  posts: { symbol: string; post: MarkPost; ageSlots: bigint }[];
-  skipped: Skipped[];
-}
-
-const sameBytes = (a: Uint8Array, b: Uint8Array) => a.length === b.length && a.every((x, i) => x === b[i]);
-
-/**
- * Entries `post_marks` would accept right now. An entry is left out, never posted stale or half-valid, when:
- * it is missing from the map; its mark is 0; its mainnet slot is older than `MAINNET_MARK_MAX_AGE_SLOTS`
- * (devnet freshness then lapses and sales halt, fail closed); the mark has not advanced past the mirror's
- * source slot; the mirror entry was already written in this devnet slot; the move from a mark posted within
- * `CACHE_FRESH_SLOTS` is over the 10% step bound; or a static field differs from the mirror's (immutable).
- * Leaving one out matters because the program reverts the WHOLE call when one entry is refused.
- */
-export function selectPostable(i: PostableInput): Postable {
-  const maxAge = i.maxAgeSlots ?? BigInt(MAINNET_MARK_MAX_AGE_SLOTS);
-  const out: Postable = { posts: [], skipped: [] };
-  const skip = (symbol: string, reason: string) => out.skipped.push({ symbol, reason });
-  for (const symbol of i.symbols) {
-    const e = i.entries.get(symbol);
-    if (!e) {
-      skip(symbol, "not in Phoenix's PerpAssetMap");
-      continue;
-    }
-    if (e.markTicks === 0n) {
-      skip(symbol, "mainnet mark is 0");
-      continue;
-    }
-    const age = i.mainnetSlot - e.markSlot;
-    if (age > maxAge) {
-      skip(symbol, `mainnet mark is ${age} slots old (limit ${maxAge}); not posted, devnet sales for it halt`);
-      continue;
-    }
-    const cur = i.mirror.find((m) => m.assetIndex === e.slot);
-    if (cur) {
-      if (cur.marketAccount !== e.marketAccount || cur.tickSize !== e.tickSize || cur.assetId !== e.assetId || cur.baseLotDecimals !== e.baseLotDecimals || !sameBytes(cur.symbol, e.symbolBytes)) {
-        skip(symbol, "static fields differ from the mirror's (immutable there); needs a program decision");
-        continue;
-      }
-      if (e.markSlot <= cur.sourceSlot) {
-        skip(symbol, `mainnet mark slot ${e.markSlot} has not advanced past the mirror's ${cur.sourceSlot}`);
-        continue;
-      }
-      if (cur.postedSlot >= i.devnetSlot) {
-        skip(symbol, "the mirror entry was already written in this devnet slot");
-        continue;
-      }
-      if (i.devnetSlot - cur.postedSlot <= BigInt(CACHE_FRESH_SLOTS)) {
-        const diff = e.markTicks > cur.markTicks ? e.markTicks - cur.markTicks : cur.markTicks - e.markTicks;
-        if (diff * 10_000n > cur.markTicks * BigInt(MIRROR_MAX_STEP_BPS)) {
-          skip(symbol, `mark moved ${cur.markTicks} -> ${e.markTicks} ticks, past the ${MIRROR_MAX_STEP_BPS / 100}% step bound`);
-          continue;
-        }
-      }
-    }
-    out.posts.push({
-      symbol,
-      ageSlots: age,
-      post: { assetIndex: e.slot, symbol: e.symbolBytes, marketAccount: e.marketAccount as Address, tickSize: e.tickSize, assetId: e.assetId, baseLotDecimals: e.baseLotDecimals, markTicks: e.markTicks, sourceSlot: e.markSlot },
-    });
-  }
-  return out;
-}
+export { selectPostable, type Postable, type PostableInput, type Skipped } from "@unwicked/sdk";
 
 /** The only builder skip that is not a failure: the calendar has no series to create right now. Anything else means the step could not be built. */
 export const isBenignSkip = (reason: string): boolean => /nothing to create/.test(reason);

@@ -19,6 +19,8 @@ export const MEASURED_CU = {
   /** update_series with 16 used strike slots (666k to 711k, about 40k to 44k per used slot) */
   updateSeries16: 711_000,
   updateSeriesPerSlot: 44_000,
+  /** update_series with 1 used strike slot, devnet build (SBPF v3) */
+  updateSeries1: 56_680,
   /** refresh_nav at the launch layout (10 markets, 3 trader accounts) with no live series */
   refreshNav0: 131_000,
   /** refresh_nav at 24 live series, each holding a position in its last strike slot (the emptiness check reads all 16) */
@@ -30,8 +32,12 @@ export const MEASURED_CU = {
 /** Headroom factor every budget must clear. */
 export const CU_HEADROOM = 1.3;
 
-/** update_series: a small fixed part plus 58k per used strike slot (44k measured x 1.3), capped at the tx maximum. */
-export const UPDATE_SERIES_BASE_CU = 20_000;
+/**
+ * update_series: a fixed part plus 58k per used strike slot (44k measured x 1.3), capped at the tx maximum.
+ * The fixed part is 30k: a series with one used slot measured 56,680 on the devnet build (SBPF v3), which
+ * left 78,000 only 27% over; 88,000 leaves 55%.
+ */
+export const UPDATE_SERIES_BASE_CU = 30_000;
 export const UPDATE_SERIES_PER_SLOT_CU = 58_000;
 
 /** Limit to request for one update_series whose series has `usedSlots` used strike slots. */

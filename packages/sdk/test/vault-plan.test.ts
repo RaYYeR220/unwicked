@@ -22,6 +22,9 @@ describe("compute budgets", () => {
     expect(updateSeriesCu(16)).toBeGreaterThanOrEqual(MEASURED_CU.updateSeries16 * 1.3);
     expect(updateSeriesCu(16)).toBeLessThanOrEqual(MAX_TX_CU);
   });
+  it("update_series with one used slot keeps 30% headroom over the devnet measurement", () => {
+    expect(updateSeriesCu(1)).toBeGreaterThanOrEqual(MEASURED_CU.updateSeries1 * 1.3);
+  });
   it("scales with used slots and never exceeds the tx maximum", () => {
     expect(updateSeriesCu(0)).toBeLessThan(updateSeriesCu(1));
     expect(updateSeriesCu(8)).toBeLessThan(updateSeriesCu(16));
