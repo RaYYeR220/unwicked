@@ -25,7 +25,7 @@ Where it stands: live on Solana devnet with test USDC (marks relayed from Phoeni
 | The devnet lifecycle on mirror marks runs locally on the v3 binary. | `cargo test -p unwicked --features devnet --test devnet` (`full_lifecycle_on_mirror_marks`), after `anchor build -- --features devnet` |
 | The deployed program is this code. | Devnet executable hash `af35f04055abe318fd2661abf8fe29b039c3efcc87cb6b5d6ea59876b52e6ffc`, deploy `3tGWP56oFpZk2oteZ1VRhJ4F19HtDnjBaAGFJS3PCtpeY6dZ7VQf1ZMRQga5A1fuPyAbhpBSCQebaL3KC9bauzPV`, `solana-verify get-program-hash`; `pnpm verify:devnet` (158 PASS, 0 FAIL on 6 Dec 2026, launch amounts proven from their recorded transactions) |
 | The mainnet build is ready. | SBPF v0, executable hash `394616601db30a39aba6572e76bd69a8cd4002a5004d21bfe19509a3261f437d`, `deployments/mainnet.json`, [DEPLOY.md](DEPLOY.md); `pnpm register:hedger` and `pnpm init:mainnet` dry runs. Not deployed. |
-| Video walkthrough. | {{VIDEO_URL}} |
+| Video walkthrough. | Pitch (2:45): https://youtu.be/nXPpzIdxbRY · Code walkthrough (4:41): https://youtu.be/SrJ6Llrsom4 |
 
 ## A reason it belongs on Solana
 

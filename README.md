@@ -2,6 +2,8 @@
 
 **Leverage that can't be liquidated.**
 
+Videos: [pitch, 2:45](https://youtu.be/nXPpzIdxbRY) · [code walkthrough, 4:41](https://youtu.be/SrJ6Llrsom4) · Live: https://unwicked.vercel.app
+
 **Status: live on Solana devnet** at https://unwicked.vercel.app with test USDC and a keeper at https://136-115-247-9.sslip.io. The vault is not hedged on devnet, and the mainnet build is ready but not deployed: see [Status](#status).
 
 You called the week right and still lost your margin: a wick took out your 10x long on Tuesday, and by Friday the price was back above your liquidation price. In our backtest on BTC, ETH and SOL that happened to more than half of the 10x weekly longs a perp liquidated (55.3%, table at the bottom).

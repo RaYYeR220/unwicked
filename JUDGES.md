@@ -4,6 +4,8 @@ Unwicked sells leverage that can't be liquidated: a protected long or short on a
 
 Where it stands: **live on Solana devnet** with test USDC, marks relayed from Phoenix mainnet by our keeper, and a vault that is **not hedged** there (Phoenix perps do not exist on devnet). The Phoenix hedge is proven in tests against Phoenix's mainnet binaries. The mainnet build is ready and not deployed. Details: [README](README.md#status).
 
+Videos: [pitch, 2:45](https://youtu.be/nXPpzIdxbRY) · [code walkthrough, 4:41](https://youtu.be/SrJ6Llrsom4).
+
 Every step below works without a wallet.
 
 ## 1. Place a trade on devnet (1 min)
