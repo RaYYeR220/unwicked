@@ -434,7 +434,7 @@ describe("evaluateDevnet", () => {
   it("checks the vault, the market table (with the $50,000 devnet cap), series and params age", () => {
     const s = good();
     expect(fails(evaluateDevnet({ ...s, shareSupply: 0n }, expectOk())).join()).toMatch(/not seeded/);
-    expect(fails(evaluateDevnet({ ...s, vaultUsdcBalance: 0n }, expectOk())).join()).toMatch(/holds no test USDC/);
+    expect(fails(evaluateDevnet({ ...s, vaultUsdcBalance: 0n }, expectOk())).join()).toMatch(/vault holds 0 micro test USDC, below the 100000000000 seed/);
     const capped = s.markets.map((m, i) => (i === 3 ? { ...m, market: { ...m.market!, maxOpenNotionalUsdc: 5_000_000_000n } } : m));
     expect(fails(evaluateDevnet({ ...s, markets: capped as never }, expectOk())).join()).toMatch(/NVDA: market params differ from the devnet table: maxOpenNotional 5000000000/);
     expect(fails(evaluateDevnet({ ...s, series: [] }, expectOk())).join()).toMatch(/no live open series/);
@@ -444,6 +444,9 @@ describe("evaluateDevnet", () => {
   it("checks N9: seed deposit, $50,000 caps, demo wallet funds, and that the record is not the mainnet build", () => {
     const s = good();
     expect(fails(evaluateDevnet({ ...s, deployerShares: 1n }, expectOk())).join()).toMatch(/seed deposit/);
+    expect(fails(evaluateDevnet({ ...s, deployerShares: 99_000_000_000n }, expectOk())).join()).toMatch(/below the 100000000000/);
+    expect(fails(evaluateDevnet({ ...s, vaultUsdcBalance: 99_000_000_000n }, expectOk())).join()).toMatch(/below the 100000000000 seed/);
+    expect(fails(evaluateDevnet({ ...s, deployerShares: 100_000_000_000n, vaultUsdcBalance: 100_000_000_000n }, expectOk()))).toEqual([]);
     expect(fails(evaluateDevnet({ ...s, demo: { sol: 1n, usdc: 999_999_999n } }, expectOk())).join()).toMatch(/demo wallet .* holds 999999999/);
     expect(fails(evaluateDevnet(s, expectOk({ demoWallet: undefined }))).join()).toMatch(/no demo wallet recorded/);
     const lowCap = rows.map((r) => ({ ...r, maxOpenNotionalUsd: 5_000 }));

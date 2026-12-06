@@ -127,15 +127,21 @@ export function evaluateDevnet(s: DevnetState, e: DevnetExpect): Line[] {
     L.push(check(v.shareMint === s.derived.shareMint, "share mint is the share-mint PDA", `share mint is ${v.shareMint}`));
     L.push(check(s.shareMintOwner === TOKEN_2022, "share mint is owned by Token-2022", `share mint owner is ${s.shareMintOwner ?? "missing"}, expected Token-2022`));
     L.push(check(s.shareSupply > 0n, `vault is seeded (${s.shareSupply} share units minted)`, "vault is not seeded: no shares minted"));
-    // N9: the seed deposit is 100,000 test USDC, minted 1:1 into shares at the first deposit (deposit floor 99%, as init sends it)
+    // N9: the seed deposit is exactly 100,000 test USDC and the first deposit mints shares 1:1, so the deployer must hold at least that many share units
     L.push(
       check(
-        s.deployerShares >= (DEVNET_SEED_USDC * 99n) / 100n,
+        s.deployerShares >= DEVNET_SEED_USDC,
         `seed deposit: the deployer holds ${s.deployerShares} share units (seed ${DEVNET_SEED_USDC} micro test USDC)`,
-        `seed deposit: the deployer holds ${s.deployerShares} share units, below the ${(DEVNET_SEED_USDC * 99n) / 100n} a ${DEVNET_SEED_USDC} micro test USDC seed gives`,
+        `seed deposit: the deployer holds ${s.deployerShares} share units, below the ${DEVNET_SEED_USDC} a 100,000 test USDC seed mints 1:1 (a short seed, or the deployer withdrew shares)`,
       ),
     );
-    L.push(check(s.vaultUsdcBalance > 0n, `vault holds ${s.vaultUsdcBalance} micro test USDC`, "vault holds no test USDC"));
+    L.push(
+      check(
+        s.vaultUsdcBalance >= DEVNET_SEED_USDC,
+        `vault holds ${s.vaultUsdcBalance} micro test USDC (seed ${DEVNET_SEED_USDC})`,
+        `vault holds ${s.vaultUsdcBalance} micro test USDC, below the ${DEVNET_SEED_USDC} seed (short seed, or USDC left the vault)`,
+      ),
+    );
   }
 
   // ---- markets
