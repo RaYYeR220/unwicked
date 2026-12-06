@@ -7,7 +7,8 @@ import { DEFAULTS, type LaunchMarket, type PhoenixMarketInfo } from "./markets.t
 import { capabilityNames, hasCapabilities } from "./phoenix.ts";
 import type { OnchainState } from "./state.ts";
 
-export type Status = "PASS" | "FAIL" | "SKIP";
+/** INFO is a reading, not a check: printed, never counted by `summarize` and never a reason to exit non-zero. */
+export type Status = "PASS" | "FAIL" | "SKIP" | "INFO";
 export interface Line {
   status: Status;
   text: string;
@@ -42,6 +43,7 @@ export interface Expect {
 export const pass = (text: string): Line => ({ status: "PASS", text });
 export const fail = (text: string): Line => ({ status: "FAIL", text });
 export const skip = (text: string): Line => ({ status: "SKIP", text });
+export const info = (text: string): Line => ({ status: "INFO", text });
 export const check = (ok: boolean, good: string, bad: string): Line => (ok ? pass(good) : fail(bad));
 
 export const short = (a: string) => `${a.slice(0, 4)}..${a.slice(-4)}`;

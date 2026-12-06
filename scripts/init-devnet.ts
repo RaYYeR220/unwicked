@@ -388,6 +388,9 @@ async function main() {
     throw new Error(`${symbol}: no fresh Phoenix mainnet mark to post (market closed or the feed is stale); try again later`);
   }
 
+  /** Set when this run's demo_wallet step mints the demo wallet its test USDC (the launch's `demoFund`). */
+  let demoMinted = false;
+
   async function build(id: string, state: DevnetState): Promise<Built> {
     const [kind, a, b] = id.split(":");
     switch (kind) {
@@ -509,6 +512,7 @@ async function main() {
         if (state.demo.usdc < demoUsdc) {
           if (!state.testMint.exists) return { skip: "the test USDC mint does not exist yet" };
           ixs.push(mintToCheckedIx(keys.mint.address, demoAta, keys.faucet.signer, demoUsdc - state.demo.usdc, TEST_USDC_DECIMALS));
+          demoMinted = true;
         }
         return { txs: [{ label: `fund demo wallet ${demo.address}`, ixs }] };
       }
@@ -715,6 +719,10 @@ async function main() {
       demoWallet: keys.demo.existed ? keys.demo.address : null,
       lookupTable: lut,
       signatures: recs.flatMap((r) => r.signatures),
+      named: {
+        seedDeposit: recs.find((r) => r.id === "seed_deposit")?.signatures.at(-1),
+        demoFund: demoMinted ? recs.find((r) => r.id === "demo_wallet")?.signatures.at(-1) : undefined,
+      },
       failed: didFail,
       now: new Date().toISOString(),
     });

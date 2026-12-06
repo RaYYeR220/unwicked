@@ -78,7 +78,11 @@ export interface DevnetDeploymentsFile {
   markets?: Record<string, string>;
   demoWallet?: string | null;
   lookupTable?: string | null;
-  signatures?: { deploy?: string | null; init?: string[]; smoke?: string[] };
+  /**
+   * `seedDeposit` and `demoFund` name the launch transfers `verify:devnet` re-reads (vault +100,000 and demo wallet
+   * +1,000 test USDC): the launch facts stay provable after trades have moved the live balances.
+   */
+  signatures?: { deploy?: string | null; init?: string[]; smoke?: string[]; seedDeposit?: string | null; demoFund?: string | null };
   [k: string]: unknown;
 }
 
@@ -97,11 +101,16 @@ export interface DevnetDeploymentsUpdate {
   demoWallet?: string | null;
   lookupTable?: string;
   signatures: string[];
+  /** The seed deposit and the demo wallet's test USDC funding of this run, if it sent them. */
+  named?: { seedDeposit?: string; demoFund?: string };
   failed: boolean;
   now: string;
 }
 
-/** New devnet file content from the current one. `executableHash` is kept exactly as recorded. */
+/**
+ * New devnet file content from the current one. `executableHash` is kept exactly as recorded, and so are the named
+ * launch transfers once recorded: a later run (a demo SOL top-up, say) never replaces them.
+ */
 export function mergeDevnetDeployments(cur: DevnetDeploymentsFile, u: DevnetDeploymentsUpdate): DevnetDeploymentsFile {
   return {
     ...cur,
@@ -119,7 +128,12 @@ export function mergeDevnetDeployments(cur: DevnetDeploymentsFile, u: DevnetDepl
     markets: u.markets,
     demoWallet: u.demoWallet ?? cur.demoWallet ?? null,
     lookupTable: u.lookupTable ?? cur.lookupTable ?? null,
-    signatures: { ...cur.signatures, init: [...new Set([...(cur.signatures?.init ?? []), ...u.signatures])] },
+    signatures: {
+      ...cur.signatures,
+      init: [...new Set([...(cur.signatures?.init ?? []), ...u.signatures])],
+      ...(!cur.signatures?.seedDeposit && u.named?.seedDeposit ? { seedDeposit: u.named.seedDeposit } : {}),
+      ...(!cur.signatures?.demoFund && u.named?.demoFund ? { demoFund: u.named.demoFund } : {}),
+    },
     updatedAt: u.now,
   };
 }

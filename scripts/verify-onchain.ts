@@ -13,6 +13,8 @@
  *
  * `--cluster devnet` verifies the devnet build against deployments/devnet.json instead (mark mirror, test USDC mint,
  * relayer, no Phoenix hedger): same rigor, same PASS / FAIL / SKIP lines. The rpc must really be devnet (genesis hash).
+ * The launch amounts are proven from the recorded seed-deposit and demo-funding transactions; today's vault and demo
+ * balances are printed as INFO lines, which never fail the run.
  */
 import { readFileSync } from "node:fs";
 import { UNWICKED_PROGRAM_ID } from "@unwicked/sdk";
@@ -30,9 +32,9 @@ import { readOnchain } from "./lib/state.ts";
 import { type TxCheck, evaluate, exitCode, formatLine, summarize } from "./lib/verify-lines.ts";
 import { DEVNET_MARKETS, DEVNET_RPC, clusterProblems } from "./lib/devnet.ts";
 import { readDevnet } from "./lib/devnet-state.ts";
-import { evaluateDevnet } from "./lib/verify-devnet-lines.ts";
+import { type ParsedTxLike, evaluateDevnet, readTransfer } from "./lib/verify-devnet-lines.ts";
 import type { DevnetDeploymentsFile } from "./lib/deployments.ts";
-import { MARK_MIRROR_ADDRESS } from "@unwicked/sdk";
+import { MARK_MIRROR_ADDRESS, associatedTokenPda } from "@unwicked/sdk";
 
 const args = parseArgs(process.argv.slice(2));
 const here = dirname(fileURLToPath(import.meta.url));
@@ -87,6 +89,17 @@ async function mainDevnet() {
     lookupTable = { address: dep.lookupTable, exists: !!acc, addressCount: count };
   }
   const recorded = [...(dep.signatures?.deploy ? [dep.signatures.deploy] : []), ...(dep.signatures?.init ?? []), ...(dep.signatures?.smoke ?? [])];
+  // the launch transfers, read back: the token change of the vault USDC account and of the demo wallet's test USDC account
+  const transfer = async (sig: string | null | undefined, account: string | undefined) => {
+    if (!sig || !account) return undefined;
+    const tx = await rpc.getTransaction(sig as any, { encoding: "jsonParsed", maxSupportedTransactionVersion: 0, commitment: "confirmed" }).send();
+    return readTransfer(sig, tx as unknown as ParsedTxLike | null, account);
+  };
+  const demoAta = dep.demoWallet && dep.testUsdcMint ? (await associatedTokenPda(dep.demoWallet as any, dep.testUsdcMint as any))[0] : undefined;
+  const launchTransfers = {
+    seedDeposit: await transfer(dep.signatures?.seedDeposit, state.derived.vaultUsdc),
+    demoFund: await transfer(dep.signatures?.demoFund, demoAta),
+  };
   const lines = evaluateDevnet(state, {
     genesisHash,
     deployer,
@@ -100,6 +113,7 @@ async function mainDevnet() {
     testUsdcMint: dep.testUsdcMint ?? undefined,
     markMirror: dep.markMirror,
     demoWallet: dep.demoWallet ?? undefined,
+    launchTransfers,
     markets: DEVNET_MARKETS,
     txs: await signatureChecks(rpc, recorded),
     lookupTable,
@@ -111,8 +125,9 @@ async function mainDevnet() {
   console.log("");
   for (const l of lines) console.log(formatLine(l));
   const t = summarize(lines);
+  const infos = lines.filter((l) => l.status === "INFO").length;
   console.log("");
-  console.log(`${t.pass} PASS, ${t.fail} FAIL, ${t.skip} SKIP`);
+  console.log(`${t.pass} PASS, ${t.fail} FAIL, ${t.skip} SKIP${infos ? ` (+${infos} INFO: live balances, not checks)` : ""}`);
   process.exitCode = exitCode(lines);
 }
 

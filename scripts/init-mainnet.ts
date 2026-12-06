@@ -15,7 +15,7 @@
  *   --keeper [KEEPER_PUBKEY]             --risk-authority [RISK_AUTHORITY_PUBKEY]
  *   --keeper-keypair [KEEPER_KEYPAIR_PATH]   the lookup table's authority (the keeper extends it later)
  *   --seed-usdc 100  --collateral-usdc 60  --isolated-usdc 10   (USDC; seed >= collateral + isolated x subaccounts)
- *   --demo-sol 0.05  --demo-usdc 5  --demo-keypair [DEMO_KEYPAIR_PATH]
+ *   --demo-sol 0.05  --demo-usdc 50  --demo-keypair [DEMO_KEYPAIR_PATH]
  *   --lookup-table [LOOKUP_TABLE_ADDRESS]  --phoenix-api [PHOENIX_API_BASE]  --saved-markets <file>
  *   --only <step id prefix>  --out-dir <dir>
  */
@@ -129,7 +129,7 @@ const seedUsdc = usdcToMicro(str(args, "seed-usdc") ?? "0");
 const collateralUsdc = usdcToMicro(str(args, "collateral-usdc") ?? "0");
 const isolatedUsdc = usdcToMicro(str(args, "isolated-usdc") ?? "10");
 const demoSol = solToLamports(str(args, "demo-sol") ?? "0.05");
-const demoUsdc = usdcToMicro(str(args, "demo-usdc") ?? "5");
+const demoUsdc = usdcToMicro(str(args, "demo-usdc") ?? "50"); // a demo trade is $15 of margin plus its fee
 
 const out = (s = "") => console.log(s);
 const ix8 = Object.fromEntries((idl.instructions as { name: string; discriminator: number[] }[]).map((i) => [Buffer.from(i.discriminator).toString("hex"), i.name]));

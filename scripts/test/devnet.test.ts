@@ -17,12 +17,12 @@ import {
 } from "../lib/devnet.ts";
 import { type DevnetPlanOptions, planDevnetSteps } from "../lib/devnet-plan.ts";
 import { type DevnetState, parseMint } from "../lib/devnet-state.ts";
-import { type DevnetExpect, evaluateDevnet } from "../lib/verify-devnet-lines.ts";
+import { type DevnetExpect, type ParsedTxLike, evaluateDevnet, readTransfer } from "../lib/verify-devnet-lines.ts";
 import { type DevnetDeploymentsFile, checkRecordedHash, mergeDevnetDeployments } from "../lib/deployments.ts";
 import { DEFAULTS, LAUNCH_MARKETS, parsePhoenixMarkets } from "../lib/markets.ts";
 import { MAP_ENTRY_LEN, MAP_HEADER_LEN, entryRange, parseMarkEntry } from "../lib/perp-map.ts";
 import { DEPLOYER } from "../lib/constants.ts";
-import { exitCode, formatLine } from "../lib/verify-lines.ts";
+import { exitCode, formatLine, summarize } from "../lib/verify-lines.ts";
 
 const A = (s: string) => s as Address;
 const NOW = 1_800_000_000;
@@ -320,6 +320,43 @@ describe("devnet deployments file", () => {
     expect(t.executableHash).toMatch(/^[0-9a-f]{64}$/);
     expect(t.markMirror).toBe(MARK_MIRROR_ADDRESS);
     expect(Object.keys(t.markets ?? {})).toEqual(LAUNCH_MARKETS.map((m) => m.symbol));
+    // the launch transfers verify:devnet re-reads are named, and are init transactions of the same launch
+    expect(t.signatures?.seedDeposit).toBe("4whUfXkSW2dSxD5YCLE5erVkq1bMrhbftz9qcLHWTfCdkV1j2aNZ6beyG5MzXykG4CPRPyBX9W224TqcAnqXXDmH");
+    expect(t.signatures?.demoFund).toBe("TvEP4jAZkEVb6E4bPcYyL1LQ11beBtxvjSFtsnhxxFvkg6e1aY5MbKMkNWUuYetACUe7NTWPTDJR7RfGDxwxF1z");
+    expect(t.signatures?.init).toEqual(expect.arrayContaining([t.signatures!.seedDeposit!, t.signatures!.demoFund!]));
+  });
+  it("records the named launch transfers once and never replaces them on a later run", () => {
+    const first = mergeDevnetDeployments({}, { ...upd, named: { seedDeposit: "seed1", demoFund: "fund1" } });
+    expect(first.signatures).toMatchObject({ seedDeposit: "seed1", demoFund: "fund1" });
+    const later = mergeDevnetDeployments(first, { ...upd, named: { seedDeposit: "seed2", demoFund: "topup2" } });
+    expect(later.signatures).toMatchObject({ seedDeposit: "seed1", demoFund: "fund1" });
+    expect(mergeDevnetDeployments({}, upd).signatures).not.toHaveProperty("seedDeposit");
+  });
+});
+
+describe("launch transfers (readTransfer)", () => {
+  const VAULT_USDC = "96BoFf4m1RyrukFpAAEU3pPYCmjfX7xi1EiuNKw8f1it";
+  const DEPLOYER_ATA = "8kMRHd9RRJxqBktxorP3noPGYG9R3DJS3rZ5GPJMow76";
+  const DEMO_ATA = "5jF4J8WKdZQPcJkEjDZ8UAN2LRyZWRpWhevM56ghti8A";
+  const TEST_MINT = "3ASDMGjf3aSBMCs5FwwPhLN6PHTRUuJQswhRwtn94KXW";
+  const bal = (accountIndex: number, amount: string, mint = TEST_MINT) => ({ accountIndex, mint, uiTokenAmount: { amount } });
+  // the token balances of the devnet seed deposit as getTransaction(jsonParsed) returns them (keys trimmed to the ones read)
+  const seedTx: ParsedTxLike = {
+    meta: { err: null, preTokenBalances: [bal(1, "100000000000"), bal(2, "0")], postTokenBalances: [bal(0, "100000000000", "APcdSUzBE1EJrNq75gMc5ebPfmfyJgfQXaXcd4nHfEut"), bal(1, "0"), bal(2, "100000000000")] },
+    transaction: { message: { accountKeys: [{ pubkey: "2imNVDRpAACJ8pCXLjFdtESQ8XNkeHANtrnosrgMq8uL" }, { pubkey: DEPLOYER_ATA }, { pubkey: VAULT_USDC }] } },
+  };
+  it("reads the token change of one account: +100,000 into the vault, -100,000 out of the deployer", () => {
+    expect(readTransfer("seed", seedTx, VAULT_USDC)).toEqual({ signature: "seed", status: "ok", account: VAULT_USDC, mint: TEST_MINT, delta: 100_000_000_000n });
+    expect(readTransfer("seed", seedTx, DEPLOYER_ATA).delta).toBe(-100_000_000_000n);
+  });
+  it("a token account created in the transaction counts from zero; an account not in it moved nothing", () => {
+    const fund: ParsedTxLike = { meta: { err: null, preTokenBalances: [], postTokenBalances: [bal(1, "1000000000")] }, transaction: { message: { accountKeys: ["Payer", DEMO_ATA] } } };
+    expect(readTransfer("fund", fund, DEMO_ATA)).toMatchObject({ status: "ok", mint: TEST_MINT, delta: 1_000_000_000n });
+    expect(readTransfer("fund", fund, VAULT_USDC)).toMatchObject({ status: "ok", delta: 0n, mint: undefined });
+  });
+  it("a missing or failed transaction is reported as such", () => {
+    expect(readTransfer("x", null, VAULT_USDC).status).toBe("missing");
+    expect(readTransfer("x", { ...seedTx, meta: { ...seedTx.meta!, err: { InstructionError: [2, { Custom: 6013 }] } } }, VAULT_USDC).status).toBe("failed");
   });
 });
 
@@ -370,10 +407,12 @@ describe("evaluateDevnet", () => {
     markets: rows.map((r, i) => ({ symbol: r.symbol, address: A(`m-${r.symbol}`), market: marketOf(r, i) as never })),
     series: rows.map((r) => ({ address: A(`s-${r.symbol}`), series: { kind: 0, status: 0, expiryTs: BigInt(NOW + 86_400), market: A(`m-${r.symbol}`) } as never })),
   });
+  const seedTx = { signature: "seedSig11", status: "ok" as const, account: "vu", mint: MINT, delta: 100_000_000_000n };
+  const demoTx = { signature: "demoSig11", status: "ok" as const, account: "demoAta", mint: MINT, delta: 1_000_000_000n };
   const expectOk = (over: Partial<DevnetExpect> = {}): DevnetExpect => ({
     genesisHash: GENESIS_HASH.devnet, deployer: DEPLOYER, programHash: "ab".repeat(32), programId: UNWICKED_PROGRAM_ID, keeper: KEEPER, riskAuthority: RISK, relayer: KEEPER,
     faucet: FAUCET, testUsdcMint: MINT, markMirror: MARK_MIRROR_ADDRESS, demoWallet: "Demo1111", markets: rows, txs: [{ signature: "sig1111", status: "ok" }],
-    lookupTable: { address: "LUT", exists: true, addressCount: 60 }, ...over,
+    lookupTable: { address: "LUT", exists: true, addressCount: 60 }, launchTransfers: { seedDeposit: seedTx, demoFund: demoTx }, ...over,
   });
   const fails = (lines: ReturnType<typeof evaluateDevnet>) => lines.filter((l) => l.status === "FAIL").map((l) => l.text);
 
@@ -434,7 +473,6 @@ describe("evaluateDevnet", () => {
   it("checks the vault, the market table (with the $50,000 devnet cap), series and params age", () => {
     const s = good();
     expect(fails(evaluateDevnet({ ...s, shareSupply: 0n }, expectOk())).join()).toMatch(/not seeded/);
-    expect(fails(evaluateDevnet({ ...s, vaultUsdcBalance: 0n }, expectOk())).join()).toMatch(/vault holds 0 micro test USDC, below the 100000000000 seed/);
     const capped = s.markets.map((m, i) => (i === 3 ? { ...m, market: { ...m.market!, maxOpenNotionalUsdc: 5_000_000_000n } } : m));
     expect(fails(evaluateDevnet({ ...s, markets: capped as never }, expectOk())).join()).toMatch(/NVDA: market params differ from the devnet table: maxOpenNotional 5000000000/);
     expect(fails(evaluateDevnet({ ...s, series: [] }, expectOk())).join()).toMatch(/no live open series/);
@@ -445,15 +483,42 @@ describe("evaluateDevnet", () => {
     const s = good();
     expect(fails(evaluateDevnet({ ...s, deployerShares: 1n }, expectOk())).join()).toMatch(/seed deposit/);
     expect(fails(evaluateDevnet({ ...s, deployerShares: 99_000_000_000n }, expectOk())).join()).toMatch(/below the 100000000000/);
-    expect(fails(evaluateDevnet({ ...s, vaultUsdcBalance: 99_000_000_000n }, expectOk())).join()).toMatch(/below the 100000000000 seed/);
-    expect(fails(evaluateDevnet({ ...s, deployerShares: 100_000_000_000n, vaultUsdcBalance: 100_000_000_000n }, expectOk()))).toEqual([]);
-    expect(fails(evaluateDevnet({ ...s, demo: { sol: 1n, usdc: 999_999_999n } }, expectOk())).join()).toMatch(/demo wallet .* holds 999999999/);
+    // the launch amounts come from the recorded transactions: each must exist, succeed, and move exactly N9's amount of test USDC
+    const seed = (over: object) => expectOk({ launchTransfers: { seedDeposit: { ...seedTx, ...over }, demoFund: demoTx } });
+    const fund = (over: object) => expectOk({ launchTransfers: { seedDeposit: seedTx, demoFund: { ...demoTx, ...over } } });
+    expect(fails(evaluateDevnet(s, seed({ delta: 99_000_000_000n }))).join()).toMatch(/seed deposit: tx seed..ig11 put 99000000000 micro test USDC into the vault, expected 100000000000/);
+    expect(fails(evaluateDevnet(s, seed({ status: "missing" }))).join()).toMatch(/seed deposit: tx seedSig11 not found/);
+    expect(fails(evaluateDevnet(s, seed({ status: "failed" }))).join()).toMatch(/seed deposit: tx seedSig11 failed on chain/);
+    expect(fails(evaluateDevnet(s, seed({ mint: "OtherMint" }))).join()).toMatch(/moved OtherMint into the vault, not the test USDC mint/);
+    expect(fails(evaluateDevnet(s, fund({ delta: 999_999_999n }))).join()).toMatch(/demo wallet funding: tx .* put 999999999 micro test USDC into demo wallet Demo..1111, expected 1000000000/);
+    expect(fails(evaluateDevnet(s, expectOk({ launchTransfers: { demoFund: demoTx } }))).join()).toMatch(/seed deposit: no transaction recorded \(deployments\/devnet.json signatures.seedDeposit\)/);
+    expect(fails(evaluateDevnet(s, expectOk({ launchTransfers: { seedDeposit: seedTx } }))).join()).toMatch(/demo wallet funding: no transaction recorded/);
     expect(fails(evaluateDevnet(s, expectOk({ demoWallet: undefined }))).join()).toMatch(/no demo wallet recorded/);
     const lowCap = rows.map((r) => ({ ...r, maxOpenNotionalUsd: 5_000 }));
     expect(fails(evaluateDevnet(s, expectOk({ markets: lowCap }))).join()).toMatch(/max open notional/);
     const mainnetHash = "394616601db30a39aba6572e76bd69a8cd4002a5004d21bfe19509a3261f437d";
     expect(fails(evaluateDevnet({ ...s, program: { ...s.program, hash: mainnetHash } }, expectOk({ programHash: mainnetHash }))).join()).toMatch(/MAINNET build's hash/);
   });
+  it("a live system passes: vault and demo balances moved by trades are INFO lines, never a FAIL or a count", () => {
+    // after demo trades and trader PnL: the vault holds less than its seed, the demo wallet less than its funding
+    const traded = { ...good(), vaultUsdcBalance: 99_412_337_001n, demo: { sol: 90_000_000n, usdc: 984_880_000n } };
+    const lines = evaluateDevnet(traded, expectOk());
+    expect(fails(lines)).toEqual([]);
+    expect(exitCode(lines)).toBe(0);
+    const infos = lines.filter((l) => l.status === "INFO").map((l) => l.text);
+    expect(infos).toEqual([
+      "vault holds 99412337001 micro test USDC now (seed 100000000000; moves with trades, payouts and deposits)",
+      "demo wallet Demo..1111 holds 984880000 micro test USDC now (a demo trade spends about 15 test USDC; the keeper refills it under 200)",
+    ]);
+    expect(formatLine(lines.find((l) => l.status === "INFO")!)).toMatch(/^INFO  vault holds/);
+    const t = summarize(lines);
+    expect(t.pass + t.fail + t.skip).toBe(lines.length - 2);
+    expect(lines.filter((l) => l.status === "PASS").map((l) => l.text)).toEqual(expect.arrayContaining([
+      "seed deposit: tx seed..ig11 put 100000000000 micro test USDC into the vault (N9)",
+      "demo wallet funding: tx demo..ig11 put 1000000000 micro test USDC into demo wallet Demo..1111 (N9)",
+    ]));
+  });
+
   it("has no Phoenix hedger or isolated-subaccount lines", () => {
     const text = evaluateDevnet(good(), expectOk()).map((l) => l.text).join("\n");
     expect(text).not.toMatch(/hedger|Phoenix trader|isolated Phoenix/);

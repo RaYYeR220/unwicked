@@ -5,16 +5,68 @@
  *
  * A missing recorded fact (hash, keeper, relayer, faucet, test mint, signatures) is a FAIL, never a skip, and
  * the expected values come from the record, not from the chain being checked.
+ *
+ * The launch amounts (N9: 100,000 test USDC into the vault, 1,000 to the demo wallet) are proven from the recorded
+ * transactions, not from today's balances: trades, payouts and demo trades move those, and a healthy live system
+ * must still pass. Today's balances are printed as INFO lines.
  */
 import { MARK_MIRROR_ADDRESS, TOKEN_PROGRAM, liveSeriesOf, mirrorMarkFp, mirrorSymbol } from "@unwicked/sdk";
 import { DEVNET_DEMO_USDC, DEVNET_MAX_OPEN_NOTIONAL_USD, DEVNET_SEED_USDC, clusterProblems } from "./devnet.ts";
 import type { DevnetState } from "./devnet-state.ts";
 import { DEFAULTS, type LaunchMarket } from "./markets.ts";
-import { type Line, type TxCheck, check, fail, marketDiffs, pass, short, skip, txLine } from "./verify-lines.ts";
+import { type Line, type TxCheck, check, fail, info, marketDiffs, pass, short, skip, txLine } from "./verify-lines.ts";
 
 /** The mainnet build's executable hash: a devnet record must never carry it. */
 export const MAINNET_EXECUTABLE_HASH = "394616601db30a39aba6572e76bd69a8cd4002a5004d21bfe19509a3261f437d";
 const TOKEN_2022 = "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb";
+
+/** A recorded launch transfer as the chain has it: the token change of one account in that transaction. */
+export interface TransferRead {
+  signature: string;
+  status: "ok" | "failed" | "missing";
+  /** The token account whose change is checked. */
+  account: string;
+  mint?: string;
+  /** Post minus pre balance of `account` in base units (a token account created in the transaction counts from 0). */
+  delta?: bigint;
+}
+
+interface TokenBalanceLike {
+  accountIndex: number;
+  mint: string;
+  uiTokenAmount: { amount: string };
+}
+/** The fields of a `getTransaction(..., { encoding: "jsonParsed" })` result that a transfer check reads. */
+export interface ParsedTxLike {
+  meta: { err: unknown; preTokenBalances?: TokenBalanceLike[] | null; postTokenBalances?: TokenBalanceLike[] | null } | null;
+  transaction: { message: { accountKeys: ({ pubkey: string } | string)[] } };
+}
+
+/** The token change of `account` in a jsonParsed transaction (null transaction = not found on this cluster). */
+export function readTransfer(signature: string, tx: ParsedTxLike | null | undefined, account: string): TransferRead {
+  if (!tx) return { signature, status: "missing", account };
+  if (!tx.meta || tx.meta.err) return { signature, status: "failed", account };
+  const keys = tx.transaction.message.accountKeys.map((k) => (typeof k === "string" ? k : k.pubkey));
+  const idx = keys.indexOf(account);
+  const find = (xs: TokenBalanceLike[] | null | undefined) => (idx < 0 ? undefined : (xs ?? []).find((b) => b.accountIndex === idx));
+  const pre = find(tx.meta.preTokenBalances);
+  const post = find(tx.meta.postTokenBalances);
+  const amount = (b?: TokenBalanceLike) => BigInt(b?.uiTokenAmount.amount ?? "0");
+  return { signature, status: "ok", account, mint: post?.mint ?? pre?.mint, delta: amount(post) - amount(pre) };
+}
+
+/** PASS only when the recorded transaction exists, succeeded and moved exactly `want` test USDC into `dest`. */
+function transferLine(what: string, field: string, t: TransferRead | undefined, dest: string, want: bigint, testMint?: string): Line {
+  if (!t) return fail(`${what}: no transaction recorded (deployments/devnet.json ${field})`);
+  if (t.status === "missing") return fail(`${what}: tx ${t.signature} not found on this cluster`);
+  if (t.status === "failed") return fail(`${what}: tx ${t.signature} failed on chain`);
+  if (testMint && t.mint !== testMint) return fail(`${what}: tx ${short(t.signature)} moved ${t.mint ?? "no token"} into ${dest}, not the test USDC mint ${testMint}`);
+  return check(
+    t.delta === want,
+    `${what}: tx ${short(t.signature)} put ${want} micro test USDC into ${dest} (N9)`,
+    `${what}: tx ${short(t.signature)} put ${t.delta ?? 0n} micro test USDC into ${dest}, expected ${want}`,
+  );
+}
 
 export interface DevnetExpect {
   /** Genesis hash of the connected cluster; must be devnet's. */
@@ -36,6 +88,8 @@ export interface DevnetExpect {
   markMirror?: string;
   /** Recorded demo wallet (its test USDC balance is read into `DevnetState.demo`). */
   demoWallet?: string;
+  /** The recorded launch transfers, read back from the chain (`signatures.seedDeposit`, `signatures.demoFund`). */
+  launchTransfers?: { seedDeposit?: TransferRead; demoFund?: TransferRead };
   markets: readonly LaunchMarket[];
   txs?: TxCheck[];
   lookupTable?: { address?: string; exists: boolean; addressCount: number };
@@ -135,13 +189,9 @@ export function evaluateDevnet(s: DevnetState, e: DevnetExpect): Line[] {
         `seed deposit: the deployer holds ${s.deployerShares} share units, below the ${DEVNET_SEED_USDC} a 100,000 test USDC seed mints 1:1 (a short seed, or the deployer withdrew shares)`,
       ),
     );
-    L.push(
-      check(
-        s.vaultUsdcBalance >= DEVNET_SEED_USDC,
-        `vault holds ${s.vaultUsdcBalance} micro test USDC (seed ${DEVNET_SEED_USDC})`,
-        `vault holds ${s.vaultUsdcBalance} micro test USDC, below the ${DEVNET_SEED_USDC} seed (short seed, or USDC left the vault)`,
-      ),
-    );
+    // N9: the seed itself, from its recorded transaction (the live balance moves with every trade and payout)
+    L.push(transferLine("seed deposit", "signatures.seedDeposit", e.launchTransfers?.seedDeposit, "the vault", DEVNET_SEED_USDC, e.testUsdcMint));
+    L.push(info(`vault holds ${s.vaultUsdcBalance} micro test USDC now (seed ${DEVNET_SEED_USDC}; moves with trades, payouts and deposits)`));
   }
 
   // ---- markets
@@ -203,16 +253,12 @@ export function evaluateDevnet(s: DevnetState, e: DevnetExpect): Line[] {
     L.push(check(open.length > 0, `${row.symbol}: ${open.length} live open series (${kinds})`, `${row.symbol}: no live open series (${liveAddrs.length} slots used)`));
   }
 
-  // ---- demo wallet (N9): recorded, and still holding at least its 1,000 test USDC (it may spend nothing; the faucet tops it up elsewhere)
+  // ---- demo wallet (N9): recorded, and funded with 1,000 test USDC at launch (its balance then moves with every demo trade)
   if (!e.demoWallet) L.push(fail("no demo wallet recorded"));
-  else
-    L.push(
-      check(
-        s.demo.usdc >= DEVNET_DEMO_USDC,
-        `demo wallet ${short(e.demoWallet)} holds ${s.demo.usdc} micro test USDC (at least ${DEVNET_DEMO_USDC})`,
-        `demo wallet ${e.demoWallet} holds ${s.demo.usdc} micro test USDC, below the ${DEVNET_DEMO_USDC} it was funded with`,
-      ),
-    );
+  else {
+    L.push(transferLine("demo wallet funding", "signatures.demoFund", e.launchTransfers?.demoFund, `demo wallet ${short(e.demoWallet)}`, DEVNET_DEMO_USDC, e.testUsdcMint));
+    L.push(info(`demo wallet ${short(e.demoWallet)} holds ${s.demo.usdc} micro test USDC now (a demo trade spends about 15 test USDC; the keeper refills it under 200)`));
+  }
 
   // ---- hedging is off, not misconfigured: nothing to check for Phoenix accounts on devnet (N4)
 
