@@ -145,14 +145,15 @@ pnpm build:program                       # back to the production build afterwar
 # SDK, widget, keeper, scripts, backtest
 pnpm --filter @unwicked/sdk test         # 140
 pnpm --filter @unwicked/widget test      # 49
-pnpm --filter @unwicked/keeper test      # 205
-pnpm test:scripts                        # 125
+pnpm --filter @unwicked/keeper test      # 224
+pnpm test:scripts                        # 130
 python -I -m pytest backtest             # 10
 
 # web app, Playwright (builds and serves the app)
-pnpm --filter @unwicked/web test:e2e     # 67
+pnpm --filter @unwicked/web test:e2e     # 69
 
-# read-only checks against the chain
+# read-only checks against the chain (after `pnpm install`; they build the SDK first if its dist/ is missing,
+# or run `pnpm --filter @unwicked/sdk build` yourself)
 DEVNET_RPC_URL=https://api.devnet.solana.com pnpm verify:devnet    # devnet record vs the live program
 pnpm verify:onchain --expect-undeployed                           # mainnet: passes while the program is absent
 ```
@@ -167,7 +168,7 @@ The first LiteSVM run downloads Phoenix's deployed programs (exchange, Ember, Ha
 
 ### Devnet (live)
 
-Everything below is recorded in [deployments/devnet.json](deployments/devnet.json) and checked against the chain by `pnpm verify:devnet` (it prints PASS or FAIL per line; the launch run on 6 Dec 2026 was 157 PASS, 0 FAIL). Explorer: `https://explorer.solana.com/address/<address>?cluster=devnet`.
+Everything below is recorded in [deployments/devnet.json](deployments/devnet.json) and checked against the chain by `pnpm verify:devnet` (it prints PASS or FAIL per line, plus INFO lines with today's vault and demo-wallet balances that never fail it; our run on 6 Dec 2026, with the demo trading, was 158 PASS, 0 FAIL, 0 SKIP). Explorer: `https://explorer.solana.com/address/<address>?cluster=devnet`.
 
 | What | Address / record |
 | --- | --- |
@@ -187,27 +188,27 @@ Everything below is recorded in [deployments/devnet.json](deployments/devnet.jso
 | Risk-oracle key | `4CsbWWAFosSdZ3T5W7UcKYspPjpCMCwE5tAiS9Cgs7n6` |
 | Demo signer | `8u3kiGgg1qcmcn4bZDr8TofqP2oQ2jTDYaXNkjrH29UV` |
 | Address lookup table | `EebCUHwXkT8rpc3nTqfrhNU9npNygbzivA8cfHEuveCw` |
-| Init transactions | the 52 signatures in `signatures.init` of the record |
+| Init transactions | the 52 signatures in `signatures.init` of the record; among them the seed deposit (`signatures.seedDeposit`) and the demo wallet's funding (`signatures.demoFund`) |
 | Keeper API | https://136-115-247-9.sslip.io (`/health`, `/config`, `/faucet`, `/oracle`) |
 | Live app | https://unwicked.vercel.app |
 
-The vault is seeded with 100,000 test USDC, each market's open notional is capped at $50,000, and the demo wallet holds 1,000 test USDC. There is no Hedger PDA position on devnet: Phoenix perps do not exist there.
+The vault was seeded with 100,000 test USDC, each market's open notional is capped at $50,000, and the demo wallet was funded with 1,000 test USDC (the keeper tops it up with 1,000 more whenever it falls under 200). `pnpm verify:devnet` proves both amounts from their recorded transactions, since trades move the live balances. There is no Hedger PDA position on devnet: Phoenix perps do not exist there.
 
 ### Mainnet (not deployed)
 
-The program ID, the PDAs derived from it and the ten Phoenix market accounts are fixed (they depend only on the program ID and Phoenix's markets, so they are the same values as above). Nothing is deployed on mainnet: the rows marked with a placeholder are filled at launch. Launch record: [deployments/mainnet.json](deployments/mainnet.json) (`status: pre-launch`); runbook: [DEPLOY.md](DEPLOY.md).
+The program ID, the PDAs derived from it and the ten Phoenix market accounts are fixed (they depend only on the program ID and Phoenix's markets, so they are the same values as above). Nothing is deployed on mainnet: the rows marked "not deployed" are filled at launch. Launch record: [deployments/mainnet.json](deployments/mainnet.json) (`status: pre-launch`); runbook: [DEPLOY.md](DEPLOY.md).
 
 | What | Address / record |
 | --- | --- |
 | Program | `uWeaZE11ceKe4bGXEYf8iLDVEWLQsczn3U7mHA7LKyG` |
 | Build hash (SBPF v0, from `pnpm build:program`) | `394616601db30a39aba6572e76bd69a8cd4002a5004d21bfe19509a3261f437d` |
-| Deploy transaction | `{{MAINNET_DEPLOY_TX}}` |
-| Upgrade authority | `4jT49J3RBwYCAQCCaLPDLZGW7xt21CiaY83giuvfuFgT` once deployed; status at launch: `{{UPGRADE_AUTHORITY}}` |
+| Deploy transaction | — (mainnet not deployed) |
+| Upgrade authority | `4jT49J3RBwYCAQCCaLPDLZGW7xt21CiaY83giuvfuFgT` once deployed; — (mainnet not deployed) |
 | Hedger PDA (Phoenix trader authority) | `FifMA3hxCWRdKY1geJkWgEEN1EV54RQXQ9EDQ2JTPe6A` |
 | Hedger's Phoenix trader account (created by `pnpm register:hedger --send --yes`) | `HoQZrTxPQprVxwDoH3wcMuWXue5uUc2AjoVAUjMTq3hR` |
-| Keeper key | `{{KEEPER_PUBKEY}}` |
-| Risk-oracle key | `{{RISK_AUTHORITY_PUBKEY}}` |
-| Address lookup table | `{{LOOKUP_TABLE}}` |
+| Keeper key | — (mainnet not deployed) |
+| Risk-oracle key | — (mainnet not deployed) |
+| Address lookup table | — (mainnet not deployed) |
 | Phoenix program | `EtrnLzgbS7nMMy5fbD42kXiUzGg8XQzJ972Xtk1cjWih` |
 
 ## Honest limits

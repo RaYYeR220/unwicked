@@ -14,7 +14,7 @@ Open https://unwicked.vercel.app and press **Try it live**.
 - In the explorer (cluster devnet): the `buy` instruction, the test USDC paid to the vault, and the Token-2022 position tokens minted to the demo wallet with a readable name such as `SOL ↑ floor 135.00 · 05 Dec 21:00 UTC`.
 - Example, a BTC long at 10x with $15 of margin on the daily series `3A3QP3yMUiH1U8tFGbJZJxy3pqy939f3f4nmvsM3VuKB`: [55ukZXSC..GGCm](https://explorer.solana.com/tx/55ukZXSCXR5RHSxSRDcLHhdECG8ZFLULEEWSjamN6muEaDP5Gob6sWSQk1DDePDip6tYyZCWcVAuUUCNGLCEGGCm?cluster=devnet). Its position mint is `FPnZJK8nEijfdaN8ufG5Ed9nG8UWhAVbGBHUbnuPBfSr`.
 
-The demo is capped at 3 trades per IP per UTC day and 40 per UTC day overall; the "see a refusal" button counts against the same caps. If the $2 demo can't use an existing strike, it answers `NeedsExistingStrike`. "Try it live" opens a $15 test-USDC position; if the marks are mid-refresh the button says so, and you can try again in a few seconds. To trade with your own wallet, switch it to devnet and use the faucet in the app: it sends 1,000 test USDC (and 0.02 devnet SOL if you hold under 0.01), once per wallet per 24 h.
+The demo is capped at 3 trades per IP per UTC day and 40 per UTC day overall; the "see a refusal" button counts against the same caps. "Try it live" opens a $15 test-USDC position (the amount comes from the keeper's `/config`, so the page and the trade always agree), and $15 is enough to open a new strike at any leverage from 2x. If the marks are mid-refresh, the page says "Refreshing prices — try again in a few seconds" and that try is not counted against your caps. The keeper tops the demo wallet up with 1,000 test USDC whenever it falls under 200. To trade with your own wallet, switch it to devnet and use the faucet in the app: it sends 1,000 test USDC (and 0.02 devnet SOL if you hold under 0.01), once per wallet per 24 h.
 
 ## 2. See a refusal (30 s)
 
@@ -51,12 +51,11 @@ The mainnet build is a different binary (SBPF v0, no mirror code): `pnpm build:p
 ## 5. Check the deployment against the repo (30 s)
 
 ```sh
+pnpm install
 DEVNET_RPC_URL=https://api.devnet.solana.com pnpm verify:devnet
 ```
 
-It reads the launch facts committed in `deployments/devnet.json` (executable hash, program id, config keys, MarkMirror and its relayer, test USDC mint, lookup table, init signatures) and checks devnet against them: the program and its hash, Config, the ten markets against the launch table and the mirror's entries, the vault, share mint and its 100,000 test USDC seed, risk params fresh, the recorded lookup table, at least one live open series per market, and that every recorded signature exists and succeeded. It prints PASS or FAIL per line and exits non-zero on any FAIL; a missing hash or signature list is a FAIL, not a skip. Our run on 6 Dec 2026: 157 PASS, 0 FAIL, 0 SKIP at launch, before the first demo trade (the mark-freshness lines pass while the keeper is relaying; they fail if the relay is down, which is the point).
-
-One line is expected to change after launch: the check that the demo wallet still holds its 1,000 test USDC fails once the demo trades have spent some (the wallet now holds 984.88 after the first $15 buy).
+On a fresh clone the command first builds the SDK the scripts import (`pnpm --filter @unwicked/sdk build`, once). It reads the launch facts committed in `deployments/devnet.json` (executable hash, program id, config keys, MarkMirror and its relayer, test USDC mint, lookup table, init signatures) and checks devnet against them: the program and its hash, Config, the ten markets against the launch table and the mirror's entries, the vault and share mint, risk params fresh, the recorded lookup table, at least one live open series per market, and that every recorded signature exists and succeeded. The launch amounts are proven from their recorded transactions: the seed deposit put exactly 100,000 test USDC into the vault, and the demo wallet's funding exactly 1,000 into its token account. Today's vault and demo-wallet balances, which trades move, are printed as INFO lines and never fail the run. It prints PASS or FAIL per line and exits non-zero on any FAIL; a missing hash or signature list is a FAIL, not a skip. Our run on 6 Dec 2026, with the demo trading: 158 PASS, 0 FAIL, 0 SKIP, plus the 2 INFO lines (the mark-freshness lines pass while the keeper is relaying; they fail if the relay is down, which is the point).
 
 The mainnet form is `pnpm verify:onchain` against `deployments/mainnet.json`; it fails today because nothing is deployed there, and `pnpm verify:onchain --expect-undeployed` is the pre-launch form.
 
@@ -87,9 +86,9 @@ The tests, with the counts from our last full run (6 Dec 2026):
 | `anchor build --tools-version v1.52 --arch v0 -- --features localnet-debug`, then `cargo test -p unwicked --features localnet-debug --test <suite>` | 109 on LiteSVM with Phoenix's mainnet programs: admin 13, phoenix_cpi 13, series 8, vault 21, trade 21, hedge 14, settle 19 |
 | `pnpm --filter @unwicked/sdk test` | 140, including a byte-exact replay of the program's test vectors |
 | `pnpm --filter @unwicked/widget test` | 49 |
-| `pnpm --filter @unwicked/keeper test` | 205 |
-| `pnpm test:scripts` | 125 |
-| `pnpm --filter @unwicked/web test:e2e` | 67 (Playwright, a devnet and a mainnet build of the app) |
+| `pnpm --filter @unwicked/keeper test` | 224 |
+| `pnpm test:scripts` | 130 |
+| `pnpm --filter @unwicked/web test:e2e` | 69 (Playwright, a devnet and a mainnet build of the app) |
 | `python -I -m pytest backtest` | 10, including the backtest's pricing against the program's vectors |
 
 Not counted above: the 3 compute-unit probes in `programs/unwicked/tests/bench_math.rs`, ignored by default (`--test bench_math -- --ignored --nocapture` on the test build).
@@ -107,7 +106,7 @@ A refused transaction fails with `custom program error: 0x...`; subtract 6000 fr
 | Code | Name | Meaning |
 | --- | --- | --- |
 | 6000 | Paused | New sales, deposits and settlement samples are paused; closes, withdrawals and redeems still work |
-| 6001 | MarkStale | Phoenix mark too old |
+| 6001 | MarkStale | Phoenix mark too old (devnet: the mirror mark is too old or the market has no mirror entry; on `post_marks`, the mainnet source slot did not advance) |
 | 6002 | ParamsStale | Risk parameters older than the limit (3 h by default): sales stop |
 | 6003 | SeriesNotOpen | Series not open, expired, or no series slot free |
 | 6004 | InsideSaleCutoff | Too close to expiry to sell |
@@ -126,8 +125,8 @@ A refused transaction fails with `custom program error: 0x...`; subtract 6000 fr
 | 6017 | SampleTooSoon | Settlement sample outside its bucket rules |
 | 6018 | NotEnoughSamples | Fewer than 3 settlement samples, or window still open |
 | 6019 | AlreadySettled | Series already settled |
-| 6020 | ParamOutOfBounds | Parameter outside its on-chain bounds |
-| 6021 | ParamStepTooLarge | Risk parameter moved more than 25% in one update |
+| 6020 | ParamOutOfBounds | Parameter outside its on-chain bounds (devnet `post_marks`: a zero mark, a changed market identity, or a full mirror) |
+| 6021 | ParamStepTooLarge | Risk parameter moved more than 25% in one update (devnet `post_marks`: a mark step over 10% while the stored one is under 150 slots old, or a second post for the market in the same slot) |
 | 6022 | ExpiryOutOfRange | Series expiry outside 1 h to 14 days |
 | 6023 | HedgeBandNotExceeded | Hedge gap inside the band, or a hedge already sent this slot |
 | 6024 | Unauthorized | Signer or account not allowed |

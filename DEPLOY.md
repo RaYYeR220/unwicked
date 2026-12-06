@@ -82,8 +82,8 @@ Not a fee, but also out of the keeper wallet: series rent, 3,322,320 lamports (5
 | of which moved to Phoenix cross margin | 100 |
 | of which moved to each isolated subaccount (GOLD, WTIOIL) | 10 + 10 |
 | stays in the vault as idle reserve | 30 |
-| Demo wallet (the smoke trade is $2) | 5 |
-| **Total** | **155** |
+| Demo wallet (a demo trade is $15 of margin plus its fee) | 50 |
+| **Total** | **200** |
 
 These are starting amounts for a small vault, not a rule. Pass your own with `--seed-usdc`, `--collateral-usdc`, `--isolated-usdc`, `--demo-usdc`. The script refuses a seed smaller than collateral plus isolated.
 
@@ -196,13 +196,13 @@ Dry run first. It reads the chain, prints what is done, what is left and what is
 
 ```sh
 export RPC_URL=<paid endpoint>
-pnpm init:mainnet --seed-usdc 150 --collateral-usdc 100 --isolated-usdc 10 --demo-sol 0.05 --demo-usdc 5
+pnpm init:mainnet --seed-usdc 150 --collateral-usdc 100 --isolated-usdc 10 --demo-sol 0.05 --demo-usdc 50
 ```
 
 Send, once the plan reads as you expect:
 
 ```sh
-pnpm init:mainnet --send --yes --seed-usdc 150 --collateral-usdc 100 --isolated-usdc 10 --demo-sol 0.05 --demo-usdc 5
+pnpm init:mainnet --send --yes --seed-usdc 150 --collateral-usdc 100 --isolated-usdc 10 --demo-sol 0.05 --demo-usdc 50
 ```
 
 What it does, in order, each step skipped if the chain already shows it done:
@@ -278,7 +278,7 @@ pnpm init:devnet --send --yes                                  # mint, config, v
 DEVNET_RPC_URL=https://api.devnet.solana.com pnpm verify:devnet
 ```
 
-`init:devnet` creates `faucet.json` (the test USDC mint authority, held by the keeper), `keeper.json`, `risk-authority.json` and `demo.json` under `~/.config/solana/unwicked/` when missing and never prints a key. The keeper is also the mark relayer. The executable hash of the devnet build (`af35f04055abe318fd2661abf8fe29b039c3efcc87cb6b5d6ea59876b52e6ffc`) must be in `deployments/devnet.json` before a send, and equal to the deployed program's. The record holds the deploy signature, the 52 init signatures, the mirror, the test mint and the lookup table; `pnpm verify:devnet` checks all of it (157 PASS, 0 FAIL at launch on 6 Dec 2026).
+`init:devnet` creates `faucet.json` (the test USDC mint authority, held by the keeper), `keeper.json`, `risk-authority.json` and `demo.json` under `~/.config/solana/unwicked/` when missing and never prints a key. The keeper is also the mark relayer. The executable hash of the devnet build (`af35f04055abe318fd2661abf8fe29b039c3efcc87cb6b5d6ea59876b52e6ffc`) must be in `deployments/devnet.json` before a send, and equal to the deployed program's. The record holds the deploy signature, the 52 init signatures (with the seed deposit and the demo wallet's funding named as `signatures.seedDeposit` and `signatures.demoFund`), the mirror, the test mint and the lookup table; `pnpm verify:devnet` checks all of it and proves the launch amounts from those two transactions, so a vault and a demo wallet that trades have moved still pass (158 PASS, 0 FAIL on 6 Dec 2026; the live balances print as INFO).
 
 Keeper on devnet:
 
@@ -299,14 +299,14 @@ At start the keeper cross-checks the chain against `deployments/devnet.json` and
 Operational notes:
 
 - **Marks.** `post_marks` is relayer-only, needs the Phoenix source slot to advance, moves a mark at most 10% per post while the stored one is under 150 devnet slots old, and takes one post per market per slot. The relay (every 8 s) skips any Phoenix mark older than 150 mainnet slots; a skipped market goes stale on devnet and its sales halt, which is the intended fail-closed behaviour.
-- **RPC.** The public devnet and mainnet endpoints rate-limit a full keeper (`update_series` alone is more than one transaction a second, the relay reads mainnet every 8 s). Use a keyed endpoint for both; the relay backs off on a 429 but sales halt while marks age.
-- **Faucet.** The keeper tracks its pending claims in memory and the caps in SQLite. After a restart a claim whose transaction was sent but not yet confirmed stays counted until its 24 h window ends (fail closed: the wallet may have to wait). No claim is served while the keeper holds under 0.2 SOL.
+- **RPC.** The public devnet and mainnet endpoints rate-limit a full keeper (`update_series` alone is more than one transaction a second, the relay reads mainnet every 8 s). Use a keyed endpoint for both; the relay backs off on a 429 (4 s at first, at most 30 s) but sales halt while marks age past the 50-slot window.
+- **Faucet.** The keeper tracks its pending claims in memory and the caps in SQLite. After a restart a claim whose transaction was sent but not yet confirmed stays counted until its 24 h window ends (fail closed: the wallet may have to wait). No claim is served while the keeper holds under 1.5 SOL: the keeper also pays every relay post, and a keeper out of SOL stops the marks and with them every sale. `/health` shows the keeper's balance and the demo wallet's under `wallets`; the keeper refills the demo wallet with 1,000 test USDC whenever it falls under 200.
 - **Hedging.** Off on devnet. The keeper lists the hedge, sync_hedge, move_collateral and sweep_collateral jobs as disabled in `/health`; on-chain the same instructions fail with `HedgingUnavailable` (6026).
 - **Mainnet keeper.** It reads `deployments/mainnet.json` at start and checks the deployed executable hash against its `executableHash`. After a program upgrade it refuses to start until that field is updated to the new hash: record the new hash, commit it, then restart.
 - **Upgrade authority.** On devnet it is the deployer key `4jT49J3RBwYCAQCCaLPDLZGW7xt21CiaY83giuvfuFgT`, not revoked.
 
 ## Not scripted
 
-- The mainnet smoke trade (one $2 buy on SOL from the demo wallet, `update_series`, `hedge`, check the Phoenix position, close). Do it from the web app or the SDK, and add the signatures to your launch notes.
+- The mainnet smoke trade (one $15 buy on SOL from the demo wallet, which opens a new strike from 2x, then `update_series`, `hedge`, check the Phoenix position, close). Do it from the web app or the SDK, and add the signatures to your launch notes.
 - Pausing (`set_paused`) and `update_market` are program instructions with no CLI wrapper here.
 - Rotating the keeper or risk authority, which the program does not expose after `init_config`.
