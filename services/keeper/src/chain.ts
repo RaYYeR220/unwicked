@@ -50,6 +50,8 @@ export interface SendOptions {
   lookupTables?: Record<Address, Address[]>;
   /** Land the transaction even if simulation fails (used to put a deliberate refusal on chain). */
   skipPreflight?: boolean;
+  /** Called with the signature once the transaction is signed, before it is broadcast: from then on it may land. */
+  onSigned?: (signature: string) => void;
 }
 
 export interface SimulationResult {
@@ -117,6 +119,7 @@ export class Chain {
     }
     const signed = await signTransactionMessageWithSigners(message);
     const signature = getSignatureFromTransaction(signed);
+    opts.onSigned?.(signature);
     try {
       await this.sendAndConfirm(signed as any, { commitment: "confirmed", skipPreflight: opts.skipPreflight ?? false });
       return { signature, ok: true };

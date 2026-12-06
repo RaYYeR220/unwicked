@@ -39,7 +39,10 @@ async function main() {
   let faucetOff: string | undefined;
   if (!cfg.faucet.enabled) faucetOff = devnet ? "FAUCET_ENABLED=0" : "the faucet exists on devnet only";
   else if (cfg.dryRun) faucetOff = "DRY_RUN=1";
-  else if (!existsSync(cfg.faucet.keypairPath)) faucetOff = `no faucet keypair at ${cfg.faucet.keypairPath} (set FAUCET_KEYPAIR_PATH)`;
+  else if (!existsSync(cfg.faucet.keypairPath)) {
+    faucetOff = "faucet keypair not configured"; // clients see this; the path stays in the log
+    log(`faucet off: no faucet keypair at ${cfg.faucet.keypairPath} (set FAUCET_KEYPAIR_PATH)`);
+  }
   else faucetSigner = await loadSigner(cfg.faucet.keypairPath);
 
   const chain = new Chain(cfg);
@@ -76,7 +79,7 @@ async function main() {
     ? new FaucetService({ ...cfg.faucet, explorerCluster: cfg.explorerCluster }, chain, store, keeper, faucetSigner, record.testUsdcMint as Address, undefined, log)
     : undefined;
   if (devnet && !faucet && !faucetOff) faucetOff = "launch record has no testUsdcMint";
-  if (devnet) log(faucet ? "faucet on" : `faucet off: ${faucetOff}`);
+  if (devnet && faucet) log("faucet on");
 
   const app = createApp({ cfg, store, getSnapshot: () => state.snapshot, oracle: state.oracle, jobs: () => runner.status(), demo,
     network: cfg.network, relay: relay ? () => relay.status : undefined, faucet, faucetOff,

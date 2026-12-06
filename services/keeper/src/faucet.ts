@@ -93,6 +93,8 @@ export class FaucetService {
     private readonly mint: Address,
     private readonly now: () => number = Date.now,
     private readonly log: (msg: string) => void = () => {},
+    /** How often a broadcast-but-unconfirmed claim is looked up (it is given up after 8 looks, past the blockhash lifetime). */
+    private readonly pendingPollMs = 15_000,
   ) {}
 
   private limits() {
@@ -153,12 +155,31 @@ export class FaucetService {
       return await this.send(r.id, wallet, now);
     } catch (e) {
       // sent nothing (or nothing that landed): give the claim back so a retry is possible
+      // a claim whose transaction was signed may still land: it stays counted and is resolved by its signature
+      if (e instanceof FaucetError && e.code === "FaucetPending") throw e;
       this.store.faucetRelease(r.id);
       if (e instanceof FaucetError) throw e;
       this.failed++;
       this.log(`[faucet] ${wallet}: ${(e as Error).message}`);
       throw new FaucetError(502, "the faucet transaction failed; try again shortly", "FaucetFailed");
     }
+  }
+
+  /** Resolve a broadcast claim by its signature: it counts until it definitively failed or never landed. */
+  private async watchPending(claimId: number, signature: string): Promise<void> {
+    for (let i = 0; i < 8; i++) {
+      await new Promise((r) => setTimeout(r, this.pendingPollMs).unref?.());
+      try {
+        const st = (await (this.chain.rpc as any).getSignatureStatuses([signature], { searchTransactionHistory: true }).send()).value[0];
+        if (st) {
+          if (st.err) this.store.faucetRelease(claimId); // landed and failed: nothing was paid
+          return; // landed: the claim stands
+        }
+      } catch {
+        // keep looking
+      }
+    }
+    this.store.faucetRelease(claimId); // not on chain after the blockhash expired: it can no longer land
   }
 
   private async send(claimId: number, wallet: Address, now: number): Promise<FaucetResult> {
@@ -184,8 +205,22 @@ export class FaucetService {
       this.log(`[faucet] ${wallet}: simulation failed (${sim.errorName ?? sim.error})`);
       throw new FaucetError(502, "the faucet transaction would fail; try again shortly", "FaucetFailed");
     }
-    const res = await this.chain.send(ixs, this.payer);
-    this.store.faucetConfirm(claimId, res.signature);
+    let signature: string | undefined;
+    let res;
+    try {
+      res = await this.chain.send(ixs, this.payer, {
+        // recorded before broadcast: from here the claim is never given back on a mere error
+        onSigned: (s) => {
+          signature = s;
+          this.store.faucetConfirm(claimId, s);
+        },
+      });
+    } catch (e) {
+      if (!signature) throw e; // failed before it was signed (blockhash, build): nothing can land
+      this.log(`[faucet] ${wallet}: ${signature} not confirmed (${(e as Error).message}); watching it`);
+      void this.watchPending(claimId, signature);
+      throw new FaucetError(502, "the faucet transaction was sent but is not confirmed yet; check your wallet in a few minutes before claiming again", "FaucetPending", { signature });
+    }
     this.served++;
     return {
       wallet,

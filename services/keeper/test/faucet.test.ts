@@ -20,23 +20,25 @@ const payer = { address: addr(1) };
 const authority = { address: addr(2) };
 const MINT = addr(3);
 
-function setup(o: { config?: Partial<FaucetConfig>; store?: Store; walletSol?: bigint; keeperSol?: bigint; delayMs?: number } = {}) {
+function setup(o: { config?: Partial<FaucetConfig>; store?: Store; walletSol?: bigint; keeperSol?: bigint; delayMs?: number; status?: () => unknown } = {}) {
   const store = o.store ?? new MemoryStore();
   const t = { now: 1_000_000_000_000 };
   const sent: { ixs: any[] }[] = [];
   const chain = {
     rpc: {
+      getSignatureStatuses: () => ({ send: async () => ({ value: [o.status ? o.status() : null] }) }),
       getBalance: (a: Address) => ({ send: async () => ({ value: a === payer.address ? (o.keeperSol ?? 5_000_000_000n) : (o.walletSol ?? 0n) }) }),
     },
     simulate: vi.fn(async () => ({ ok: true })),
-    send: vi.fn(async (ixs: any[]) => {
+    send: vi.fn(async (ixs: any[], _p?: unknown, opts?: { onSigned?: (s: string) => void }) => {
+      opts?.onSigned?.(`sig${sent.length + 1}`);
       if (o.delayMs) await new Promise((r) => setTimeout(r, o.delayMs));
       sent.push({ ixs });
       return { signature: `sig${sent.length}`, ok: true };
     }),
   };
   const logs: string[] = [];
-  const svc = new FaucetService(cfg(o.config), chain as never, store, payer as never, authority as never, MINT, () => t.now, (m) => logs.push(m));
+  const svc = new FaucetService(cfg(o.config), chain as never, store, payer as never, authority as never, MINT, () => t.now, (m) => logs.push(m), 5);
   return { svc, store, chain, sent, t, logs };
 }
 const w = (n: number) => addr(100 + n);
@@ -128,6 +130,36 @@ describe("faucet claim", () => {
     await expect(f.svc.claim({ wallet: w(1), ip: "1.1.1.1" })).rejects.toMatchObject({ status: 502, code: "FaucetFailed" });
     expect(f.svc.stats().claims24h).toBe(0);
     await expect(f.svc.claim({ wallet: w(1), ip: "1.1.1.1" })).resolves.toBeDefined();
+  });
+
+  it("gives the claim back when the failure is before anything was signed", async () => {
+    const f = setup();
+    f.chain.send.mockImplementationOnce((async () => { throw new Error("blockhash fetch failed"); }) as never);
+    await expect(f.svc.claim({ wallet: w(1), ip: "1.1.1.1" })).rejects.toMatchObject({ code: "FaucetFailed" });
+    expect(f.svc.stats().claims24h).toBe(0);
+  });
+
+  it("keeps the claim when the transaction was signed and the send then errors (it may still land)", async () => {
+    const f = setup({ status: () => null });
+    f.chain.send.mockImplementationOnce((async (_i: unknown, _p: unknown, opts: any) => { opts.onSigned("sigX"); throw new Error("confirmation timed out"); }) as never);
+    const e = await f.svc.claim({ wallet: w(1), ip: "1.1.1.1" }).catch((x) => x);
+    expect(e).toMatchObject({ status: 502, code: "FaucetPending", extra: { signature: "sigX" } });
+    expect(f.svc.stats().claims24h).toBe(1);
+    await expect(f.svc.claim({ wallet: w(1), ip: "2.2.2.2" })).rejects.toMatchObject({ code: "RateLimited", extra: { limit: "wallet" } });
+  });
+
+  it("a pending claim that landed stays counted; one that failed on chain or never landed is given back", async () => {
+    const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+    const pend = async (status: () => unknown) => {
+      const f = setup({ status });
+      f.chain.send.mockImplementationOnce((async (_i: unknown, _p: unknown, opts: any) => { opts.onSigned("sigX"); throw new Error("timeout"); }) as never);
+      await f.svc.claim({ wallet: w(1), ip: "1.1.1.1" }).catch(() => {});
+      await wait(500);
+      return f.svc.stats().claims24h;
+    };
+    expect(await pend(() => ({ err: null, confirmationStatus: "confirmed" }))).toBe(1);
+    expect(await pend(() => ({ err: { InstructionError: [0, "x"] } }))).toBe(0);
+    expect(await pend(() => null)).toBe(0); // 8 looks, never on chain: the blockhash is long expired
   });
 
   it("gives the claim back when the simulation fails, and does not leak the detail to the caller", async () => {

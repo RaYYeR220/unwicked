@@ -101,7 +101,7 @@ wallet's token account (created if missing) and, when the wallet holds under 0.0
 transaction (the keeper pays, the faucet key signs the mint). Success: `200 {wallet, usdc, sol, signature,
 explorer, nextClaimAt}` (`usdc` base units with 6 decimals, `sol` lamports). Errors are `{error, message}`:
 `400 BadRequest` (bad wallet), `400 ClientIpUnknown`, `429 RateLimited` (`limit`: `wallet` | `ip` | `global`,
-`retryAfterSecs`), `502 FaucetFailed`, `503 FaucetDisabled` / `FaucetEmpty`. The client address is resolved as
+`retryAfterSecs`), `502 FaucetFailed`, `502 FaucetPending` (signed and sent but unconfirmed: the claim stays counted until its signature resolves), `503 FaucetDisabled` / `FaucetEmpty`. The client address is resolved as
 for the demo signer. A claim is reserved before anything is sent (so parallel requests cannot pass a cap) and given
 back when nothing landed.
 
