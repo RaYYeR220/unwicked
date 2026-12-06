@@ -32,6 +32,8 @@ export interface OpenArgs {
   marginUsdc: bigint;
   /** The quote the ticket is showing: the signed ceiling is bound to it. */
   shown: Pick<BuyQuote, "costUsdc">;
+  /** What the margin is called in error words; default "USDC". */
+  currency?: string;
   /** unix seconds; defaults to the clock. */
   now?: () => number;
   /** Wait between fee-payer reads, ms (default 1000). */
@@ -101,7 +103,7 @@ export async function buildOpen(a: OpenArgs): Promise<Built> {
   }
   const sim = await a.source.simulate(getBase64EncodedWireTransaction(tx));
   if (sim.err) {
-    const x = explainError(sim.err, sim.logs);
+    const x = explainError(sim.err, sim.logs, a.currency);
     throw new TxError(x.title, `${x.message} Nothing was signed.`, x.errorName);
   }
   return { fresh, bytes, messageBytes: new Uint8Array(tx.messageBytes), ceiling: maxCostUsdc, lastValidBlockHeight: blockhash.lastValidBlockHeight };
@@ -143,7 +145,7 @@ export async function openProtected(a: OpenArgs): Promise<Opened> {
   try {
     signature = await a.signer.signAndSend(bytes);
   } catch (e) {
-    const x = explainError(e);
+    const x = explainError(e, [], a.currency);
     throw new TxError(x.title, x.message, x.errorName);
   }
   if (!preview && !(await signatureCovers(a.signer.address, signature, messageBytes))) {
@@ -155,7 +157,7 @@ export async function openProtected(a: OpenArgs): Promise<Opened> {
   if (a.source.confirm) {
     const { err } = await a.source.confirm(signature, lastValidBlockHeight);
     if (err) {
-      const x = explainError(err);
+      const x = explainError(err, [], a.currency);
       throw new TxError(x.title, x.message, x.errorName, signature);
     }
   }

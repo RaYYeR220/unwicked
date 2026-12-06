@@ -29,7 +29,8 @@ export class RejectedError extends Error {
 
 const CANCELLED = /reject|denied|declined|cancell?ed|user closed|aborted by user/i;
 
-export function explainError(e: unknown, logs: readonly string[] = []): { title: string; message: string; errorName?: string } {
+/** `currency` is what the margin is called in the words ("USDC" by default; a devnet host passes "test USDC"). */
+export function explainError(e: unknown, logs: readonly string[] = [], currency = "USDC"): { title: string; message: string; errorName?: string } {
   if (e instanceof TxError) return { title: e.title, message: e.message, errorName: e.errorName };
   if (e instanceof RejectedError) return { title: "Cancelled", message: e.message };
   if (isVaultBusy(e)) return { title: "Refreshing prices", message: "Refreshing prices — try again in a few seconds", errorName: "VaultBusy" };
@@ -41,10 +42,10 @@ export function explainError(e: unknown, logs: readonly string[] = []): { title:
   const all = [msg, ...logs].join("\n");
   if (CANCELLED.test(msg)) return { title: "Cancelled", message: "You cancelled the request in your wallet. Nothing was sent." };
   if (/insufficient funds|insufficient lamports/i.test(all)) {
-    return { title: "Not enough funds", message: "The wallet does not hold enough USDC (or SOL for fees) for this." };
+    return { title: "Not enough funds", message: `The wallet does not hold enough ${currency} (or SOL for fees) for this.` };
   }
   if (/AccountNotFound|could not find account/i.test(all)) {
-    return { title: "Missing account", message: "The wallet has no USDC account yet, or holds no SOL for fees." };
+    return { title: "Missing account", message: `The wallet has no ${currency} account yet, or holds no SOL for fees.` };
   }
   return { title: "Transaction failed", message: msg || "The network refused the transaction." };
 }

@@ -45,10 +45,11 @@ const source = createKeeperSource({
 
 | Prop | Meaning |
 | --- | --- |
-| `source` | `TicketSource`: `load(symbol)`, `mark(symbol)` plus the chain reads. `createKeeperSource` builds one from the keeper API and Phoenix REST. |
+| `source` | `TicketSource`: `load(symbol)`, `mark(symbol)` plus the chain reads. `createKeeperSource` builds one from the keeper API and Phoenix REST; its `mark` option replaces the Phoenix mark (devnet: read the MarkMirror). |
 | `market`, `side`, `defaultLeverage`, `defaultMargin` | What the ticket opens on. Leverage falls back to the highest the series offers. |
 | `wallet` | A `TicketSigner` (`{ address, signAndSend(bytes) → signature }`), a Wallet Standard wallet (uses `accounts[0]`), or `{ wallet, account, chain? }`. Uses the `solana:signAndSendTransaction` feature. Without one the button reads "Connect a wallet to open". |
-| `chain` | Wallet Standard chain id for a Wallet Standard wallet; default `solana:mainnet`. |
+| `chain` | Wallet Standard chain id for a Wallet Standard wallet; default `solana:mainnet` (the default is for third-party embeds on mainnet; on devnet pass `solana:devnet`). |
+| `currencyLabel` | What the margin is called next to the amount and in error words; default `USDC`. A devnet host passes `test USDC`. |
 | `onQuote(q)` | Printed figures each time the quote changes (see `unwicked:quote` below). |
 | `onSigned(signature)` | The base58 signature your wallet returned, after the transaction confirmed. |
 | `onError({title, message})` | A refusal, a price move, or a cancelled signature. Nothing was sent. |

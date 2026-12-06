@@ -280,3 +280,18 @@ describe("errors and events", () => {
     expect(encodeIx("set_mark_relayer", [{ t: "pubkey", v: ZERO as Address }])).toHaveLength(40);
   });
 });
+
+describe("the IDL an app bundles", () => {
+  it("is the devnet IDL without its prose, and nothing else changed", async () => {
+    const { readFileSync } = await import("node:fs");
+    const lite = JSON.parse(readFileSync(new URL("../src/idl/unwicked.lite.json", import.meta.url), "utf8"));
+    const strip = (v: unknown): unknown =>
+      Array.isArray(v) ? v.map(strip) : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).filter(([k]) => k !== "docs").map(([k, x]) => [k, strip(x)])) : v;
+    const expected = strip(devnetIdl) as { metadata: Record<string, unknown> };
+    delete expected.metadata.description;
+    expect(lite).toEqual(expected);
+    // regenerate with `node scripts/strip-idl.mjs` after any IDL change; the prose must not be in it
+    expect(JSON.stringify(lite)).not.toContain("hedged on Phoenix");
+    expect(JSON.stringify(lite)).not.toContain('"docs"');
+  });
+});

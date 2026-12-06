@@ -16,7 +16,7 @@
   },
   "files": ["dist", "README.md"],
   "scripts": {
-    "build": "tsc -p tsconfig.build.json && node scripts/copy-idl.mjs",
+    "build": "node scripts/strip-idl.mjs && tsc -p tsconfig.build.json && node scripts/copy-idl.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run"
   },

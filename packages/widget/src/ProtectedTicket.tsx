@@ -22,8 +22,10 @@ export interface ProtectedTicketProps {
   defaultMargin?: string;
   /** The host's wallet: a signer, a Wallet Standard wallet, or `{ wallet, account }`. No wallet UI lives here. */
   wallet?: WalletInput | null;
-  /** Wallet Standard chain id for a Wallet Standard `wallet`; default "solana:mainnet". */
+  /** Wallet Standard chain id for a Wallet Standard `wallet`; default "solana:mainnet". A devnet host passes "solana:devnet". */
   chain?: string;
+  /** What the margin is called next to the amount and in error words; default "USDC" (a devnet host passes "test USDC"). */
+  currencyLabel?: string;
   /** Fires with the printed figures each time the quote changes. */
   onQuote?: (q: QuoteEvent) => void;
   /** Fires with the signature once the host's wallet has signed and the transaction is confirmed. */
@@ -40,6 +42,7 @@ type Busy = null | "building" | "signing";
 
 export function ProtectedTicket(props: ProtectedTicketProps) {
   const { source, market: symbol, onQuote, onSigned, onError } = props;
+  const currency = props.currencyLabel ?? "USDC";
   const [data, setData] = useState<MarketData | null>(null);
   const [loadErr, setLoadErr] = useState<string | null>(null);
   const [mark, setMark] = useState<bigint | null>(null);
@@ -122,7 +125,7 @@ export function ProtectedTicket(props: ProtectedTicketProps) {
   }, [q, series, marginUsdc, symbol, side, lev, onQuote]);
 
   const signer = toSigner(props.wallet, props.chain);
-  const errText = quote.err ? explainError(quote.err) : undefined;
+  const errText = quote.err ? explainError(quote.err, [], currency) : undefined;
   const below = q?.belowMinimum;
 
   const cta = (() => {
@@ -147,6 +150,7 @@ export function ProtectedTicket(props: ProtectedTicketProps) {
     setBusy("building");
     try {
       const done = await openProtected({
+        currency,
         source,
         signer,
         attested: !!attestedAt,
@@ -162,7 +166,7 @@ export function ProtectedTicket(props: ProtectedTicketProps) {
       setDetailsPending(!!done.detailsPending);
       onSigned?.(done.signature);
     } catch (e) {
-      const x = explainError(e);
+      const x = explainError(e, [], currency);
       setFail(x);
       onError?.(x);
     } finally {
@@ -235,7 +239,7 @@ export function ProtectedTicket(props: ProtectedTicketProps) {
         <div className="uw-field">
           <span>$</span>
           <input id="uw-margin" inputMode="decimal" autoComplete="off" value={marginText} onChange={(e) => setMarginText(e.target.value)} data-testid="uw-margin" />
-          <span className="uw-faint">USDC</span>
+          <span className="uw-faint">{currency}</span>
         </div>
         <p className="uw-faint" style={{ marginTop: 6 }}>
           {q

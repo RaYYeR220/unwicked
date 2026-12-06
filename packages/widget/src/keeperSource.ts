@@ -10,6 +10,8 @@ export interface KeeperSourceOptions {
   /** Phoenix REST base URL, no trailing slash. */
   phoenixUrl: string;
   chain: ChainReads | (() => Promise<ChainReads>);
+  /** Where the mark comes from, in FP (1e12 = $1). Default: Phoenix REST at `phoenixUrl`. A devnet host reads the program's own mark source (the MarkMirror) here, so quotes match what the program prices from. */
+  mark?: (symbol: string) => Promise<bigint>;
   /** Skip the transaction size check (a preview chain has no lookup table). */
   preview?: boolean;
   fetch?: typeof fetch;
@@ -46,6 +48,7 @@ export function createKeeperSource(opts: KeeperSourceOptions): TicketSource {
       return c.feePayerOf ? c.feePayerOf(signature) : undefined;
     },
     async mark(symbol) {
+      if (opts.mark) return opts.mark(symbol);
       const j = await getJson<{ markPrice: { price: number | string } }>(`${opts.phoenixUrl}/v1/market/${encodeURIComponent(symbol)}/mark-price`);
       return fpFromUsd(Number(j.markPrice.price));
     },

@@ -8,10 +8,11 @@
  * and their types) and error 6026 `HedgingUnavailable`. Every mainnet item appears in it unchanged
  * (pinned by a test), so discriminators, account layouts and event decoders are looked up in the
  * superset; a mainnet client simply never uses the extra items.
+ *
+ * `idl` here is the devnet IDL without its prose (`idl/unwicked.lite.json`, written by `scripts/strip-idl.mjs`):
+ * what the encoders and decoders read, and what an app bundles. The full IDLs are in `idl-full.ts`.
  */
-import mainnetIdl from "./idl/unwicked.json" with { type: "json" };
-import devnetIdl from "./idl/unwicked.devnet.json" with { type: "json" };
+import liteIdl from "./idl/unwicked.lite.json" with { type: "json" };
 
-export { mainnetIdl, devnetIdl };
-/** The superset every decoder and encoder reads. */
-export const idl = devnetIdl;
+/** The superset every decoder and encoder reads (no doc strings). */
+export const idl = liteIdl;

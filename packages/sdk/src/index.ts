@@ -10,7 +10,7 @@ export * from "./tx.js";
 export * from "./cu.js";
 export * from "./vault-plan.js";
 export * from "./network.js";
-export { mainnetIdl, devnetIdl } from "./idl.js";
+export { mainnetIdl, devnetIdl } from "./idl-full.js";
 export * from "./phoenix-map.js";
 export * from "./relay.js";
 export * from "./program.js";
