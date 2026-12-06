@@ -1,54 +1,62 @@
 # Review Unwicked in 5 minutes
 
-Unwicked sells leverage that can't be liquidated: a protected long or short on a Phoenix market, priced on-chain as an option, underwritten by a vault that hedges itself on Phoenix perps. The question this page helps you answer: is it real, and does it do what it says?
+Unwicked sells leverage that can't be liquidated: a protected long or short on a Phoenix market, priced on-chain as an option, underwritten by a vault. The question this page helps you answer: is it real, and does it do what it says?
+
+Where it stands: **live on Solana devnet** with test USDC, marks relayed from Phoenix mainnet by our keeper, and a vault that is **not hedged** there (Phoenix perps do not exist on devnet). The Phoenix hedge is proven in tests against Phoenix's mainnet binaries. The mainnet build is ready and not deployed. Details: [README](README.md#status).
 
 Every step below works without a wallet.
 
-## 1. Place a real trade (1 min)
+## 1. Place a trade on devnet (1 min)
 
-Open {{LIVE_URL}} and press **Try it live**.
+Open https://unwicked.vercel.app and press **Try it live**.
 
-- Our demo wallet buys a small protected position ($2 of margin) on the daily series and shows you the transaction. It is a real Solana mainnet transaction against program `uWeaZE11ceKe4bGXEYf8iLDVEWLQsczn3U7mHA7LKyG`.
-- In the explorer: the `buy` instruction, the USDC paid to the vault, and the Token-2022 position tokens minted to the demo wallet with a readable name such as `SOL ↑ floor 135.00 · 05 Dec 21:00 UTC`.
+- Our demo wallet buys a small protected position ($2 of test USDC margin) on the daily series and shows you the transaction. It is a real Solana devnet transaction against program `uWeaZE11ceKe4bGXEYf8iLDVEWLQsczn3U7mHA7LKyG`.
+- In the explorer (cluster devnet): the `buy` instruction, the test USDC paid to the vault, and the Token-2022 position tokens minted to the demo wallet with a readable name such as `SOL ↑ floor 135.00 · 05 Dec 21:00 UTC`.
 - Example: {{DEMO_TX}}
 
-The demo is capped at 3 trades per IP per UTC day and 40 per UTC day overall; the "see a refusal" button counts against the same caps. If the $2 demo can't use an existing strike, it answers `NeedsExistingStrike`.
+The demo is capped at 3 trades per IP per UTC day and 40 per UTC day overall; the "see a refusal" button counts against the same caps. If the $2 demo can't use an existing strike, it answers `NeedsExistingStrike`. To trade with your own wallet, switch it to devnet and use the faucet in the app: it sends 1,000 test USDC (and 0.02 devnet SOL if you hold under 0.01), once per wallet per 24 h.
 
 ## 2. See a refusal (30 s)
 
 Press **see a refusal**.
 
 - The demo sends a deliberately over-leveraged buy (21x, past the 10x or 20x cap of the series) and skips simulation, so the failure lands on-chain with a signature.
-- The explorer shows `custom program error: 0x1776`, which is 6006, `LeverageOutOfBounds`. Nothing moved: no USDC left the wallet and no tokens were minted; only the network fee was paid.
+- The explorer shows `custom program error: 0x1776`, which is 6006, `LeverageOutOfBounds`. Nothing moved: no test USDC left the wallet and no tokens were minted; only the network fee was paid.
 - Example: {{REFUSAL_TX}}
 
 Every refusal in the program has its own code; the list is at the bottom of this page. The app keeps a scoreboard of refusals seen on-chain.
 
-## 3. Check the hedges on Phoenix (1 min)
+## 3. Check the marks and the keeper (1 min)
 
-Open {{LIVE_URL}}/proof.
+Open https://unwicked.vercel.app/proof and https://136-115-247-9.sslip.io/health.
 
-- Every hedge, settlement and refusal, newest first, each with an explorer link.
-- Open a hedge: the `hedge` instruction of our program makes an inner call to Phoenix (`EtrnLzgbS7nMMy5fbD42kXiUzGg8XQzJ972Xtk1cjWih`), signed by the hedger PDA `FifMA3hxCWRdKY1geJkWgEEN1EV54RQXQ9EDQ2JTPe6A`. No person's wallet places these orders.
-- Example: {{HEDGE_TX}}. A settlement: {{SETTLE_TX}}. A redeem: {{REDEEM_TX}}.
+- On devnet the mark comes from the **MarkMirror** account `GPdQ9hJMZGmTz6qoYGhHWFF8DRwpiqZiMp9dPGBzvZyM`, written by `post_marks` from our keeper's key (`GtxiiaCmKqkJXxnTiLwoRQspmdVgmP8rFyg4ij9ytyr8`) every 8 s with Phoenix's mainnet marks. `/health` shows the relay per market: how old Phoenix's mark is, how far the mirror trails it, the last post. This is the one extra thing you have to trust on devnet; the program bounds it (relayer-only, the mainnet source slot must advance, at most 10% per post inside 150 slots, one post per market per slot, immutable market identity), and when posting stops, sales halt.
+- `/proof` lists settlements and refusals, newest first, each with an explorer link. Hedges are not listed on devnet: the vault holds no Phoenix position, and every hedging instruction fails with `HedgingUnavailable` (6026).
+- `https://136-115-247-9.sslip.io/config` returns the program, the mirror, the test USDC mint and the faucet caps. A settlement: {{SETTLE_TX}}. A redeem: {{REDEEM_TX}}.
+
+**The hedge itself** is proven in tests, not live: `hedge` makes an inner call to Phoenix (`EtrnLzgbS7nMMy5fbD42kXiUzGg8XQzJ972Xtk1cjWih`) signed by the hedger PDA `FifMA3hxCWRdKY1geJkWgEEN1EV54RQXQ9EDQ2JTPe6A`, against the exchange, Ember and Hawkeye binaries deployed on mainnet. Run `cargo test -p unwicked --features localnet-debug --test hedge` and `--test phoenix_cpi` after the test build (commands in step 6); [`hedge.rs`](programs/unwicked/tests/hedge.rs) has 14 tests, [`phoenix_cpi.rs`](programs/unwicked/tests/phoenix_cpi.rs) 13, and `buy_update_hedge_matches_target` is the one to read first.
 
 ## 4. Verify the build (1 min)
 
-The program on mainnet should be the code in this repo.
+The program on devnet should be the code in this repo, built with the `devnet` feature.
 
 ```sh
-solana-verify get-program-hash -u https://api.mainnet-beta.solana.com uWeaZE11ceKe4bGXEYf8iLDVEWLQsczn3U7mHA7LKyG
+solana-verify get-program-hash -u https://api.devnet.solana.com uWeaZE11ceKe4bGXEYf8iLDVEWLQsczn3U7mHA7LKyG
 ```
 
-This is the executable hash: sha256 of the program bytes with trailing zero padding removed (the deployed account is padded, so a plain sha256 of the account data differs). Locally, `solana-verify get-executable-hash target/deploy/unwicked.so` after `pnpm build:program` gives the same number for the same commit. Expected: `{{VERIFY_HASH}}`. Verified-build record: {{VERIFY_BUILD_URL}}.
+This is the executable hash: sha256 of the program bytes with trailing zero padding removed (the deployed account is padded, so a plain sha256 of the account data differs). Expected: `af35f04055abe318fd2661abf8fe29b039c3efcc87cb6b5d6ea59876b52e6ffc`. Locally, `solana-verify get-executable-hash target/deploy/unwicked.so` after `anchor build -- --features devnet` gives the same number for the same commit (toolchain notes in [DEPLOY.md](DEPLOY.md#devnet-build)). The deploy transaction is `3tGWP56oFpZk2oteZ1VRhJ4F19HtDnjBaAGFJS3PCtpeY6dZ7VQf1ZMRQga5A1fuPyAbhpBSCQebaL3KC9bauzPV`. A verified-build record from a container build: {{VERIFY_BUILD_URL}}.
+
+The mainnet build is a different binary (SBPF v0, no mirror code): `pnpm build:program` gives executable hash `394616601db30a39aba6572e76bd69a8cd4002a5004d21bfe19509a3261f437d`, recorded in `deployments/mainnet.json`.
 
 ## 5. Check the deployment against the repo (30 s)
 
 ```sh
-pnpm verify:onchain
+DEVNET_RPC_URL=https://api.devnet.solana.com pnpm verify:devnet
 ```
 
-It reads the launch facts committed in `deployments/mainnet.json` (executable hash, program id, config keys, lookup table, init and smoke signatures) and checks mainnet against them: the program and its hash, Config, the ten markets against the launch table and Phoenix's PerpAssetMap, the vault and share mint, the hedger's Phoenix account, live series, and that every recorded signature exists and succeeded. It prints PASS or FAIL per line and exits non-zero on any FAIL; a missing hash or signature list is a FAIL, not a skip. Before the deploy, the same file holds placeholders and the command fails, which is correct: `pnpm verify:onchain --expect-undeployed` is the pre-launch form.
+It reads the launch facts committed in `deployments/devnet.json` (executable hash, program id, config keys, MarkMirror and its relayer, test USDC mint, lookup table, init signatures) and checks devnet against them: the program and its hash, Config, the ten markets against the launch table and the mirror's entries, the vault, share mint and its 100,000 test USDC seed, risk params fresh, the recorded lookup table, at least one live open series per market, and that every recorded signature exists and succeeded. It prints PASS or FAIL per line and exits non-zero on any FAIL; a missing hash or signature list is a FAIL, not a skip. Our run on 6 Dec 2026: 157 PASS, 0 FAIL, 0 SKIP (the mark-freshness lines pass while the keeper is relaying; they fail if the relay is down, which is the point).
+
+The mainnet form is `pnpm verify:onchain` against `deployments/mainnet.json`; it fails today because nothing is deployed there, and `pnpm verify:onchain --expect-undeployed` is the pre-launch form.
 
 ## 6. Read the math and run the tests (optional)
 
@@ -67,21 +75,26 @@ Where the pricing lives:
 | Risk-oracle bounds | `programs/unwicked/src/ix/risk.rs`, `programs/unwicked/src/constants.rs` |
 | The same math in TypeScript (BigInt) | `packages/sdk/src/math/` |
 
-The tests, with the counts from our last full run:
+The tests, with the counts from our last full run (6 Dec 2026):
 
 | Command | Tests |
 | --- | --- |
-| `cargo test -p unwicked --lib` | 89: math against an f64 reference, put-call parity, monotonicity, bounds, quotes, caches, settlement |
-| `anchor build --tools-version v1.52 --arch v0 -- --features localnet-debug`, then `cargo test -p unwicked --features localnet-debug --test <suite>` | 102 on LiteSVM with Phoenix's mainnet programs: admin 13, phoenix_cpi 13, series 7, vault 19, trade 20, hedge 13, settle 17 |
-| `pnpm --filter @unwicked/sdk test` | 91, including a byte-exact replay of the program's test vectors |
-| `pnpm --filter @unwicked/keeper test` | 113 |
+| `cargo test -p unwicked --lib` | 93: math against an f64 reference, put-call parity, monotonicity, bounds, quotes, caches, settlement |
+| `cargo test -p unwicked --features devnet --lib` | 103: the same plus the mirror's bounds |
+| `anchor build -- --features devnet`, then `cargo test -p unwicked --features devnet --test devnet` | 17 on LiteSVM with the v3 binary and no Phoenix: `post_marks` bounds, a full lifecycle on mirror marks, a stale mirror stopping buys and early closes while redeem needs no mark, NAV without Phoenix, hedging failing closed |
+| `anchor build --tools-version v1.52 --arch v0 -- --features localnet-debug`, then `cargo test -p unwicked --features localnet-debug --test <suite>` | 109 on LiteSVM with Phoenix's mainnet programs: admin 13, phoenix_cpi 13, series 8, vault 21, trade 21, hedge 14, settle 19 |
+| `pnpm --filter @unwicked/sdk test` | 140, including a byte-exact replay of the program's test vectors |
+| `pnpm --filter @unwicked/widget test` | 49 |
+| `pnpm --filter @unwicked/keeper test` | 205 |
+| `pnpm test:scripts` | 125 |
+| `pnpm --filter @unwicked/web test:e2e` | 67 (Playwright, a devnet and a mainnet build of the app) |
 | `python -I -m pytest backtest` | 10, including the backtest's pricing against the program's vectors |
 
 Not counted above: the 3 compute-unit probes in `programs/unwicked/tests/bench_math.rs`, ignored by default (`--test bench_math -- --ignored --nocapture` on the test build).
 
-Rebuild the production program with `pnpm build:program` after the LiteSVM suites. The first suite run downloads Phoenix's deployed programs over public RPC.
+Rebuild the production program afterwards (`pnpm build:program` for mainnet, `anchor build -- --features devnet` for devnet; the two need different platform-tools, see [DEPLOY.md](DEPLOY.md#devnet-build)). The first suite run downloads Phoenix's deployed programs over public RPC.
 
-Good tests to read first: `buy_update_hedge_matches_target` (hedge.rs), `full_lifecycle_settles_and_pays` (settle.rs), `buy_refusal_order_around_the_mark_read` (trade.rs), `inflation_attack_unprofitable` (vault.rs), `move_collateral_cannot_leave_vault` (hedge.rs).
+Good tests to read first: `buy_update_hedge_matches_target` (hedge.rs), `post_marks_step_bound_fresh_then_free`, `stale_mirror_blocks_buys_not_exits`, `hedging_fails_closed` (devnet.rs), `full_lifecycle_settles_and_pays` (settle.rs), `buy_refusal_order_around_the_mark_read` (trade.rs), `inflation_attack_unprofitable` (vault.rs), `move_collateral_cannot_leave_vault` (hedge.rs).
 
 What we claim and what we don't: [CLAIMS.md](CLAIMS.md). What is simulated: [MOCKS.md](MOCKS.md).
 
@@ -117,3 +130,4 @@ A refused transaction fails with `custom program error: 0x...`; subtract 6000 fr
 | 6023 | HedgeBandNotExceeded | Hedge gap inside the band, or a hedge already sent this slot |
 | 6024 | Unauthorized | Signer or account not allowed |
 | 6025 | MathOverflow | Arithmetic out of range |
+| 6026 | HedgingUnavailable | Devnet build only: `init_hedger`, `hedge`, `sync_hedge`, `move_collateral`, `sweep_collateral` and the Phoenix debug instructions are switched off (there is no Phoenix on devnet) |

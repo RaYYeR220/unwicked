@@ -2,6 +2,8 @@
 
 **Leverage that can't be liquidated.**
 
+**Status: live on Solana devnet** at https://unwicked.vercel.app with test USDC and a keeper at https://136-115-247-9.sslip.io. The vault is not hedged on devnet, and the mainnet build is ready but not deployed: see [Status](#status).
+
 You called the week right and still lost your margin: a wick took out your 10x long on Tuesday, and by Friday the price was back above your liquidation price. In our backtest on BTC, ETH and SOL that happened to more than half of the 10x weekly longs a perp liquidated (55.3%, table at the bottom).
 
 ## What it is
@@ -16,12 +18,29 @@ Unwicked sells protected longs and shorts on Phoenix markets: BTC, ETH, SOL, NVD
 
 Horizons: daily (21:00 UTC), weekly (Friday 21:00 UTC), through the weekend (Friday 21:00 to Monday 15:00 UTC) and event series such as through FOMC on Wednesday 9 December 2026 (expiry 20:00 UTC). 20x is offered on daily series only. Weekly, weekend and event series stop at 10x, because at 20x a week of protection costs about 40% of the margin.
 
+## Status
+
+| | Devnet (live) | Mainnet (ready, not deployed) |
+| --- | --- | --- |
+| Program | `uWeaZE11ceKe4bGXEYf8iLDVEWLQsczn3U7mHA7LKyG`, SBPF v3 build, executable hash `af35f04055abe318fd2661abf8fe29b039c3efcc87cb6b5d6ea59876b52e6ffc` | same program ID, SBPF v0 build, executable hash `394616601db30a39aba6572e76bd69a8cd4002a5004d21bfe19509a3261f437d` |
+| Money | test USDC from the keeper's faucet (1,000 per claim) | USDC |
+| Marks | Phoenix mainnet marks, relayed every 8 s by our keeper into an on-chain `MarkMirror` account | read from Phoenix directly |
+| Hedge | none: the vault is **not hedged** on devnet (`hedge` and the other hedging instructions fail with `HedgingUnavailable`, 6026) | `hedge` by CPI to Phoenix, signed by the hedger PDA |
+| Record | [deployments/devnet.json](deployments/devnet.json), checked by `pnpm verify:devnet` | [deployments/mainnet.json](deployments/mainnet.json), dry runs `pnpm register:hedger` and `pnpm init:mainnet` |
+
+What that means:
+
+- **Why devnet looks like this.** Phoenix perps run on mainnet only, and devnet refuses SBPF v0 programs, so the devnet program is a v3 build of the same source with the `devnet` cargo feature. The mainnet build is the default feature set and has no `MarkMirror` code path.
+- **The relayer is the trust.** On devnet the mark is whatever our keeper posted from Phoenix's mainnet PerpAssetMap. The program bounds it (`post_marks`): only the recorded relayer may post, the mainnet source slot must strictly advance, a mark moves at most 10% per post while the stored one is under 150 devnet slots old, one post per market per slot, and the market's identity fields are immutable. When the relay stops, the mirror ages and sales halt: fail closed.
+- **The hedge is proven in tests, not live.** The Phoenix CPI hedge runs in LiteSVM against Phoenix's own mainnet binaries: [`programs/unwicked/tests/hedge.rs`](programs/unwicked/tests/hedge.rs) and [`programs/unwicked/tests/phoenix_cpi.rs`](programs/unwicked/tests/phoenix_cpi.rs) (commands in [Run locally](#run-locally)). No live mainnet hedge has run.
+- **The mainnet build depends on a pending feature.** SBPF v0 deploys only while feature `B8JJXCy5amZyWG9r7EnUYLwzXSXTxG7GZ1qZ1qggo83g` stays pending on mainnet; see [DEPLOY.md](DEPLOY.md).
+
 ## How it works
 
 1. **Price.** A protected long is a European call struck at your floor; a protected short is a put struck at your ceiling. The program prices it on-chain with Black-Scholes in integer fixed point, at the Phoenix mark, on a volatility smile, with extra variance for a scheduled event inside the horizon. The fee is the option's time value (the value of the protection) plus a spread on it (20% by default), 5 bps of notional and the expected funding the hedge pays. The SDK runs the same integer math, so the quote you see is the price you are charged, to the micro-USDC for the same inputs; the maximum cost you sign bounds any difference if the mark moves before the transaction lands.
 2. **Buy.** You pay once and receive Token-2022 tokens for (series, strike, side) with on-chain metadata, for example `SOL ↑ floor 135.00 · 05 Dec 21:00 UTC`. The mint has no freeze authority and no delegate: only your signature can move or burn them.
 3. **Underwrite.** An underwriter vault of USDC sells the protection and earns the fees. Depositors get shares at NAV. A sale is refused if the vault's worst-case loss under a price gap would pass the stress cap (30% of NAV by default), and each refusal comes back as a named error code.
-4. **Hedge.** The vault is short the options it sold. The permissionless `hedge` instruction adds up the series' deltas, reads the vault's Phoenix position and sends an IOC order to Phoenix perps by CPI, signed by the program's hedger PDA. One order per market per slot, priced at most 1% past the mark (0.3% by default).
+4. **Hedge.** On mainnet the vault is short the options it sold. The permissionless `hedge` instruction adds up the series' deltas, reads the vault's Phoenix position and sends an IOC order to Phoenix perps by CPI, signed by the program's hedger PDA. One order per market per slot, priced at most 1% past the mark (0.3% by default). On devnet there is no Phoenix, so the vault is not hedged and these instructions are switched off; the stress cap still binds every sale, and NAV is idle vault USDC minus liabilities and pending payouts.
 5. **Settle.** After expiry the program samples the Phoenix mark in 20-second buckets for 5 minutes: one sample per bucket, only in its first 5 seconds, each on a newer print. The series settles on the mean of at least 3 samples. Holders burn their tokens and receive the payoff in USDC, rounded down to the micro-USDC.
 
 ## Architecture
@@ -37,12 +56,13 @@ flowchart LR
     sdk["@unwicked/sdk: quote engine + tx builders"]
   end
 
-  subgraph solana["Solana mainnet"]
+  subgraph solana["Solana (devnet live, mainnet build ready)"]
     program["Unwicked program"]
     vault[("Vault: USDC + share mint")]
     mints[("Position mints, Token-2022")]
-    hedger["Hedger PDA"]
-    phoenix["Phoenix perps"]
+    hedger["Hedger PDA (mainnet build)"]
+    phoenix["Phoenix perps (mainnet)"]
+    mirror[("MarkMirror (devnet build)")]
   end
 
   keeper["Keeper: risk oracle, series scheduler, cranks, indexer, API, demo signer"]
@@ -57,17 +77,19 @@ flowchart LR
   program -->|"CPI: order, collateral"| hedger
   hedger --> phoenix
   phoenix -->|"mark, position, equity"| program
+  keeper -.->|"devnet: post_marks, Phoenix mainnet marks"| mirror
+  mirror -->|"devnet: mark"| program
   keeper -.->|"set_risk_params, create_series, move_collateral"| program
   keeper -.->|"update_series, refresh_nav, hedge, sync_hedge, record_sample, finalize"| program
   keeper -.->|"indexes events and refusals"| solana
   web -.->|"positions, proof feed"| keeper
 ```
 
-Solid arrows execute on-chain inside a transaction. Dotted arrows are off-chain calls or cranks. Risk parameters need the risk-oracle key; series creation, collateral moves and late settlement samples need the keeper key (the admin key can do both). Every other crank is permissionless: anyone can send it.
+Solid arrows execute on-chain inside a transaction. Dotted arrows are off-chain calls or cranks. On devnet the keeper also relays Phoenix's mainnet marks into the MarkMirror (`post_marks`, relayer key only) and serves the test USDC faucet. Risk parameters need the risk-oracle key; series creation, collateral moves and late settlement samples need the keeper key (the admin key can do both). Every other crank is permissionless: anyone can send it.
 
 ## Why Solana
 
-- **The hedge is part of the program.** `hedge` reads the series' deltas and the vault's Phoenix position, places the order by CPI signed by a PDA, reads the position again and stores it, all in one instruction. No operator wallet holds the hedge, and anyone can crank it.
+- **The hedge is part of the program (mainnet build).** `hedge` reads the series' deltas and the vault's Phoenix position, places the order by CPI signed by a PDA, reads the position again and stores it, all in one instruction. No operator wallet holds the hedge, and anyone can crank it.
 - **Positions are tokens.** Each position is a Token-2022 token with on-chain name and metadata, so it shows up in a wallet like any other token and can be transferred.
 - **Fast blocks make fair settlement practical.** Settlement takes one sample per 20-second bucket, only in the bucket's first 5 seconds, each on a newer Phoenix print. At ~400 ms per slot that window spans about a dozen slots, so the keeper gets a dozen chances to land each sample, while a sampler looking for a favourable print can only choose among fifteen 5-second windows.
 - **One-transaction roll.** Closing (or redeeming) the old position and buying the next one go in a single transaction, so a roll can't half-fail.
@@ -79,15 +101,18 @@ programs/unwicked/      Anchor program (Rust)
   src/math/             fixed-point ln, exp, sqrt, normal cdf; Black-Scholes; quote, leverage and payoff
   src/ix/               instructions: trade, cache, vault, hedge, collateral, settle, risk, series, mint, admin
   src/phoenix/          Phoenix reads (mark, position, equity) and CPI (orders, collateral)
-  src/state/            Config, Market, Series, Vault accounts
-  src/errors.rs         the refusal codes (6000-6025)
-  tests/                LiteSVM suites against Phoenix's mainnet programs; vectors/*.json
+  src/state/            Config, Market, Series, Vault accounts; MarkMirror (devnet build)
+  src/ix/mirror.rs      post_marks and the mirror's admin instructions (devnet build only)
+  src/errors.rs         the refusal codes (6000-6025; devnet adds 6026)
+  tests/                LiteSVM suites against Phoenix's mainnet programs (hedge.rs, phoenix_cpi.rs prove the CPI hedge);
+                        devnet.rs (the devnet build, no Phoenix); vectors/*.json
 packages/sdk/           TypeScript SDK: bit-exact quote engine, decoders, transaction builders
 packages/widget/        embeddable trade widget
 apps/web/               web app: trade, positions, vault, proof
-services/keeper/        risk oracle, series scheduler, cranks, indexer, HTTP API, demo signer
+services/keeper/        risk oracle, series scheduler, cranks, indexer, HTTP API, demo signer; on devnet the mark relay and the test USDC faucet
 backtest/               the historical study behind the numbers below
-scripts/                render-numbers.ts (README table from backtest/results)
+scripts/                init-devnet, init-mainnet, register-hedger, verify-onchain, render-numbers (README table from backtest/results)
+deployments/            devnet.json (live) and mainnet.json (pre-launch) launch records
 ```
 
 ## Run locally
@@ -97,53 +122,93 @@ Requirements: Rust with Anchor 1.2 and the Solana CLI, Node 22.18+, pnpm 9, Pyth
 ```sh
 pnpm install
 
-# program (production build)
+# program, mainnet build (SBPF v0)
 pnpm build:program                       # anchor build --tools-version v1.52 --arch v0
 
-# program unit tests: fixed-point math, pricing, quotes, caches, settlement (89)
-cargo test -p unwicked --lib
+# program, devnet build (SBPF v3, feature `devnet`; needs platform-tools v1.57, see DEPLOY.md)
+anchor build -- --features devnet
 
-# LiteSVM integration suites need the test build of the program
+# program unit tests: fixed-point math, pricing, quotes, caches, settlement (93 default, 103 with the devnet feature)
+cargo test -p unwicked --lib
+cargo test -p unwicked --features devnet --lib
+
+# devnet suite on LiteSVM, runs the v3 binary above and refuses any other (17)
+cargo test -p unwicked --features devnet --test devnet
+
+# LiteSVM integration suites against Phoenix's mainnet programs need the test build of the mainnet program (109)
 anchor build --tools-version v1.52 --arch v0 -- --features localnet-debug
 for s in admin phoenix_cpi series vault trade hedge settle; do
   cargo test -p unwicked --features localnet-debug --test $s
 done
 pnpm build:program                       # back to the production build afterwards
 
-# SDK, keeper, backtest
-pnpm --filter @unwicked/sdk test         # 91
-pnpm --filter @unwicked/keeper test      # 113
+# SDK, widget, keeper, scripts, backtest
+pnpm --filter @unwicked/sdk test         # 140
+pnpm --filter @unwicked/widget test      # 49
+pnpm --filter @unwicked/keeper test      # 205
+pnpm test:scripts                        # 125
 python -I -m pytest backtest             # 10
+
+# web app, Playwright (builds and serves the app)
+pnpm --filter @unwicked/web test:e2e     # 67
+
+# read-only checks against the chain
+DEVNET_RPC_URL=https://api.devnet.solana.com pnpm verify:devnet    # devnet record vs the live program
+pnpm verify:onchain --expect-undeployed                           # mainnet: passes while the program is absent
 ```
 
-The first LiteSVM run downloads Phoenix's deployed programs (exchange, Ember, Hawkeye) over public mainnet RPC and caches them for 24 h under `target/deploy/.cache`. Set `PHOENIX_MAINNET_RPC_URL` to use your own endpoint.
+The first LiteSVM run downloads Phoenix's deployed programs (exchange, Ember, Hawkeye) over public mainnet RPC and caches them for 24 h under `target/deploy/.cache`. Set `PHOENIX_MAINNET_RPC_URL` to use your own endpoint. The devnet suite needs no Phoenix programs.
 
-**Keeper.** `pnpm --filter @unwicked/sdk build`, then `KEEPER_RPC_URL=... KEEPER_KEYPAIR_PATH=... pnpm --filter @unwicked/keeper start`. Keys are file paths, never values. `DRY_RUN=1` runs every job without sending anything. All variables: [services/keeper/README.md](services/keeper/README.md).
+**Keeper.** `pnpm --filter @unwicked/sdk build`, then `KEEPER_RPC_URL=... KEEPER_KEYPAIR_PATH=... pnpm --filter @unwicked/keeper start` (mainnet) or `NETWORK=devnet DEVNET_RPC_URL=... KEEPER_KEYPAIR_PATH=... FAUCET_KEYPAIR_PATH=... pnpm --filter @unwicked/keeper start` (devnet; marks come from `MAINNET_READ_RPC_URL`). Keys are file paths, never values. `DRY_RUN=1` runs every job without sending anything. The public devnet and mainnet RPCs rate-limit a full keeper: use a keyed endpoint. All variables: [services/keeper/README.md](services/keeper/README.md).
 
 **Web app without a chain.** `pnpm --filter @unwicked/web dev:fixture` runs the app on built-in fixture data (labelled "preview data"); no RPC, keeper or wallet needed.
 
 ## Deployed addresses
 
-Mainnet. The PDAs are derived from the program ID and exist once the program is initialised.
+### Devnet (live)
+
+Everything below is recorded in [deployments/devnet.json](deployments/devnet.json) and checked against the chain by `pnpm verify:devnet` (it prints PASS or FAIL per line; the last full run on 6 Dec 2026 was 157 PASS, 0 FAIL). Explorer: `https://explorer.solana.com/address/<address>?cluster=devnet`.
+
+| What | Address / record |
+| --- | --- |
+| Program | `uWeaZE11ceKe4bGXEYf8iLDVEWLQsczn3U7mHA7LKyG` (SBPF v3 build) |
+| Deploy transaction | `3tGWP56oFpZk2oteZ1VRhJ4F19HtDnjBaAGFJS3PCtpeY6dZ7VQf1ZMRQga5A1fuPyAbhpBSCQebaL3KC9bauzPV` |
+| Verified build hash | `af35f04055abe318fd2661abf8fe29b039c3efcc87cb6b5d6ea59876b52e6ffc` |
+| Upgrade authority | `4jT49J3RBwYCAQCCaLPDLZGW7xt21CiaY83giuvfuFgT` (the deployer key; not revoked on devnet) |
+| Test USDC mint (6 decimals, classic SPL Token) | `3ASDMGjf3aSBMCs5FwwPhLN6PHTRUuJQswhRwtn94KXW` |
+| Faucet key (test USDC mint authority, held by the keeper) | `AyDXAi6BKiwTSq9bpwobmDc99hW2zomHk32tVD4tq9hU` |
+| MarkMirror PDA (seed `marks`) | `GPdQ9hJMZGmTz6qoYGhHWFF8DRwpiqZiMp9dPGBzvZyM` |
+| Config PDA | `912qu5SJxvm6zkD3YQG9Y7uv1j4g7Rj4qRgB2xZCm78c` |
+| Vault PDA | `3xaFSkzrCakzaZG3mB6vGLi8HtbNXFvPzqRMYXb2hwz8` |
+| Vault USDC account (test USDC) | `96BoFf4m1RyrukFpAAEU3pPYCmjfX7xi1EiuNKw8f1it` |
+| Vault share mint (UWV) | `APcdSUzBE1EJrNq75gMc5ebPfmfyJgfQXaXcd4nHfEut` |
+| Market accounts | BTC `B9L4RPtNGpRoWeD5T41Xe5VbhwPtSNQ9uoPXvf5vZ5Ud`, ETH `2gyWNrbPN4jbAAfjTLs3L7KHMSwKrmtbGLEC7bCcehWC`, SOL `WisjXFiK2FoqBn2XGVmmXcDXY3Yq4jewHsQcLGR2TSu`, NVDA `8CSVSFYfp9wMjBBSdcDQBKs4Mq5TnAWQoVCgb8Sn4F4b`, TSLA `8U5Bng8D6DvKhhZ9mqS3KV2kQZ1CzZKsC2Jb9HvjCq1J`, SPY `HJ2KYhwSxkxZgHNvSdVdrX165HaiyUemLx6X8B15vd93`, QQQ `2B9d8Y9Q7Ny5P8XDhS8UYcyaLndfwjAc54HUFuithYh9`, GOLD `Ek9DVQQa3nzaYCwqek6TrPNeJwysnxTxXgMFgf1w86AN`, WTIOIL `FsoMG5PAgXnrHVe9wrrPFJAEvuaHehPdiSfofxeqAC6o`, EURUSD `J9JNUYzF8RvkGVg5WyoiKmcTMxJmEnHE9FUE4CxbM9L4` |
+| Keeper key (also the mark relayer) | `GtxiiaCmKqkJXxnTiLwoRQspmdVgmP8rFyg4ij9ytyr8` |
+| Risk-oracle key | `4CsbWWAFosSdZ3T5W7UcKYspPjpCMCwE5tAiS9Cgs7n6` |
+| Demo signer | `8u3kiGgg1qcmcn4bZDr8TofqP2oQ2jTDYaXNkjrH29UV` |
+| Address lookup table | `EebCUHwXkT8rpc3nTqfrhNU9npNygbzivA8cfHEuveCw` |
+| Init transactions | the 52 signatures in `signatures.init` of the record |
+| Keeper API | https://136-115-247-9.sslip.io (`/health`, `/config`, `/faucet`, `/oracle`) |
+| Live app | https://unwicked.vercel.app |
+
+The vault is seeded with 100,000 test USDC, each market's open notional is capped at $50,000, and the demo wallet holds 1,000 test USDC. There is no Hedger PDA position on devnet: Phoenix perps do not exist there.
+
+### Mainnet (not deployed)
+
+The program ID, the PDAs derived from it and the ten Phoenix market accounts are fixed (they depend only on the program ID and Phoenix's markets, so they are the same values as above). Nothing is deployed on mainnet: the rows marked with a placeholder are filled at launch. Launch record: [deployments/mainnet.json](deployments/mainnet.json) (`status: pre-launch`); runbook: [DEPLOY.md](DEPLOY.md).
 
 | What | Address / record |
 | --- | --- |
 | Program | `uWeaZE11ceKe4bGXEYf8iLDVEWLQsczn3U7mHA7LKyG` |
+| Build hash (SBPF v0, from `pnpm build:program`) | `394616601db30a39aba6572e76bd69a8cd4002a5004d21bfe19509a3261f437d` |
 | Deploy transaction | `{{MAINNET_DEPLOY_TX}}` |
-| Verified build hash | `{{VERIFY_HASH}}` |
-| Upgrade authority | `{{UPGRADE_AUTHORITY}}` |
-| Config PDA | `912qu5SJxvm6zkD3YQG9Y7uv1j4g7Rj4qRgB2xZCm78c` |
-| Vault PDA | `3xaFSkzrCakzaZG3mB6vGLi8HtbNXFvPzqRMYXb2hwz8` |
-| Vault USDC account | `96BoFf4m1RyrukFpAAEU3pPYCmjfX7xi1EiuNKw8f1it` |
-| Vault share mint (UWV) | `APcdSUzBE1EJrNq75gMc5ebPfmfyJgfQXaXcd4nHfEut` |
-| Hedger PDA (Phoenix trader) | `FifMA3hxCWRdKY1geJkWgEEN1EV54RQXQ9EDQ2JTPe6A` |
-| Market accounts | BTC `B9L4RPtNGpRoWeD5T41Xe5VbhwPtSNQ9uoPXvf5vZ5Ud`, ETH `2gyWNrbPN4jbAAfjTLs3L7KHMSwKrmtbGLEC7bCcehWC`, SOL `WisjXFiK2FoqBn2XGVmmXcDXY3Yq4jewHsQcLGR2TSu`, NVDA `8CSVSFYfp9wMjBBSdcDQBKs4Mq5TnAWQoVCgb8Sn4F4b`, TSLA `8U5Bng8D6DvKhhZ9mqS3KV2kQZ1CzZKsC2Jb9HvjCq1J`, SPY `HJ2KYhwSxkxZgHNvSdVdrX165HaiyUemLx6X8B15vd93`, QQQ `2B9d8Y9Q7Ny5P8XDhS8UYcyaLndfwjAc54HUFuithYh9`, GOLD `Ek9DVQQa3nzaYCwqek6TrPNeJwysnxTxXgMFgf1w86AN`, WTIOIL `FsoMG5PAgXnrHVe9wrrPFJAEvuaHehPdiSfofxeqAC6o`, EURUSD `J9JNUYzF8RvkGVg5WyoiKmcTMxJmEnHE9FUE4CxbM9L4` |
+| Upgrade authority | `4jT49J3RBwYCAQCCaLPDLZGW7xt21CiaY83giuvfuFgT` once deployed; status at launch: `{{UPGRADE_AUTHORITY}}` |
+| Hedger PDA (Phoenix trader authority) | `FifMA3hxCWRdKY1geJkWgEEN1EV54RQXQ9EDQ2JTPe6A` |
+| Hedger's Phoenix trader account (created by `pnpm register:hedger --send --yes`) | `HoQZrTxPQprVxwDoH3wcMuWXue5uUc2AjoVAUjMTq3hR` |
 | Keeper key | `{{KEEPER_PUBKEY}}` |
 | Risk-oracle key | `{{RISK_AUTHORITY_PUBKEY}}` |
-| Demo signer | `{{DEMO_PUBKEY}}` |
 | Address lookup table | `{{LOOKUP_TABLE}}` |
 | Phoenix program | `EtrnLzgbS7nMMy5fbD42kXiUzGg8XQzJ972Xtk1cjWih` |
-| Live app | {{LIVE_URL}} |
 
 ## Honest limits
 
@@ -154,6 +219,7 @@ Unwicked protects you from being liquidated by a wick. It does not make leverage
 - The backtest uses Binance spot hourly bars as a stand-in for Phoenix perps, models no funding, and fills perp liquidations at the liquidation price with no penalty, which flatters the perp.
 - The underwriter result covers 2025-26 entries and is out of sample only for the spread choice: the other inputs were fixed in advance, but 2025-26 data was seen while building the study, and capital at risk is measured with hindsight.
 - Payouts are backed by the vault, not beyond it, and prices come from Phoenix's mark and a risk-oracle key whose powers are bounded on-chain.
+- On devnet the mark is relayed by our keeper (bounded on-chain, see [Status](#status)) and the vault is not hedged. Test USDC has no value. Devnet is a rehearsal of the product, not evidence of mainnet performance: no live mainnet hedge, real money or users are claimed.
 - The keeper can move idle vault USDC to Phoenix as hedge margin, which can make a close or a redeem wait until it comes back; it can never send funds outside the vault's and the hedger's own accounts.
 - Settlement averages at least 3 bucketed samples; a sampler can still choose which buckets to sample.
 - The program is not audited.

@@ -60,7 +60,7 @@ record (`deployments/devnet.json`, or `DEPLOYMENTS_PATH`): the write RPC's genes
 never decides), the Phoenix read RPC is mainnet's, the deployed executable hash equals the recorded one, the
 Config names this keeper and the recorded test USDC mint, the MarkMirror is owned by the program and its relayer is this keeper
 and the recorded relayer, and the faucet key is the test mint's authority. A mainnet keeper checks the same
-against `deployments/mainnet.json` and mainnet USDC.
+against `deployments/mainnet.json` and mainnet USDC. After a program upgrade a mainnet keeper refuses to start until the recorded `executableHash` is updated to the new hash.
 
 | Variable | Default | Meaning |
 | - | - | - |
@@ -103,7 +103,7 @@ explorer, nextClaimAt}` (`usdc` base units with 6 decimals, `sol` lamports). Err
 `400 BadRequest` (bad wallet), `400 ClientIpUnknown`, `429 RateLimited` (`limit`: `wallet` | `ip` | `global`,
 `retryAfterSecs`), `502 FaucetFailed`, `502 FaucetPending` (signed and sent but unconfirmed: the claim stays counted until its signature resolves), `503 FaucetDisabled` / `FaucetEmpty`. The client address is resolved as
 for the demo signer. A claim is reserved before anything is sent (so parallel requests cannot pass a cap) and given
-back when nothing landed.
+back when nothing landed. Pending claims (sent, not yet confirmed) are watched in memory: after a restart an unconfirmed claim stays counted until its 24 h window ends, so a claim that did land is never paid twice (fail closed).
 
 ## Jobs
 

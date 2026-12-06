@@ -1,6 +1,8 @@
-# Launching Unwicked on mainnet
+# Launching Unwicked
 
-This is the operator runbook. It takes you from an empty deployer wallet to a live vault, ten markets and a running keeper. Every step is a command; the three scripts that touch the chain default to a dry run and send nothing until you add `--send --yes`.
+**Status.** Devnet is live (section "Devnet" below, record `deployments/devnet.json`). Mainnet is ready and not deployed: everything from "What goes where" to "Verify" is the mainnet runbook, `deployments/mainnet.json` still says `pre-launch`, and `pnpm register:hedger` and `pnpm init:mainnet` have only been run as dry runs.
+
+This is the operator runbook. It takes you from an empty deployer wallet to a live vault, ten markets and a running keeper (mainnet; the devnet launch is described under "Devnet"). Every step is a command; the three scripts that touch the chain default to a dry run and send nothing until you add `--send --yes`.
 
 ```
 fund  ->  register hedger  ->  build  ->  deploy  ->  init  ->  keeper  ->  web  ->  verify
@@ -129,7 +131,7 @@ If Phoenix refuses (geo or policy), the script prints the response body verbatim
 
 ## 2. Build
 
-Before building, check the metadata host. The position-token metadata URL is compiled into the program: `METADATA_URI_BASE` in `programs/unwicked/src/constants.rs` defaults to `https://unwicked.vercel.app/api/meta/` (our planned Vercel origin). The build-time environment variable `UNWICKED_METADATA_URI_BASE` overrides it (include the scheme and the trailing slash), for example `UNWICKED_METADATA_URI_BASE=https://app.example.com/api/meta/ pnpm build:program`. **If the production web origin is not `unwicked.vercel.app`, set the variable for the production build.** It cannot be changed without an upgrade, and every position mint stores it.
+Before building, check the metadata host. The position-token metadata URL is compiled into the program: `METADATA_URI_BASE` in `programs/unwicked/src/constants.rs` defaults to `https://unwicked.vercel.app/api/meta/` (the origin of the live web app). The build-time environment variable `UNWICKED_METADATA_URI_BASE` overrides it (include the scheme and the trailing slash), for example `UNWICKED_METADATA_URI_BASE=https://app.example.com/api/meta/ pnpm build:program`. **If the production web origin is not `unwicked.vercel.app`, set the variable for the production build.** It cannot be changed without an upgrade, and every position mint stores it.
 
 ```sh
 pnpm build:program        # anchor build --tools-version v1.52 --arch v0
@@ -258,6 +260,50 @@ pnpm verify:onchain --rpc "$RPC_URL"
 It checks the program account, its upgrade authority and executable hash; Config (admin, keeper, risk authority, paused false, defaults, ten markets); each market's parameters against the launch table, its `asset_index` against the market's slot in Phoenix's PerpAssetMap, and its identity against Phoenix's live list; risk params fresh; the vault, share mint and seed; the hedger's Phoenix trader account (owned by Phoenix, authority, capabilities); the isolated subaccounts; the recorded lookup table; at least one live open series per market; and that every recorded signature exists and succeeded. Run it again after the keeper has been up a few minutes: params and series keep rolling.
 
 Before deploy, `pnpm verify:onchain --expect-undeployed` passes if the program is absent (and says so), and fails if it is already there.
+
+## Devnet
+
+Phoenix perps run on mainnet only and devnet refuses SBPF v0 deployments, so devnet runs the `devnet` build (SBPF v3, see "Devnet build" above): marks come from a `MarkMirror` account the keeper writes from Phoenix's mainnet PerpAssetMap, test USDC replaces USDC, and the vault is not hedged. Same program ID, same ten markets, same series schedule; leverage caps, stress gaps and sigma bounds as in the launch table. Devnet sizing: vault seed 100,000 test USDC, max open notional $50,000 per market, demo wallet 1,000 test USDC.
+
+How it was launched (all steps default to a dry run, `--send --yes` sends, devnet only; the script checks the devnet genesis hash and that the Phoenix source RPC is mainnet and read-only):
+
+```sh
+anchor build -- --features devnet                              # SBPF v3, platform-tools v1.57
+solana program deploy target/deploy/unwicked.so --url https://api.devnet.solana.com --use-rpc \
+  --keypair ~/.config/solana/unwicked/deployer.json \
+  --program-id ~/.config/solana/unwicked/program-unwicked.json \
+  --upgrade-authority ~/.config/solana/unwicked/deployer.json --max-len 900000
+pnpm init:devnet                                               # dry run
+pnpm init:devnet --send --yes                                  # mint, config, vault, mirror, first marks, seed, ten markets, series, lookup table, demo wallet
+DEVNET_RPC_URL=https://api.devnet.solana.com pnpm verify:devnet
+```
+
+`init:devnet` creates `faucet.json` (the test USDC mint authority, held by the keeper), `keeper.json`, `risk-authority.json` and `demo.json` under `~/.config/solana/unwicked/` when missing and never prints a key. The keeper is also the mark relayer. The executable hash of the devnet build (`af35f04055abe318fd2661abf8fe29b039c3efcc87cb6b5d6ea59876b52e6ffc`) must be in `deployments/devnet.json` before a send, and equal to the deployed program's. The record holds the deploy signature, the 52 init signatures, the mirror, the test mint and the lookup table; `pnpm verify:devnet` checks all of it (157 PASS, 0 FAIL on 6 Dec 2026).
+
+Keeper on devnet:
+
+```sh
+export NETWORK=devnet
+export DEVNET_RPC_URL=<devnet endpoint>
+export MAINNET_READ_RPC_URL=<mainnet endpoint>      # read-only, the Phoenix marks
+export KEEPER_KEYPAIR_PATH=~/.config/solana/unwicked/keeper.json
+export RISK_AUTHORITY_KEYPAIR_PATH=~/.config/solana/unwicked/risk-authority.json
+export DEMO_KEYPAIR_PATH=~/.config/solana/unwicked/demo.json
+export FAUCET_KEYPAIR_PATH=~/.config/solana/unwicked/faucet.json
+export LOOKUP_TABLE_ADDRESS=EebCUHwXkT8rpc3nTqfrhNU9npNygbzivA8cfHEuveCw
+pnpm --filter @unwicked/keeper start
+```
+
+At start the keeper cross-checks the chain against `deployments/devnet.json` and refuses to run on a mismatch (genesis hash, program hash, config keys, mirror owner and relayer, faucet authority). Live: https://136-115-247-9.sslip.io (`/health`, `/config`, `/faucet`, `/oracle`). Web app: https://unwicked.vercel.app, built with `NEXT_PUBLIC_NETWORK=devnet`.
+
+Operational notes:
+
+- **Marks.** `post_marks` is relayer-only, needs the Phoenix source slot to advance, moves a mark at most 10% per post while the stored one is under 150 devnet slots old, and takes one post per market per slot. The relay (every 8 s) skips any Phoenix mark older than 150 mainnet slots; a skipped market goes stale on devnet and its sales halt, which is the intended fail-closed behaviour.
+- **RPC.** The public devnet and mainnet endpoints rate-limit a full keeper (`update_series` alone is more than one transaction a second, the relay reads mainnet every 8 s). Use a keyed endpoint for both; the relay backs off on a 429 but sales halt while marks age.
+- **Faucet.** The keeper tracks its pending claims in memory and the caps in SQLite. After a restart a claim whose transaction was sent but not yet confirmed stays counted until its 24 h window ends (fail closed: the wallet may have to wait). No claim is served while the keeper holds under 0.2 SOL.
+- **Hedging.** Off on devnet. The keeper lists the hedge, sync_hedge, move_collateral and sweep_collateral jobs as disabled in `/health`; on-chain the same instructions fail with `HedgingUnavailable` (6026).
+- **Mainnet keeper.** It reads `deployments/mainnet.json` at start and checks the deployed executable hash against its `executableHash`. After a program upgrade it refuses to start until that field is updated to the new hash: record the new hash, commit it, then restart.
+- **Upgrade authority.** On devnet it is the deployer key `4jT49J3RBwYCAQCCaLPDLZGW7xt21CiaY83giuvfuFgT`, not revoked.
 
 ## Not scripted
 

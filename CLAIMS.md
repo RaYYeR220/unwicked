@@ -3,9 +3,11 @@
 Every public claim about Unwicked, and how to check it. Each one carries a tier:
 
 - **REPRODUCIBLE**: run the command or read the file and you get the same answer.
-- **VERIFIED-LIVE**: visible on Solana mainnet at the link. Links are filled in at deploy.
+- **VERIFIED-LIVE**: visible on **Solana devnet** at the link or by `pnpm verify:devnet`. Nothing is claimed live on mainnet.
 - **MODELED**: from the historical backtest in `backtest/`. A simulation on past prices, not live trading.
 - **NOT-CLAIMED**: something we deliberately do not say. Listed at the end.
+
+Where things stand: the program is live on devnet with test USDC, its marks relayed from Phoenix mainnet by our keeper, and its vault not hedged ([README](README.md#status)). The Phoenix hedge is REPRODUCIBLE in tests against Phoenix's mainnet binaries; it has never run live. The mainnet build is ready and not deployed. Rows that name a live transaction stay `{{...}}` until the first one exists on devnet.
 
 Test commands below assume the setup in the [README](README.md#run-locally). The LiteSVM suites (`--test <suite>`) need the test build: `anchor build --tools-version v1.52 --arch v0 -- --features localnet-debug`, then `cargo test -p unwicked --features localnet-debug --test <suite>`.
 
@@ -18,8 +20,8 @@ Test commands below assume the setup in the [README](README.md#run-locally). The
 | 3 | The most you can lose is what you paid: margin plus fee, charged once at the buy, never more than the `max_cost_usdc` you sign. | REPRODUCIBLE | Check 12 in the `src/ix/trade.rs` module doc. Test `slippage_bound_is_exact` (trade). |
 | 4 | PnL is linear above the floor (long) or below the ceiling (short). Payout = `floor(qty * max(0, S - K) / 1e14)` for a long, `K - S` for a short. | REPRODUCIBLE | `payoff_usdc` in `src/math/quote.rs`; 60 payoff vectors in `programs/unwicked/tests/vectors/bs.json`; tests `full_lifecycle_settles_and_pays`, `short_side_settles` (settle). |
 | 5 | Leverage 2x to 20x. 20x on daily series only; weekly, weekend and event series cap at 10x. | REPRODUCIBLE | `check_leverage` (`src/math/quote.rs`), `max_leverage` (`src/ix/trade.rs`); tests `daily_series_allows_20x`, `weekly_series_caps_leverage_at_10x` (trade). |
-| 6 | Per-market leverage caps and the ten markets as registered on mainnet. | VERIFIED-LIVE | Market accounts in the [README](README.md#deployed-addresses); `{{MARKETS_INIT_TX}}`. |
-| 7 | Position tokens are Token-2022 with on-chain metadata (name such as `SOL ↑ floor 135.00 · 05 Dec 21:00 UTC`, symbol `UW-SOL`). | REPRODUCIBLE / VERIFIED-LIVE | `src/ix/mint.rs` (`position_name`, test `names`); test `position_mint_metadata` (series). Live mint: `{{POSITION_MINT}}`. |
+| 6 | Per-market leverage caps and the ten markets as registered on devnet (limits as in `DEPLOY.md`, open notional $50,000 per market). | VERIFIED-LIVE | Market accounts in the [README](README.md#deployed-addresses); `pnpm verify:devnet` checks each market's parameters against the launch table; init signatures in `deployments/devnet.json`. |
+| 7 | Position tokens are Token-2022 with on-chain metadata (name such as `SOL ↑ floor 135.00 · 05 Dec 21:00 UTC`, symbol `UW-SOL`). | REPRODUCIBLE / VERIFIED-LIVE | `src/ix/mint.rs` (`position_name`, test `names`); test `position_mint_metadata` (series). Live devnet mint: `{{POSITION_MINT}}`. |
 | 8 | Our switches don't block exits from an open or a settled series: `close` works while paused and with stale risk parameters (at a doubled spread); `redeem` works while paused and with a stale mark; `withdraw` works while paused. (A pause does hold up the settlement of an expired series; see Honest limits.) | REPRODUCIBLE | Tests `close_allowed_when_paused`, `params_stale_close_still_works_with_wider_spread` (trade); `redeem_allowed_when_paused`, `mark_stale_does_not_block_redeem` (settle); `deposit_refused_when_paused_withdraw_allowed` (vault). |
 | 9 | Roll is one transaction: close or redeem the old position and buy the next. | REPRODUCIBLE | `rollTx` in `packages/sdk/src/tx.ts`; `pnpm --filter @unwicked/sdk test`. |
 
@@ -37,36 +39,53 @@ Test commands below assume the setup in the [README](README.md#run-locally). The
 
 | # | Claim | Tier | Evidence |
 | --- | --- | --- | --- |
-| 15 | NAV = idle vault USDC + the hedger's Phoenix equity + funds in transit - live series liabilities (at model mid) - pending payouts. | REPRODUCIBLE | `src/ix/vault.rs` module doc and `nav_usdc`; tests `deposit_withdraw_at_nav`, `nav_counts_hedger_token_balances` (vault). |
+| 15 | NAV = idle vault USDC + the hedger's Phoenix equity + funds in transit - live series liabilities (at model mid) - pending payouts. On devnet there is no Phoenix equity: NAV = idle vault USDC - liabilities - pending payouts. | REPRODUCIBLE | `src/ix/vault.rs` module doc and `nav_usdc`; tests `deposit_withdraw_at_nav`, `nav_counts_hedger_token_balances` (vault), `nav_has_no_phoenix_and_strict_accounts` (devnet). |
 | 16 | A sale is refused if the vault's worst-case loss under each market's price gap (hedge held fixed) would exceed the stress cap (30% of NAV by default); withdrawals face the same cap. | REPRODUCIBLE | Check 11 in `src/ix/trade.rs`; `market_stress_loss` in `src/ix/vault.rs`; tests `consecutive_buys_accumulate_stress` (trade), `withdraw_refused_when_stress_cap_binds` (vault). |
-| 17 | Every refusal is a named error code (26 codes, 6000 to 6025), and the tests assert the exact code. | REPRODUCIBLE / VERIFIED-LIVE | `src/errors.rs`; refusal order pinned by `buy_refusal_order_around_the_mark_read` (trade). Live refusal: `{{REFUSAL_TX}}`. Scoreboard: {{LIVE_URL}}/proof. |
+| 17 | Every refusal is a named error code (26 codes, 6000 to 6025; the devnet build appends 6026 `HedgingUnavailable`), and the tests assert the exact code. | REPRODUCIBLE / VERIFIED-LIVE | `src/errors.rs`; refusal order pinned by `buy_refusal_order_around_the_mark_read` (trade). Live devnet refusal: `{{REFUSAL_TX}}`. Scoreboard: https://unwicked.vercel.app/proof. |
 | 18 | Shares can't be inflated by a first depositor, and a dust holder can't lock deposits. | REPRODUCIBLE | Virtual offset in `deposit_shares` (`src/ix/vault.rs`); tests `inflation_attack_unprofitable`, `dust_holder_cannot_lock_deposits` (vault). |
 | 19 | Risk parameters are bounded on-chain: sigma inside the market's [min, max], at most a 25% change per update for sigma and both skews, skew at most 1.5, funding at most 500 ppm per hour. Parameters older than 3 h stop new sales and double the spread on early closes; they block nothing else. | REPRODUCIBLE | `src/ix/risk.rs`, `src/constants.rs`; tests `risk_params_bounds`, `risk_params_step`, `risk_params_skew_and_funding`, `spread_cap_is_5000_bps` (admin). |
 | 20 | Only the program's upgrade authority could initialise the config. | REPRODUCIBLE | `InitConfig` in `src/ix/admin.rs`; test `init_config_requires_upgrade_authority` (admin). |
 
 ## Hedging
 
+Mainnet build, proven in LiteSVM against Phoenix's mainnet programs. **None of this has run live**: Phoenix has no devnet and the program is not deployed on mainnet.
+
 | # | Claim | Tier | Evidence |
 | --- | --- | --- | --- |
-| 21 | The vault hedges its net delta on Phoenix perps by CPI from our program, signed by the hedger PDA `FifMA3hxCWRdKY1geJkWgEEN1EV54RQXQ9EDQ2JTPe6A`. No operator wallet holds the hedge. | REPRODUCIBLE / VERIFIED-LIVE | `src/ix/hedge.rs`, `src/phoenix/cpi.rs`; tests `buy_update_hedge_matches_target`, `isolated_sub_hedge` (hedge), `pda_hedger_sells_and_withdraws` (phoenix_cpi). Live: `{{HEDGE_TX}}`. |
+| 21 | The vault can hedge its net delta on Phoenix perps by CPI from our program, signed by the hedger PDA `FifMA3hxCWRdKY1geJkWgEEN1EV54RQXQ9EDQ2JTPe6A`. No operator wallet holds the hedge. | REPRODUCIBLE | `src/ix/hedge.rs`, `src/phoenix/cpi.rs`; tests `buy_update_hedge_matches_target`, `isolated_sub_hedge` (hedge), `pda_hedger_sells_and_withdraws` (phoenix_cpi) in `programs/unwicked/tests/hedge.rs` and `phoenix_cpi.rs`. |
 | 22 | One hedge order per market per slot, at most 1% past the mark (0.3% by default), sent only when the gap to the target is worth more than the market's band, and at most the market's step size per order. | REPRODUCIBLE | `MAX_SLIPPAGE_BPS`, `DEFAULT_SLIPPAGE_BPS` in `src/constants.rs`; tests `second_hedge_in_same_slot_refused`, `hedge_band_respected` (hedge), `slippage_cap_is_100_bps` (admin). |
 | 23 | Collateral only moves between the vault's USDC account and the hedger's own accounts; no key can send it anywhere else. | REPRODUCIBLE | `src/ix/collateral.rs` module doc; tests `move_collateral_cannot_leave_vault`, `only_keeper_moves_collateral` (hedge), `collateral_moves_only_through_hedger_token_accounts` (phoenix_cpi). |
 | 24 | A hedge costs ~137k compute units with 4 live series (opt-level "z"); the builders request 1M. | REPRODUCIBLE | Printed by `buy_update_hedge_matches_target` and `hedge_cu_four_live_series` (hedge) with `-- --nocapture`. |
+| 24a | On devnet the vault is not hedged: `init_hedger`, `hedge`, `sync_hedge`, `move_collateral`, `sweep_collateral` and the Phoenix debug instructions fail with `HedgingUnavailable` (6026). | REPRODUCIBLE | Test `hedging_fails_closed` (`programs/unwicked/tests/devnet.rs`). The keeper's hedge, sync, collateral and sweep jobs are off on devnet and listed so in `/health`. |
 
 ## Settlement
 
 | # | Claim | Tier | Evidence |
 | --- | --- | --- | --- |
-| 25 | Settlement price = mean of at least 3 Phoenix mark samples, one per 20 s bucket, each in the bucket's first 5 s and on a newer print than the last, within 300 s after expiry. | REPRODUCIBLE / VERIFIED-LIVE | `src/ix/settle.rs`; tests `settlement_averages_samples`, `one_sample_per_bucket`, `sample_outside_accept_window_refused`, `sample_needs_newer_mark_slot`, `no_settlement_with_two_samples` (settle). Live: `{{SETTLE_TX}}`. |
-| 26 | Redeem pays `floor(payoff)` and never more than the series' reserved payouts. | REPRODUCIBLE / VERIFIED-LIVE | `src/ix/settle.rs`; tests `full_lifecycle_settles_and_pays`, `redeem_waits_for_liquidity_without_burning` (settle). Live: `{{REDEEM_TX}}`. |
+| 25 | Settlement price = mean of at least 3 Phoenix mark samples (on devnet: of the mirrored Phoenix mark, with the mirror's devnet posted slot as the sample's slot), one per 20 s bucket, each in the bucket's first 5 s and on a newer print than the last, within 300 s after expiry. | REPRODUCIBLE / VERIFIED-LIVE | `src/ix/settle.rs`; tests `settlement_averages_samples`, `one_sample_per_bucket`, `sample_outside_accept_window_refused`, `sample_needs_newer_mark_slot`, `no_settlement_with_two_samples` (settle). Live on devnet: `{{SETTLE_TX}}`. Devnet build: `full_lifecycle_on_mirror_marks` (devnet). |
+| 26 | Redeem pays `floor(payoff)` and never more than the series' reserved payouts. | REPRODUCIBLE / VERIFIED-LIVE | `src/ix/settle.rs`; tests `full_lifecycle_settles_and_pays`, `redeem_waits_for_liquidity_without_burning` (settle). Live on devnet: `{{REDEEM_TX}}`. |
+
+## Mark mirror (devnet)
+
+The only trust added on devnet. Phoenix marks are read from Phoenix's mainnet PerpAssetMap by our keeper and written into the `MarkMirror` account by `post_marks`.
+
+| # | Claim | Tier | Evidence |
+| --- | --- | --- | --- |
+| 26a | Only the recorded relayer can post marks; only the admin can create the mirror or change the relayer. Posting is allowed while paused (exits need fresh marks). | REPRODUCIBLE | Tests `mirror_init_and_relayer_are_admin_only`, `init_mark_mirror_refuses_a_non_admin`, `post_marks_only_by_the_relayer`, `post_marks_allowed_while_paused` (devnet). |
+| 26b | A post cannot rewrite the mark freely: the mainnet source slot must strictly advance; while the stored mark is under 150 devnet slots old a post moves it at most 10%; one post per market per slot; at most 12 markets; tick size, decimals, symbol and market account are fixed when the entry is created. | REPRODUCIBLE | `src/ix/mirror.rs`; tests `post_marks_source_slot_moves_forward`, `post_marks_step_bound_fresh_then_free`, `post_marks_one_per_entry_per_slot`, `post_marks_caps_at_twelve_assets`, `post_marks_static_fields_are_fixed` (devnet). |
+| 26c | Fail closed: the mark window (50 slots) sits inside the 150-slot step window, a stale mirror stops buys and early closes (as a stale Phoenix mark does on mainnet) while finalize and redeem need no mark, and the relay skips any Phoenix mark older than 150 mainnet slots. | REPRODUCIBLE | Tests `mark_window_within_the_step_window`, `stale_mirror_blocks_buys_not_exits`, `mark_reads_pin_the_mirror` (devnet); relay selection tests in the keeper and SDK suites. |
+| 26d | The mirror on devnet matches the Phoenix entries it mirrors, is owned by the program, and is being written by the keeper. | VERIFIED-LIVE | `pnpm verify:devnet` (10 entries, each matched to its market's tick size and lot decimals, each mark posted inside the 50-slot window); `https://136-115-247-9.sslip.io/health` (relay per market). |
 
 ## Deployment and demo
 
 | # | Claim | Tier | Evidence |
 | --- | --- | --- | --- |
-| 27 | The program at `uWeaZE11ceKe4bGXEYf8iLDVEWLQsczn3U7mHA7LKyG` is built from this repo. | VERIFIED-LIVE | Deploy `{{MAINNET_DEPLOY_TX}}`; hash `{{VERIFY_HASH}}`; record {{VERIFY_BUILD_URL}}. |
-| 28 | "Try it live" places a real mainnet trade. | VERIFIED-LIVE | {{LIVE_URL}}; example `{{DEMO_TX}}`. |
-| 29 | Buy, hedge, settle and redeem have all run on mainnet. | VERIFIED-LIVE | `{{BUY_TX}}`, `{{HEDGE_TX}}`, `{{SETTLE_TX}}`, `{{REDEEM_TX}}`. |
+| 27 | The program at `uWeaZE11ceKe4bGXEYf8iLDVEWLQsczn3U7mHA7LKyG` on devnet is the devnet build of this repo. | VERIFIED-LIVE | Deploy `3tGWP56oFpZk2oteZ1VRhJ4F19HtDnjBaAGFJS3PCtpeY6dZ7VQf1ZMRQga5A1fuPyAbhpBSCQebaL3KC9bauzPV`; executable hash `af35f04055abe318fd2661abf8fe29b039c3efcc87cb6b5d6ea59876b52e6ffc` (`solana-verify get-program-hash -u https://api.devnet.solana.com <program>`, and `pnpm verify:devnet`). Container verified-build record: {{VERIFY_BUILD_URL}}. |
+| 28 | "Try it live" places a real devnet trade with test USDC. | VERIFIED-LIVE | https://unwicked.vercel.app; example `{{DEMO_TX}}`. |
+| 29 | Buy, settle and redeem have run on devnet. | VERIFIED-LIVE | `{{BUY_TX}}`, `{{SETTLE_TX}}`, `{{REDEEM_TX}}`. The same lifecycle with real hedges runs in tests (claims 21 to 24). |
+| 29a | Devnet is initialised as recorded: ten markets, a 100,000 test USDC vault seed, keeper, risk authority, mirror and lookup table. | VERIFIED-LIVE | `pnpm verify:devnet`: 157 PASS, 0 FAIL on 6 Dec 2026, including that every recorded signature exists and succeeded. |
+| 29b | The mainnet build is ready: SBPF v0, executable hash `394616601db30a39aba6572e76bd69a8cd4002a5004d21bfe19509a3261f437d`, deploy and init scripts that default to a dry run. | REPRODUCIBLE | `pnpm build:program` then `solana-verify get-executable-hash target/deploy/unwicked.so`; `deployments/mainnet.json`; `pnpm register:hedger` and `pnpm init:mainnet` (no `--send`); [DEPLOY.md](DEPLOY.md). |
+| 29c | The Phoenix CPI hedge works against Phoenix's mainnet binaries (exchange, Ember, Hawkeye). | REPRODUCIBLE | `programs/unwicked/tests/hedge.rs`, `programs/unwicked/tests/phoenix_cpi.rs` (claims 21 to 24). |
 
 ## Backtest
 
@@ -80,12 +99,16 @@ All MODELED, from `backtest/` (BTC, ETH, SOL hourly, 2023 to Nov 2026). Rendered
 
 ## Not claimed
 
+- **A live mainnet hedge.** The hedge has only run in tests. Nothing is deployed on mainnet.
+- **Real money.** Devnet uses test USDC with no value; no mainnet funds have been at risk.
+- **Users.** No one outside our own testing is claimed to use it.
+- **A hedged vault on devnet.** The devnet vault holds no Phoenix position.
 - **Cheaper or better on average than a perp.** It isn't at 10x and above, nor for shorts (numbers below).
 - **A smaller worst case than a perp.** The opposite: you can lose margin plus fee.
 - **A live underwriter return.** The vault return above is a backtest.
 - **An audit.** The program has not been audited.
-- **A decentralised price feed.** Marks come from Phoenix; volatility, skew and funding come from one risk-oracle key, bounded on-chain.
-- **An immutable program.** Until the upgrade authority is revoked, it can replace the program. Status: `{{UPGRADE_AUTHORITY_STATUS}}`.
+- **A decentralised price feed.** Marks come from Phoenix; on devnet they are relayed by our keeper (bounded on-chain, see Honest limits); volatility, skew and funding come from one risk-oracle key, bounded on-chain.
+- **An immutable program.** Until the upgrade authority is revoked, it can replace the program. Status on devnet: held by the deployer key `4jT49J3RBwYCAQCCaLPDLZGW7xt21CiaY83giuvfuFgT`, not revoked. Mainnet: not deployed.
 - **Payouts beyond the vault.** Payouts are owed by the vault and are only as good as its NAV and its hedge.
 - **Uptime.** Sales stop when the Phoenix mark, the risk parameters, the series caches or the NAV are stale, and when the stress or notional caps bind.
 - **Instant liquidity for every exit.** A close or redeem can wait for collateral to come back from Phoenix (see below).
@@ -97,6 +120,10 @@ All MODELED, from `backtest/` (BTC, ETH, SOL hourly, 2023 to Nov 2026). Rendered
 **Returns.** In the backtest (pooled crypto, % of margin, Unwicked vs perp; `backtest/results/by_market.json`, `pooled_crypto.*.mean_pnl_pct_of_margin`) mean PnL is: 5x long +3.2 vs +2.4 (Unwicked ahead), 5x short -3.9 vs -3.2, 10x long +3.7 vs +4.3, 10x short -8.4 vs -3.5, 20x long +0.6 vs +6.2, 20x short -19.2 vs -2.1. So no mean-PnL edge over a plain perp at 10x and above or for shorts; only 5x long is slightly ahead. The case for the product is surviving the wick, not a lower average cost.
 
 **Tail loss.** The p95 loss can exceed a perp's because the full outlay can be lost: 109% vs 80% of margin at 10x long, 163% vs 76% at 20x long (`backtest/results/headline.json`, `crypto_pooled.*.p95_loss_pct_of_margin`).
+
+**Trust in the relayer (devnet).** On devnet the mark is what our keeper posted from Phoenix's mainnet PerpAssetMap. On-chain bounds limit it: relayer key only, the mainnet source slot must strictly advance, at most 10% per post while the stored mark is under 150 slots old (after a longer gap it may re-anchor to anything), one post per market per slot, immutable market identity. A relayer that posts nothing stops sales; one that posts a wrong but in-bounds mark can walk it 10% per post inside the window, so devnet prices are only as good as that key. The admin can replace the relayer. Nothing here moves vault USDC.
+
+**Devnet operations.** The keeper's faucet watches its pending claims in memory: after a restart an unconfirmed claim stays counted against its caps until its 24 h window ends (fail closed). A mainnet keeper reads `deployments/mainnet.json` at start and refuses to run after a program upgrade until the recorded `executableHash` is updated. The public devnet and mainnet RPCs rate-limit a full keeper (the relay backs off on a 429, and sales halt while marks age): run it on a keyed endpoint.
 
 **Trust in Phoenix.** Entry prices, the hedge and settlement all use Phoenix's mark. If Phoenix's oracle or mark is wrong, our prices and settlement are wrong with it. A stale mark stops sales and early closes (redeems don't need a mark). The hedge also lives on Phoenix: its margin, positions and liquidation rules are Phoenix's, and a hedge loss is the vault's loss.
 
@@ -114,6 +141,6 @@ All MODELED, from `backtest/` (BTC, ETH, SOL hourly, 2023 to Nov 2026). Rendered
 
 **Backtest.** Binance spot stands in for Phoenix perps; equities history is under 13 months (NVDA, TSLA from Nov 2025, SPY from Jan 2026); no funding is modelled on either side; a perp liquidation is filled at the liquidation price with no penalty, which flatters the perp. The 2025-26 underwriter result is out of sample for the spread only.
 
-**Hedge execution.** The permissionless `hedge` can be sandwiched. The damage is bounded: at most 1% slippage per order (0.3% by default), one order per market per slot.
+**Hedge execution.** The permissionless `hedge` (mainnet build) can be sandwiched. The damage is bounded: at most 1% slippage per order (0.3% by default), one order per market per slot.
 
 **Not audited.** The tests and these documents are our own.
