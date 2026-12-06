@@ -1087,18 +1087,24 @@
 .revealO {
   animation: fade 0.9s var(--ease) 0.2s both;
 }
-/* below the fold, sections rise in as they arrive; hidden only when a script is there to reveal them */
+/*
+ * Below the fold, sections rise in as they arrive. They are hidden only when scripting is on, and even then a
+ * CSS-only fallback brings them in after 3 s, so a bundle that fails to load or hydrate can't leave them hidden.
+ * Once the script reveals a section (or the 1.6 s failsafe fires) the fallback is cancelled.
+ */
 @media (scripting: enabled) {
   .page [data-io] {
     opacity: 0;
     transform: translateY(16px);
     transition: opacity 0.8s var(--ease), transform 0.8s var(--ease);
+    animation: rise 0.8s var(--ease) 3s forwards;
   }
 }
 .page [data-io="in"],
 .page[data-shown] [data-io] {
   opacity: 1;
   transform: none;
+  animation: none;
 }
 /* failsafe: the hero is visible after 1.6 s whatever the animation clock did */
 .page[data-shown] .reveal,
@@ -1116,6 +1122,7 @@
     opacity: 1;
     transform: none;
     transition: none;
+    animation: none;
   }
   .btn svg,
   .strip,

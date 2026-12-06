@@ -1,16 +1,19 @@
 /**
  * The backtest figures on the landing, read at build time from backtest/results/*.json: the same files
- * scripts/render-numbers.ts renders the README's numbers block from, under the same rule (a missing key
- * throws, so the build fails instead of printing a stale or empty figure).
+ * scripts/render-numbers.ts renders the README's numbers block from (and by_market.json, which CLAIMS.md
+ * cites for mean PnL), under the same rule (a missing key throws, so the build fails instead of printing a
+ * stale or empty figure).
  *
- * Import it from server components only: it bundles both JSON files.
+ * Import it from server components only: it bundles the JSON files.
  */
+import byMarketJson from "../../../../backtest/results/by_market.json";
 import headlineJson from "../../../../backtest/results/headline.json";
 import underwriterJson from "../../../../backtest/results/underwriter.json";
 import { fmtPct } from "../format";
 
 const headline: unknown = headlineJson;
 const underwriter: unknown = underwriterJson;
+const byMarket: unknown = byMarketJson;
 
 function dig(obj: unknown, path: readonly string[], label: string): unknown {
   let cur = obj;
@@ -58,6 +61,10 @@ export const weeklyFee = (lev: number, side: "long" | "short") => metric(`${POOL
 
 /** "55.3%" */
 export const pct1 = (m: Metric) => fmtPct(m.value, 1);
+
+/** Mean PnL over all positions, % of margin, pooled crypto weekly holds: Unwicked or the plain perp. */
+export const meanPnl = (lev: number, side: "long" | "short", product: "unwicked" | "perp") =>
+  num(byMarket, ["pooled_crypto", `L${lev}_${side}`, product, "mean_pnl_pct_of_margin"], "by_market.json");
 
 const A = "headline.json assumptions";
 /** Hours each backtest position is held (168: a week). */

@@ -4,7 +4,6 @@ import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import type { Page, TestInfo } from "@playwright/test";
 import { RECORDS, SAMPLE } from "../../lib/landing/threads.data";
-import { SITE } from "../../lib/site";
 import { expect, test } from "./helpers";
 
 const repo = (t: TestInfo, ...p: string[]) => resolve(t.project.testDir, "../../../..", ...p);
@@ -42,7 +41,7 @@ async function framesIn(page: Page, ms: number) {
 }
 
 /** lib/site.ts loaded by plain Node under a given NEXT_PUBLIC_NETWORK, as a build with that variable would see it. */
-function siteUnder(t: TestInfo, network: string): { proofLine: string; networkLabel: string } {
+function siteUnder(t: TestInfo, network: string): { proofLine: string; networkLabel: string; vaultIntro: string; exposureNote: string } {
   const out = execFileSync(
     process.execPath,
     ["--input-type=module", "-e", "const { SITE } = await import(process.argv[1]); process.stdout.write(JSON.stringify(SITE));", pathToFileURL(web(t, "lib/site.ts")).href],
@@ -195,17 +194,49 @@ test("landing_network_words_come_from_site_ts", async ({ page }, testInfo) => {
   expect(mainnet.networkLabel).toBe("Solana mainnet");
   expect(() => siteUnder(testInfo, "testnet")).toThrow(/NEXT_PUBLIC_NETWORK must be "devnet" or "mainnet"/);
 
-  // the page under test prints whatever the module says for this build: hero, closing call and footer
+  // this project's build is devnet (playwright.config pins it; mainnet.spec.ts renders the mainnet build):
+  // the proof line in the hero, the closing call and the footer, the nav tag, and the wording that follows the network
   await page.goto("/");
   const lines = page.getByTestId("proof-line");
   await expect(lines).toHaveCount(3);
-  for (const line of await lines.all()) await expect(line).toHaveText(SITE.proofLine);
-  await expect(page.getByTestId("network-tag")).toHaveText(SITE.networkLabel);
-  if (SITE.network === "devnet") {
-    const text = await page.locator("body").innerText();
-    expect(text).not.toMatch(/mainnet/i);
-    expect(text).not.toContain("hedged on Phoenix");
-  }
+  for (const line of await lines.all()) await expect(line).toHaveText(devnet.proofLine);
+  await expect(page.getByTestId("network-tag")).toHaveText(devnet.networkLabel);
+  await expect(page.getByTestId("ticket-currency")).toHaveText("test USDC");
+  await expect(page.getByTestId("vault-risk")).toContainText("It can lose. A price gap, a wrong mark");
+  const limits = page.getByTestId("limits");
+  await expect(limits.getByRole("listitem")).toHaveCount(7);
+  await expect(limits).toContainText("and are only as good as its NAV.");
+  await expect(limits).not.toContainText("An exit can wait.");
+  const commands = page.getByTestId("verify-commands");
+  await expect(commands).toContainText("$ solana-verify get-program-hash -u devnet ");
+  await expect(commands).toContainText("$ pnpm verify:onchain --cluster devnet");
+  const text = await page.locator("body").innerText();
+  expect(text).not.toMatch(/mainnet/i);
+  expect(text).not.toContain("hedged on Phoenix");
+  expect(text).not.toContain("past the hedge");
+
+  await page.goto("/vault");
+  await expect(page.getByTestId("vault-intro")).toContainText(devnet.vaultIntro);
+  await expect(page.getByText(devnet.exposureNote)).toBeVisible();
+  expect(await page.locator("body").innerText()).not.toMatch(/hedges the delta|offsets it on Phoenix/);
+});
+
+test("landing_sections_appear_without_the_script_bundle", async ({ page, consoleErrors }) => {
+  // the page's own scripts never arrive: no reveal observer, no failsafe timers, no hydration
+  await page.route("**/_next/static/**", (route) => (route.request().resourceType() === "script" ? route.abort() : route.continue()));
+  await page.goto("/");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveCSS("opacity", "1");
+  const last = page.getByTestId("limits").getByRole("listitem").last();
+  // scripting is on in the browser, so below-the-fold sections start hidden, and nothing reveals them...
+  await expect(last).toHaveCSS("opacity", "0");
+  expect(await page.locator('[data-io="in"]').count()).toBe(0);
+  // ...until the CSS-only fallback brings every one of them in
+  await expect(last).toHaveCSS("opacity", "1", { timeout: 8_000 });
+  for (const el of await page.locator("[data-io]").all()) await expect(el).toHaveCSS("opacity", "1");
+  expect(await page.locator("[data-landing]").getAttribute("data-shown")).toBeNull();
+  // the aborted chunks are the only errors this page may log
+  const rest = consoleErrors.filter((e) => !/Failed to load resource|net::ERR_FAILED/.test(e));
+  consoleErrors.splice(0, consoleErrors.length, ...rest);
 });
 
 test("landing_numbers_equal_the_backtest_json_and_the_sample", async ({ page }, testInfo) => {
@@ -237,6 +268,21 @@ test("landing_numbers_equal_the_backtest_json_and_the_sample", async ({ page }, 
   const maxLossCents = Math.ceil((100_000_000 + Math.round(1_000_000 * fee)) / 10_000);
   await expect(page.getByTestId("ticket-max-loss")).toContainText(`$${(maxLossCents / 100).toFixed(2)}`);
   await expect(page.getByTestId("ticket-fee")).toHaveText(`$${((maxLossCents - 10_000) / 100).toFixed(2)}`);
+
+  // the first honest limit, held to by_market.json: Unwicked's mean PnL is below the perp's everywhere except 5x long,
+  // which is only slightly ahead
+  const pooled = json(testInfo, "by_market.json").pooled_crypto as Record<string, Record<"unwicked" | "perp", { mean_pnl_pct_of_margin: number }>>;
+  for (const l of [5, 10, 20]) {
+    for (const side of ["long", "short"]) {
+      const r = pooled[`L${l}_${side}`]!;
+      const edge = r.unwicked.mean_pnl_pct_of_margin - r.perp.mean_pnl_pct_of_margin;
+      expect(edge > 0, `${l}x ${side}: ${edge}`).toBe(l === 5 && side === "long");
+      if (edge > 0) expect(edge).toBeLessThan(2);
+    }
+  }
+  await expect(page.getByTestId("limits")).toContainText(
+    "In the backtest, mean PnL is below a plain perp's at 10× and 20× and for shorts; only 5× long comes out slightly ahead.",
+  );
 
   // the sample's counts, recomputed from the data module
   const cutEarly = SAMPLE.cutStayedBelow + RECORDS.length;

@@ -1,4 +1,5 @@
 .next-fixture/
+.next-fixture-mainnet/
 next-env.d.ts
 test-results/
 playwright-report/

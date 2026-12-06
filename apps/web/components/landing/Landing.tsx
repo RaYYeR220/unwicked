@@ -7,7 +7,7 @@ import Link from "next/link";
 import { KIND_WEEKLY, MAX_LEVERAGE_LONG_SERIES, UNWICKED_PROGRAM_ID, maxLeverage } from "@unwicked/sdk";
 import { BrandMark } from "@/components/shell/BrandMark";
 import { PRICE_DP, fmtCents, fmtPct, fmtUtc, utcHm } from "@/lib/format";
-import { HOLD_HOURS, RANGE, UNDERWRITER, closedAboveLiq, pct1, perpLiquidated, weeklyFee } from "@/lib/landing/numbers";
+import { HOLD_HOURS, RANGE, UNDERWRITER, closedAboveLiq, meanPnl, pct1, perpLiquidated, weeklyFee } from "@/lib/landing/numbers";
 import { COUNTS, FLOOR_PCT, HERO, HOURS, LEVERAGE, SPAN, fmtDate, fmtPrice } from "@/lib/landing/threads";
 import { SITE, repoFile } from "@/lib/site";
 import { LEVERAGES, ticketFigures } from "@/lib/ticket";
@@ -38,6 +38,20 @@ const FEE_LEVELS = [BT.low, BT.mid, BT.high] as const;
 const FEE_TICKET = weeklyFee(LEVERAGE, "long");
 /** What a week costs at the product's top leverage, which is why it is daily only. */
 const FEE_MAX_LONG = weeklyFee(MAX_LEV, "long");
+/**
+ * The first honest limit says Unwicked's mean PnL is below the perp's at every reported leverage and side except
+ * the low-leverage long, which is only slightly ahead. Hold the copy to the file.
+ */
+const SLIGHTLY = 2; // points of margin
+for (const l of FEE_LEVELS) {
+  for (const side of ["long", "short"] as const) {
+    const edge = meanPnl(l, side, "unwicked") - meanPnl(l, side, "perp");
+    const expectAhead = l === BT.low && side === "long";
+    if (expectAhead ? !(edge > 0 && edge < SLIGHTLY) : edge >= 0) {
+      throw new Error(`honest limits: mean PnL at ${l}x ${side} is ${edge.toFixed(2)} points vs the perp; the copy no longer holds`);
+    }
+  }
+}
 
 // ---- the illustrative ticket: the hero's entry, a weekly 10x long, the backtest's mean fee ----
 /** $100.00, in micro-USDC. */
@@ -326,7 +340,7 @@ function Ticket() {
               <div className={s.field}>
                 <span>$</span>
                 {fmtCents(ticket.marginCents).slice(1)}
-                <span>{SITE.usdc}</span>
+                <span data-testid="ticket-currency">{SITE.usdc}</span>
               </div>
             </div>
             <dl className={s.rows}>
@@ -537,7 +551,7 @@ function Underwriters() {
             A sale is refused when the vault&apos;s worst-case loss under a price gap would pass its stress cap, and every refusal comes back as a named
             error code.
           </p>
-          <p className={s.risk}>
+          <p className={s.risk} data-testid="vault-risk">
             <b>It can lose.</b> {SITE.vaultLoss}, a wrong mark or a run of buyers who were right is the vault&apos;s loss, and payouts are backed by the
             vault, not beyond it.
           </p>
@@ -667,7 +681,7 @@ function Verify() {
             the repo.
           </p>
         </div>
-        <div className={s.cmds}>
+        <div className={s.cmds} data-testid="verify-commands">
           {COMMANDS.map((c) => (
             <div key={c.cmd} className={s.cmd} data-io="">
               <code>
@@ -719,7 +733,7 @@ function Limits() {
             What it doesn&apos;t do.
           </h2>
         </div>
-        <ol className={s.lim}>
+        <ol className={s.lim} data-testid="limits">
           {LIMITS.filter((l) => l !== null).map(([lead, rest]) => (
             <li key={lead} data-io="">
               <span>

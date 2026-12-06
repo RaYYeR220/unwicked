@@ -73,7 +73,7 @@ export function VaultView() {
     <div className={s.page}>
       <header className={s.head}>
         <h1>Vault</h1>
-        <p className={ui.muted}>
+        <p className={ui.muted} data-testid="vault-intro">
           {SITE.vaultIntro} Depositors own it pro rata through vault shares.
         </p>
       </header>
