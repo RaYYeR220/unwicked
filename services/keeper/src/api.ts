@@ -14,8 +14,9 @@ import {
 import { DEFAULT_WEB_ORIGIN, type KeeperConfig } from "./config.js";
 import type { JobStatus } from "./cranks.js";
 import { DemoError, type DemoService } from "./demo.js";
-import { FaucetError, type FaucetService } from "./faucet.js";
+import { FaucetError, type FaucetService, type WalletStatus } from "./faucet.js";
 import type { RelayStatus } from "./relay.js";
+import { sanitizeError } from "./sanitize.js";
 import { ASSET_CLASS } from "./oracle.js";
 import { MAX_LIVE_TOTAL } from "./scheduler.js";
 import type { OracleStatus, Snapshot } from "./state.js";
@@ -36,6 +37,8 @@ export interface ApiDeps {
   /** Devnet: the test USDC faucet (absent = off; `faucetOff` says why). */
   faucet?: Pick<FaucetService, "claim" | "info" | "stats">;
   faucetOff?: string;
+  /** Devnet: the keeper's SOL and the demo wallet's test USDC, as last read by the wallet watch. */
+  wallets?: () => WalletStatus | undefined;
   /** Deployment facts the web app needs; the lookup table is read per request (the keeper may create it after start). */
   info?: {
     programId: string;
@@ -49,6 +52,8 @@ export interface ApiDeps {
     relayer?: string;
     /** Devnet: the test USDC mint (what the web app shows as "test USDC"). */
     usdcMint?: string;
+    /** What one demo trade spends and the daily caps (absent when the demo is off). */
+    demoTrade?: { marginUsdc: bigint; perIpPerDay: number; globalPerDay: number };
   };
 }
 
@@ -164,7 +169,8 @@ const BASE58 = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
 export function createApp(deps: ApiDeps): Hono {
   const app = new Hono();
   app.use("*", cors({ origin: deps.cfg.corsOrigins.includes("*") ? "*" : deps.cfg.corsOrigins, allowMethods: ["GET", "POST", "OPTIONS"] }));
-  app.onError((e, c) => respond(c, { error: "internal", message: e.message }, 500));
+  // RPC failures can carry a keyed URL or a raw simulation dump: never hand one to a client verbatim
+  app.onError((e, c) => respond(c, { error: "internal", message: sanitizeError(e.message) }, 500));
 
   const snapshot = (c: Context) => {
     const s = deps.getSnapshot();
@@ -183,6 +189,8 @@ export function createApp(deps: ApiDeps): Hono {
       // devnet: per-market relay lag (mainnet slots the mirror trails Phoenix by) and the mirror's age in devnet slots
       ...(deps.network === "devnet" ? { relay: relay ?? null } : {}),
       ...(deps.network === "devnet" ? { faucet: deps.faucet ? deps.faucet.stats() : { enabled: false, reason: deps.faucetOff ?? "off" } } : {}),
+      // devnet: the keeper pays every relay post, so its SOL is shown next to the faucet that also spends it
+      ...(deps.network === "devnet" ? { wallets: deps.wallets?.() ?? null } : {}),
     });
   });
 
@@ -196,6 +204,7 @@ export function createApp(deps: ApiDeps): Hono {
       keeper: i.keeper,
       riskAuthority: i.riskAuthority ?? null,
       demo: i.demo ?? null,
+      demoTrade: i.demoTrade ?? null,
       maxLiveSeries: MAX_LIVE_TOTAL,
       network: deps.network ?? "mainnet",
       ...(deps.network === "devnet"
@@ -333,7 +342,9 @@ export function createApp(deps: ApiDeps): Hono {
 
   const demoFail = (c: Context, e: unknown) => {
     if (e instanceof DemoError) return respond(c, { error: e.code, message: e.message }, e.status);
-    return respond(c, { error: "demo_failed", message: (e as Error).message }, 500);
+    // anything unrecognised: a short, sanitised reason, never a raw simulation dump or an RPC URL
+    const why = sanitizeError(String((e as Error)?.message ?? "")).split("\n")[0]!.slice(0, 160);
+    return respond(c, { error: "demo_failed", message: `the demo trade did not go through${why ? ` (${why})` : ""}; try again in a minute` }, 500);
   };
 
   const faucetFail = (c: Context, e: unknown) => {

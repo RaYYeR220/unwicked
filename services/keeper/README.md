@@ -47,7 +47,7 @@ but sends nothing (signatures are fake), which is the way to watch a new deploym
 | `ORACLE_INTERVAL_MS` / `SCHEDULER_INTERVAL_MS` / `UPDATE_SERIES_INTERVAL_MS` / `REFRESH_NAV_INTERVAL_MS` / `INDEXER_POLL_MS` | 900000 / 60000 / 10000 / 45000 / 30000 | Job cadence. NAV defaults to 45 s because `nav_fresh_slots` is 150 (~60 s). |
 | `HEDGE_INTERVAL_MS` / `SYNC_HEDGE_INTERVAL_MS` / `COLLATERAL_INTERVAL_MS` / `SWEEP_INTERVAL_MS` / `SETTLE_INTERVAL_MS` | 20000 / 60000 / 60000 / 300000 / 1000 | Cadence of the hedge, collateral and settlement jobs. |
 | `DEMO_ENABLED` | on | `0` turns the demo off. |
-| `DEMO_MARGIN_USDC` | `2000000` | Micro-USDC margin per demo trade ($2). |
+| `DEMO_MARGIN_USDC` | `15000000` | Micro-USDC margin per demo trade ($15: at 2x and up that is at least the $25 of notional a new strike needs). Served in `GET /config` as `demoTrade`, so the app's wording follows it. |
 | `DEMO_PER_IP_PER_DAY` / `DEMO_GLOBAL_PER_DAY` | 3 / 40 | UTC-day caps, persisted. |
 | `DEMO_SLIPPAGE_BPS` | `100` | Slippage ceiling on the demo buy. |
 | `DRY_RUN` | off | `1`: no transaction is sent. |
@@ -74,11 +74,17 @@ against `deployments/mainnet.json` and mainnet USDC. After a program upgrade a m
 | `FAUCET_USDC_AMOUNT` | `1000000000` | Base units per claim (1,000 test USDC). |
 | `FAUCET_SOL_LAMPORTS` / `FAUCET_SOL_BELOW_LAMPORTS` | `20000000` / `10000000` | Top-up (0.02 SOL) sent when the wallet holds less than 0.01 SOL. |
 | `FAUCET_PER_WALLET_PER_DAY` / `FAUCET_PER_IP_PER_DAY` / `FAUCET_GLOBAL_PER_DAY` | 1 / 3 / 200 | Rolling 24 h caps, persisted in SQLite. |
-| `FAUCET_MIN_KEEPER_LAMPORTS` | `200000000` | No claim is served while the keeper holds less SOL than this (it pays fees and the top-up). |
+| `FAUCET_MIN_KEEPER_LAMPORTS` | `1500000000` | No claim is served while the keeper holds less SOL than this (it pays fees and the top-up). 1.5 SOL: the keeper also pays every relay post and crank, and when it runs dry the marks stop and every sale halts. `/health` shows its balance under `wallets`. |
+| `DEMO_REFILL_BELOW_USDC` / `DEMO_REFILL_USDC` | `200000000` / `1000000000` | When the demo wallet holds under $200 of test USDC, the `wallets` job mints it 1,000 more (the faucet key signs the mint, the keeper pays the fee). |
+| `WALLETS_INTERVAL_MS` | `60000` | Cadence of the `wallets` job. |
 
-Jobs on devnet: `relay` is added; `hedge`, `sync_hedge`, `move_collateral` and `sweep_collateral` are off
+Jobs on devnet: `relay` and `wallets` are added; `hedge`, `sync_hedge`, `move_collateral` and `sweep_collateral` are off
 (listed in `/health` with a reason); `oracle`, `scheduler`, `update_series`, `refresh_nav` and `settle` run
 unchanged (`settle` reads each sample's mark slot from the mirror entry's devnet posted slot, and never hedges).
+
+`wallets` (every 60 s) reads the keeper's SOL and the demo wallet's test USDC for `/health`, and refills the demo
+wallet with 1,000 test USDC once it holds under $200 (a demo trade spends about $15, so 1,000 lasts about 65 trades
+and the daily cap is 40). Without the faucet key it only reports.
 
 ### Mark relay
 
@@ -89,8 +95,9 @@ Each entry is checked first because the program reverts the whole call when one 
 registered market (symbol, market account, tick size, lot decimals; a reassigned map slot is never posted), its
 mark at most 150 mainnet slots old, its source slot ahead of the mirror's, within 10% of the mirror's mark when
 that was posted in the last 150 devnet slots, and not already written in this devnet slot. A node whose read lags
-its own `getSlot`, or that goes backwards, posts nothing. A 429 backs the relay off (16 s, doubling to 5 min)
-without further calls. The transaction is simulated; if the program still refuses the batch, entries are tried one
+its own `getSlot`, or that goes backwards, posts nothing. A 429 backs the relay off without further calls: 4 s at first (under one relay
+interval, so the next tick reads again), doubling to 30 s while the same RPC keeps answering 429; the program's mark
+window is about 20 s, so a longer pause would let every mark lapse. `/health` names the RPC that answered 429. The transaction is simulated; if the program still refuses the batch, entries are tried one
 at a time and only the accepted ones are posted. `ParamStepTooLarge` on a same-slot retry means "already posted
 this devnet slot" and is not an error. An entry that is left out simply ages on devnet and sales for it halt.
 
@@ -135,7 +142,7 @@ Skews (ppm): crypto put 250k / call 150k, equities 200k / 120k, commodities 150k
 ### events.json
 
 - FOMC Wed 9 Dec 2026 19:00 UTC (statement 14:00 ET, Fed calendar), expiry 20:00 UTC.
-- `event_var_ppm` is the event's variance (return squared) in ppm: `total_variance` adds `event_var_ppm * 1e6` to sigma^2*T (both unitless variance), no time scaling. A 2% one-hour move is 400 ppm. Derivation: `pnpm --filter @unwicked/keeper derive-event-var [dataDir]` takes the hourly candle starting at each of 31 FOMC announcements (2023-2026; crypto from Binance hourly, NVDA/TSLA/SPY from Phoenix hourly where available), r = ln(close/open), mean r^2 minus the asset's ordinary hourly variance (that hour is already inside sigma^2*T). Symbols with no data (QQQ, GOLD, WTIOIL, EURUSD) carry labelled assumptions in the file.
+- `event_var_ppm` is the event's variance (return squared) in ppm: `total_variance` adds `event_var_ppm * 1e6` to sigma^2*T (both unitless variance), no time scaling. A 2% one-hour move is 400 ppm. Derivation: `pnpm --filter @unwicked/keeper derive-event-var <dataDir>` (the directory with the hourly candle CSVs) takes the hourly candle starting at each of 31 FOMC announcements (2023-2026; crypto from Binance hourly, NVDA/TSLA/SPY from Phoenix hourly where available), r = ln(close/open), mean r^2 minus the asset's ordinary hourly variance (that hour is already inside sigma^2*T). Symbols with no data (QQQ, GOLD, WTIOIL, EURUSD) carry labelled assumptions in the file.
 - CPI is **not** in the calendar: bls.gov blocks automated requests (403), so the November-2026 release date is unverified. Add an `events[]` entry when it is confirmed.
 - Earnings variance (NVDA 4900, TSLA 6400 ppm) is an assumption; there is too little Phoenix history to derive it.
 
@@ -154,26 +161,30 @@ signer. Stored in SQLite.
 
 JSON, CORS enabled. 64/128-bit integers are strings.
 
-- `GET /health` network, jobs, snapshot age; on devnet also the relay (per market: Phoenix mark age, how many mainnet slots the mirror trails it, the mirror's age in devnet slots, last post, 429 counters) and the faucet counters
-- `GET /config` program id, cluster, network, lookup table address (null until the keeper has created or been given one), keeper / risk-authority / demo pubkeys, live-series cap (24); on devnet also the MarkMirror, relayer, test USDC mint and faucet info
+- `GET /health` network, jobs, snapshot age; on devnet also the relay (per market: Phoenix mark age, how many mainnet slots the mirror trails it, the mirror's age in devnet slots, last post, 429 counters and which RPC answered 429), the faucet counters, and `wallets` (the keeper's lamports, the faucet's stop level, the demo wallet's test USDC and its refills)
+- `GET /config` program id, cluster, network, lookup table address (null until the keeper has created or been given one), keeper / risk-authority / demo pubkeys, `demoTrade` (`marginUsdc`, `perIpPerDay`, `globalPerDay`; null when the demo is off), live-series cap (24); on devnet also the MarkMirror, relayer, test USDC mint and faucet info
 - `GET /faucet`, `POST /faucet {wallet}` devnet only, see Faucet
 - `GET /oracle` per market: last result (pushed/skipped/error), sigma source, skip reason, last successful push
 - `GET /markets`, `GET /series`, `GET /vault` (with the refusal scoreboard)
 - `GET /positions/:owner` net Bought minus Closed and Redeemed from indexed events; the Token-2022 balance on chain is the source of truth
 - `GET /activity?type=hedge|refusal|settle|trade&limit=` newest first
 - `GET /api/meta/:mint` Token-2022 metadata JSON (name, symbol, description, image, attributes) for a position mint of a live series; name and symbol match the on-chain Token-2022 metadata (`SOL ↑ floor 135.00 · 05 Dec 21:00 UTC`, `UW-SOL`); `image` is a static SVG under `META_IMAGE_BASE` (default `<WEB_ORIGIN>/img`), `external_url` points at `WEB_ORIGIN` (default https://unwicked.vercel.app). The program bakes `https://unwicked.vercel.app/api/meta/<mint>` into the mints; the web app proxies that route to this endpoint
-- `POST /demo/try {market, side: "long"|"short", leverage}` buys $2 of margin from the demo wallet
+- `POST /demo/try {market, side: "long"|"short", leverage}` buys `DEMO_MARGIN_USDC` ($15) of margin from the demo wallet
 - `POST /demo/try-refused {market}` sends a deliberate over-leverage buy (21x, or cap+1) and returns the failed signature and error name
 
 ### Demo signer
 
-Quotes with the SDK against Phoenix's mark, takes the daily series first. A $2 margin
-cannot open a new strike slot (the program wants $25 notional), so if the target strike is
-new the demo uses the used slot nearest the requested leverage, or answers
-`NeedsExistingStrike` ("demo needs an existing strike"). Caps are 3 per IP and 40 overall
-per UTC day, stored in SQLite (restart-safe); a request that fails before sending gives its
-slot back. The refused variant is sent with `skipPreflight` so the failure lands on chain
-with a signature, and it counts against the same caps.
+Quotes with the SDK against the mark the program will read (Phoenix's on mainnet; on devnet the MarkMirror
+entry, refused up front when it would leave the mark window before the buy lands), takes the daily series first.
+A margin under $25 of notional cannot open a new strike slot, so if the target strike is new the demo uses the
+used slot nearest the requested leverage, or answers `NeedsExistingStrike` ("demo needs an existing strike"); the
+default $15 clears it at any leverage from 2x. Caps are 3 per IP and 40 overall per UTC day, stored in SQLite
+(restart-safe). A try is spent only once its transaction may have landed: a request that fails before sending, or
+that the node's preflight simulation refuses, gives its slot back. Refusals come back in plain words:
+`503 PricesRefreshing` ("prices are refreshing; try again in a few seconds") for a stale mark, series cache or NAV,
+`503 DemoWalletEmpty` when the demo wallet is out of test USDC or SOL, another program refusal by its name and
+message; anything else is `500 demo_failed` with a sanitised reason (no RPC URL or key). The refused variant is
+sent with `skipPreflight` so the failure lands on chain with a signature, and it counts against the same caps.
 
 ### Client address and the per-IP cap
 

@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import { type Address, getAddressDecoder } from "@solana/kit";
 import { AccountRole } from "@solana/kit";
-import { FAUCET_WINDOW_MS, FaucetError, FaucetService } from "../src/faucet.js";
+import { associatedTokenPda, TOKEN_PROGRAM } from "@unwicked/sdk";
+import { FAUCET_WINDOW_MS, FaucetError, FaucetService, WalletWatch } from "../src/faucet.js";
 import type { FaucetConfig } from "../src/config.js";
 import { MemoryStore, SqliteStore, type Store } from "../src/store.js";
 
@@ -200,5 +201,82 @@ describe("faucet claim", () => {
       caps: { perWalletPerDay: 1, perIpPerDay: 3, globalPerDay: 200 }, claims24h: 1, remainingToday: 199,
     });
     expect(f.svc.stats()).toMatchObject({ confirmed24h: 1, allTime: 1, served: 1 });
+  });
+});
+
+describe("faucet logs", () => {
+  it("never logs an rpc URL or key from a failed send", async () => {
+    const f = setup();
+    f.chain.send.mockImplementationOnce(async () => { throw new Error("fetch failed https://devnet.example/v1/SECRETKEY?api-key=abc"); });
+    await expect(f.svc.claim({ wallet: w(9), ip: "1.1.1.1" })).rejects.toMatchObject({ code: "FaucetFailed" });
+    expect(f.logs.join()).not.toMatch(/SECRETKEY|api-key=abc|devnet\.example/);
+  });
+});
+
+describe("wallet watch (devnet)", () => {
+  const DEMO = addr(50);
+  function watch(o: { demoUsdc?: bigint | null; authority?: boolean; keeperSol?: bigint } = {}) {
+    const sent: any[][] = [];
+    const chain = {
+      rpc: {
+        getBalance: () => ({ send: async () => ({ value: o.keeperSol ?? 4_500_000_000n }) }),
+        getTokenAccountBalance: () => ({
+          send: async () => {
+            if (o.demoUsdc === null) throw new Error("Invalid param: could not find account");
+            return { value: { amount: String(o.demoUsdc ?? 984_880_000n), decimals: 6 } };
+          },
+        }),
+      },
+      simulate: vi.fn(async () => ({ ok: true })),
+      send: vi.fn(async (ixs: any[]) => {
+        sent.push(ixs);
+        return { signature: `refill${sent.length}`, ok: true };
+      }),
+    };
+    const logs: string[] = [];
+    const ww = new WalletWatch(chain as never, {
+      keeper: payer as never, minKeeperLamports: 1_500_000_000n,
+      demo: { wallet: DEMO, mint: MINT, authority: o.authority === false ? undefined : (authority as never), belowUsdc: 200_000_000n, refillUsdc: 1_000_000_000n },
+    }, (m) => logs.push(m), () => 42);
+    return { ww, chain, sent, logs };
+  }
+
+  it("reports the keeper's SOL and the demo wallet's test USDC, and leaves a funded demo wallet alone", async () => {
+    const x = watch();
+    expect(await x.ww.tick()).toMatch(/keeper 4\.500 SOL, demo 984\.88 test USDC/);
+    expect(x.ww.status).toMatchObject({ keeper: payer.address, keeperLamports: "4500000000", faucetMinKeeperLamports: "1500000000", demo: DEMO, demoUsdc: "984880000", refills: 0 });
+    expect(x.chain.send).not.toHaveBeenCalled();
+  });
+
+  it("refills the demo wallet with 1,000 test USDC once it holds under $200, minted by the faucet key into its token account", async () => {
+    const x = watch({ demoUsdc: 199_999_999n });
+    expect(await x.ww.tick()).toMatch(/demo wallet refilled refill1/);
+    expect(x.chain.simulate).toHaveBeenCalledTimes(1);
+    const ixs = x.sent[0]!;
+    const [ata] = await associatedTokenPda(DEMO, MINT, TOKEN_PROGRAM);
+    const mintTo = ixs[2];
+    expect(mintTo.programAddress).toBe(TOKEN_PROGRAM);
+    expect(mintTo.data[0]).toBe(14); // MintToChecked
+    expect(new DataView(mintTo.data.buffer, mintTo.data.byteOffset).getBigUint64(1, true)).toBe(1_000_000_000n);
+    expect(mintTo.data[9]).toBe(6);
+    expect(mintTo.accounts.map((a: { address: string }) => a.address)).toEqual([MINT, ata, authority.address]);
+    expect(x.ww.status).toMatchObject({ demoUsdc: "1199999999", refills: 1, lastRefill: { at: 42, signature: "refill1", usdc: "1000000000" } });
+    expect(x.logs.join()).toMatch(/refilled/);
+  });
+
+  it("a demo wallet with no token account yet counts as empty and is refilled", async () => {
+    const x = watch({ demoUsdc: null });
+    await x.ww.tick();
+    expect(x.sent).toHaveLength(1);
+  });
+
+  it("without the faucet key it reports a low demo wallet and sends nothing; a refill that would fail is not sent", async () => {
+    const noKey = watch({ demoUsdc: 5_000_000n, authority: false });
+    expect(await noKey.ww.tick()).toMatch(/no faucet key/);
+    expect(noKey.chain.send).not.toHaveBeenCalled();
+    const refused = watch({ demoUsdc: 5_000_000n });
+    refused.chain.simulate.mockResolvedValueOnce({ ok: false, error: "https://rpc.example/?api-key=SEC" } as never);
+    await expect(refused.ww.tick()).rejects.toThrow(/demo refill would fail \(<url>\)/);
+    expect(refused.chain.send).not.toHaveBeenCalled();
   });
 });

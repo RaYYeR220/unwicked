@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import { type Address, getAddressDecoder, getAddressEncoder } from "@solana/kit";
-import { devnetIdl, ERROR_NAMES, MAP_ENTRY_LEN, MAP_HEADER_LEN, MARK_MIRROR_ADDRESS, MARK_MIRROR_SIZE, MIRROR_ENTRY_LEN, PHOENIX_PROD, UNWICKED_PROGRAM_ID } from "@unwicked/sdk";
+import { devnetIdl, ERROR_NAMES, MAP_ENTRY_LEN, MAP_HEADER_LEN, MARK_MIRROR_ADDRESS, MARK_MIRROR_SIZE, MIRROR_ENTRY_LEN, PHOENIX_PROD, RELAY_INTERVAL_MS, UNWICKED_PROGRAM_ID } from "@unwicked/sdk";
 import { type MirrorRow, mirrorData as encodeMirror } from "./mirror-fixture.js";
-import { MAX_READ_LAG_SLOTS, MarkRelay, isRateLimited } from "../src/relay.js";
+import { BACKOFF_MAX_MS, BACKOFF_MIN_MS, MAX_READ_LAG_SLOTS, MarkRelay, isRateLimited } from "../src/relay.js";
 
 const dec = getAddressDecoder();
 const enc = getAddressEncoder();
@@ -193,19 +193,35 @@ describe("mark relay", () => {
   it("a 429 backs off without calling mainnet again, then recovers", async () => {
     const s = setup();
     s.w.mainnetFail = Object.assign(new Error("HTTP error (429): Too Many Requests"), { context: { statusCode: 429 } });
-    expect(await s.relay.tick(markets)).toMatch(/429, backing off 16 s/);
+    expect(await s.relay.tick(markets)).toMatch(/^mainnet rpc answered 429, backing off 4 s/);
     expect(s.relay.status.rateLimited).toBe(1);
+    expect(s.relay.status.rateLimitedBy).toBe("mainnet");
     const calls = s.mainnetCalls.length;
-    s.advance(5_000);
-    expect(await s.relay.tick(markets)).toMatch(/rate limited, waiting/);
+    s.advance(2_000);
+    expect(await s.relay.tick(markets)).toMatch(/^mainnet rpc rate limited, waiting 2 s/);
     expect(s.mainnetCalls.length).toBe(calls); // no hammering inside the backoff
-    s.advance(12_000);
-    expect(await s.relay.tick(markets)).toMatch(/429, backing off 32 s/); // still limited: backoff doubles
+    s.advance(3_000);
+    expect(await s.relay.tick(markets)).toMatch(/429, backing off 8 s/); // still limited: backoff doubles
     s.w.mainnetFail = undefined;
-    s.advance(33_000);
+    s.advance(9_000);
     expect(await s.relay.tick(markets)).toMatch(/^posted 3\/3/);
     expect(s.relay.status.backoffUntil).toBeUndefined();
+    expect(s.relay.status.rateLimitedBy).toBeUndefined();
     expect(s.send).toHaveBeenCalledTimes(1);
+  });
+
+  it("the first backoff is shorter than one relay interval and the longest stays near the 50-slot mark window", async () => {
+    // one 429 must not cost more than the next tick (8 s), or a single 429 lets every mark lapse (~20 s)
+    expect(BACKOFF_MIN_MS).toBeLessThan(RELAY_INTERVAL_MS);
+    expect(BACKOFF_MAX_MS).toBeLessThanOrEqual(30_000);
+    const s = setup();
+    s.w.mainnetFail = Object.assign(new Error("429 Too Many Requests"), { context: { statusCode: 429 } });
+    const waits: string[] = [];
+    for (let i = 0; i < 8; i++) {
+      waits.push((await s.relay.tick(markets)).replace(/^.*backing off (\d+) s.*$/, "$1"));
+      s.advance(31_000);
+    }
+    expect(waits).toEqual(["4", "8", "16", "30", "30", "30", "30", "30"]);
   });
 
   it("any other mainnet failure is an error for the job, and nothing is posted", async () => {
@@ -266,14 +282,17 @@ describe("relay hardening", () => {
     const s = setup();
     const rl = Object.assign(new Error("HTTP error (429): Too Many Requests"), { context: { statusCode: 429 } });
     s.simulate.mockRejectedValueOnce(rl);
-    expect(await s.relay.tick(markets)).toMatch(/devnet rpc answered 429, backing off 16 s/);
+    expect(await s.relay.tick(markets)).toMatch(/^devnet rpc answered 429, backing off 4 s/);
     expect(s.relay.status.rateLimited).toBe(1);
+    expect(s.relay.status.lastError).toBe("devnet rpc answered 429");
     const calls = s.mainnetCalls.length;
-    s.advance(5_000);
-    expect(await s.relay.tick(markets)).toMatch(/rate limited, waiting/);
+    s.advance(2_000);
+    // the wait names the rpc that answered 429, not the other one
+    expect(await s.relay.tick(markets)).toMatch(/^devnet rpc rate limited, waiting 2 s/);
     expect(s.mainnetCalls.length).toBe(calls);
-    s.advance(12_000);
+    s.advance(3_000);
     expect(await s.relay.tick(markets)).toMatch(/^posted 3\/3/);
+    expect(s.relay.status.rateLimitedBy).toBeUndefined();
   });
 
   it("an entry the program keeps refusing sits out a cool-down instead of costing simulations every tick", async () => {

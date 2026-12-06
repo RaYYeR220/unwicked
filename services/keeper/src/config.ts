@@ -22,7 +22,10 @@ export interface FaucetConfig {
   perWalletPerDay: number;
   perIpPerDay: number;
   globalPerDay: number;
-  /** No claim is served while the keeper (which pays fees and the SOL top-up) holds less than this. */
+  /**
+   * No claim is served while the keeper (which pays fees and the SOL top-up) holds less than this. The keeper
+   * also pays every relay post and crank, so the faucet stops well before it could drain the relay.
+   */
   minKeeperLamports: bigint;
 }
 
@@ -71,13 +74,19 @@ export interface KeeperConfig {
     sweepMs: number;
     /** Settlement tick: bucket timing needs sub-second resolution. */
     settleMs: number;
+    /** Devnet: the wallet watch (keeper SOL, demo wallet test USDC and its refill). */
+    walletsMs: number;
   };
   demo: {
     enabled: boolean;
+    /** Margin per demo trade, micro-USDC. $15 at 2x is $30 of notional: enough to open a new strike ($25). */
     marginUsdc: bigint;
     perIpPerDay: number;
     globalPerDay: number;
     slippageBps: number;
+    /** Devnet: when the demo wallet holds less test USDC than this, the keeper mints it `refillUsdc` more. */
+    refillBelowUsdc: bigint;
+    refillUsdc: bigint;
   };
   /** Pace between calls to the same public API. */
   httpPaceMs: number;
@@ -127,7 +136,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
       perWalletPerDay: num(env.FAUCET_PER_WALLET_PER_DAY, 1),
       perIpPerDay: num(env.FAUCET_PER_IP_PER_DAY, 3),
       globalPerDay: num(env.FAUCET_GLOBAL_PER_DAY, 200),
-      minKeeperLamports: big(env.FAUCET_MIN_KEEPER_LAMPORTS, 200_000_000n),
+      minKeeperLamports: big(env.FAUCET_MIN_KEEPER_LAMPORTS, 1_500_000_000n),
     },
     wsUrl: (network === "devnet" ? env.DEVNET_WS_URL : env.KEEPER_WS_URL) ?? rpcUrl.replace(/^http/, "ws"),
     keeperKeypairPath: env.KEEPER_KEYPAIR_PATH ?? home(".config", "solana", "unwicked", "keeper.json"),
@@ -160,13 +169,16 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
       collateralMs: num(env.COLLATERAL_INTERVAL_MS, 60_000),
       sweepMs: num(env.SWEEP_INTERVAL_MS, 300_000),
       settleMs: num(env.SETTLE_INTERVAL_MS, 1_000),
+      walletsMs: num(env.WALLETS_INTERVAL_MS, 60_000),
     },
     demo: {
       enabled: env.DEMO_ENABLED !== "0",
-      marginUsdc: BigInt(env.DEMO_MARGIN_USDC ?? "2000000"),
+      marginUsdc: big(env.DEMO_MARGIN_USDC, 15_000_000n),
       perIpPerDay: num(env.DEMO_PER_IP_PER_DAY, 3),
       globalPerDay: num(env.DEMO_GLOBAL_PER_DAY, 40),
       slippageBps: num(env.DEMO_SLIPPAGE_BPS, 100),
+      refillBelowUsdc: big(env.DEMO_REFILL_BELOW_USDC, 200_000_000n),
+      refillUsdc: big(env.DEMO_REFILL_USDC, 1_000_000_000n),
     },
     httpPaceMs: num(env.HTTP_PACE_MS, 1000),
     webOrigin,

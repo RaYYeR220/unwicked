@@ -9,7 +9,7 @@ import { loadConfig, loadSigner } from "./config.js";
 import { PhoenixRest } from "./collateral.js";
 import { type Job, JobRunner, buildJobs } from "./cranks.js";
 import { DemoLimiter, DemoService } from "./demo.js";
-import { FaucetService } from "./faucet.js";
+import { FaucetService, WalletWatch } from "./faucet.js";
 import { MarkRelay } from "./relay.js";
 import { readDeploymentRecord, verifyStartup } from "./startup.js";
 import { UNWICKED_PROGRAM_ID } from "@unwicked/sdk";
@@ -58,13 +58,25 @@ async function main() {
   const lut = new LookupTableManager(chain, store, keeper, cfg.lookupTable ?? (devnet ? record.lookupTable ?? undefined : undefined), log);
   const relay = devnet && mainnetRpc ? new MarkRelay({ devnet: chain, mainnetRpc, keeper, maxAgeSlots: cfg.relay.maxAgeSlots, log }) : undefined;
 
+  // devnet: keeper SOL and the demo wallet's test USDC for /health, and the demo wallet's refill (needs the faucet key)
+  const demoWallet = (demoSigner?.address ?? record.demoWallet ?? undefined) as Address | undefined;
+  const wallets = devnet
+    ? new WalletWatch(chain, {
+        keeper,
+        minKeeperLamports: cfg.faucet.minKeeperLamports,
+        demo: demoWallet && record.testUsdcMint
+          ? { wallet: demoWallet, mint: record.testUsdcMint as Address, authority: faucetSigner, belowUsdc: cfg.demo.refillBelowUsdc, refillUsdc: cfg.demo.refillUsdc }
+          : undefined,
+      }, log)
+    : undefined;
+
   const jobs: Job[] = buildJobs(cfg).map((j) =>
     j.name === "oracle" && !riskAuthority ? { ...j, enabled: false, disabledReason: "no risk-authority keypair" } : j,
   );
   const rest = new PhoenixRest(cfg.phoenixApiBase, new PacedHttp(250));
   const runner = new JobRunner(jobs, {
     cfg, chain, state, store, keeper, riskAuthority: riskAuthority ?? keeper, lut, oracle, events, rest,
-    relay, hedgeGate: new HedgeGate(), clock: new ClockSkew(), settle: new SettleTracker(), log,
+    relay, wallets, hedgeGate: new HedgeGate(), clock: new ClockSkew(), settle: new SettleTracker(), log,
     noteFailure: (job, msg) => runner.noteFailure(job, msg),
   });
 
@@ -82,10 +94,11 @@ async function main() {
   if (devnet && faucet) log("faucet on");
 
   const app = createApp({ cfg, store, getSnapshot: () => state.snapshot, oracle: state.oracle, jobs: () => runner.status(), demo,
-    network: cfg.network, relay: relay ? () => relay.status : undefined, faucet, faucetOff,
+    network: cfg.network, relay: relay ? () => relay.status : undefined, faucet, faucetOff, wallets: wallets ? () => wallets.status : undefined,
     info: {
       programId: UNWICKED_PROGRAM_ID, cluster: cfg.explorerCluster || "mainnet-beta", lookupTable: () => lut.address, keeper: keeper.address,
       riskAuthority: riskAuthority?.address, demo: demoSigner?.address,
+      demoTrade: demo ? { marginUsdc: cfg.demo.marginUsdc, perIpPerDay: cfg.demo.perIpPerDay, globalPerDay: cfg.demo.globalPerDay } : undefined,
       ...(devnet ? { markMirror: record.markMirror ?? undefined, relayer: record.relayer ?? undefined, usdcMint: record.testUsdcMint ?? undefined } : {}),
     },
   });

@@ -13,7 +13,7 @@
  * hourly variance of that asset (the series' sigma^2*T already prices an
  * average hour), floor at 0, round to ppm.
  *
- *   pnpm --filter @unwicked/keeper derive-event-var [dataDir]
+ *   pnpm --filter @unwicked/keeper derive-event-var <dataDir>
  *
  * Writes the `derivation` block and the FOMC `eventVarPpm` table in events.json.
  */
@@ -24,8 +24,13 @@ import { eventVarPpmFromMove, fomcAnnouncementUtc, hourlyLogReturns, type Hourly
 
 const here = dirname(fileURLToPath(import.meta.url));
 const eventsPath = join(here, "..", "events.json");
-const dataDir =
-  process.argv[2] ?? "../../backtest/data";
+/** Directory holding the hourly candle CSVs named in FILES (`t,open,...,close` columns): required. */
+const dataDir: string =
+  process.argv[2] ??
+  (() => {
+    console.error("usage: pnpm --filter @unwicked/keeper derive-event-var <dataDir>   (the directory with the hourly candle CSVs below)");
+    return process.exit(2);
+  })();
 
 /** FOMC statement dates (Fed calendar). */
 const FOMC_DATES = [

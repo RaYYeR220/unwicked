@@ -29,6 +29,7 @@ import { type EventsFile, earningsFromMetadata, type Earnings } from "./events.j
 import type { PhoenixRest } from "./collateral.js";
 import { KEEPER_CU, createSeriesIx, setRiskParamsIx } from "./ix.js";
 import { type OracleSource, decideRiskParams, realisedVolAnnualised, volSource } from "./oracle.js";
+import type { WalletWatch } from "./faucet.js";
 import type { MarkRelay } from "./relay.js";
 import { sanitizeError } from "./sanitize.js";
 import { type HedgeGate, collateralJob, hedgeJob, settleJob, sweepJob, syncHedgeJob } from "./ops-jobs.js";
@@ -52,6 +53,8 @@ export interface JobContext {
   hedgeGate: HedgeGate;
   /** Devnet only: the mark relay (reads Phoenix on mainnet, posts to the MarkMirror). */
   relay?: MarkRelay;
+  /** Devnet only: keeper SOL and demo wallet watch, with the demo wallet's test USDC refill. */
+  wallets?: WalletWatch;
   /** Cluster-clock offset for the settlement bucket timing. */
   clock: ClockSkew;
   settle: SettleTracker;
@@ -108,7 +111,7 @@ export class JobRunner {
       s.failures++;
       s.lastOk = false;
       s.lastMessage = sanitizeError((e as Error).message);
-      this.ctx.log(`[${job.name}] ${(e as Error).message}`);
+      this.ctx.log(`[${job.name}] ${s.lastMessage}`);
     }
   }
 
@@ -195,8 +198,8 @@ export const oracleJob = (intervalMs: number): Job => ({
         status("pushed", `sigma ${d.push.sigmaAtmPpm} (raw ${d.push.rawSigmaPpm}), iv ${source === "realised+deribit" ? iv : "n/a"}`, { push: d.push, signature: res.signature, source });
       } catch (e) {
         failed++;
-        status("error", (e as Error).message);
-        ctx.log(`[oracle] ${symbol}: ${(e as Error).message}`);
+        status("error", sanitizeError((e as Error).message));
+        ctx.log(`[oracle] ${symbol}: ${sanitizeError((e as Error).message)}`);
       }
     }
     await ctx.state.refresh(0);
@@ -221,7 +224,7 @@ async function upcomingEarnings(ctx: JobContext, symbols: string[], nowSecs: num
     }
     earningsCache = { at: Date.now(), list };
   } catch (e) {
-    ctx.log(`[scheduler] earnings metadata: ${(e as Error).message}`);
+    ctx.log(`[scheduler] earnings metadata: ${sanitizeError((e as Error).message)}`);
     return earningsCache?.list ?? [];
   }
   return list;
@@ -261,7 +264,7 @@ export const schedulerJob = (intervalMs: number): Job => ({
         created++;
         ctx.log(`[scheduler] created ${p.symbol} ${p.tag} exp ${new Date(p.expiryTs * 1000).toISOString()} ${res.signature}`);
       } catch (e) {
-        ctx.log(`[scheduler] create ${p.symbol} ${p.tag} failed: ${(e as Error).message}`);
+        ctx.log(`[scheduler] create ${p.symbol} ${p.tag} failed: ${sanitizeError((e as Error).message)}`);
       }
     }
     if (created > 0) {
@@ -352,7 +355,7 @@ export async function runUpdatePass(ctx: JobContext): Promise<UpdatePassResult> 
           if (sim.rpcError) sim = await ctx.chain.simulate(ixs, ctx.keeper.address);
           if (sim.rpcError) {
             r.failed += b.length;
-            ctx.log(`[update_series] ${tag}: ${sim.error}`);
+            ctx.log(`[update_series] ${tag}: ${sanitizeError(sim.error ?? "")}`);
             continue;
           }
           if (!sim.ok) {
@@ -368,7 +371,7 @@ export async function runUpdatePass(ctx: JobContext): Promise<UpdatePassResult> 
           r.ok += b.length;
         } catch (e) {
           r.failed += b.length;
-          ctx.log(`[update_series] ${tag}: ${(e as Error).message}`);
+          ctx.log(`[update_series] ${tag}: ${sanitizeError((e as Error).message)}`);
         }
       }
     }),
@@ -460,6 +463,20 @@ export const relayJob = (intervalMs: number): Job => ({
   },
 });
 
+/**
+ * Devnet: the keeper's SOL and the demo wallet's test USDC for `/health`, and the demo wallet's refill (it spends
+ * about $15 a trade). Off with a reason when the keeper has no faucet key or demo wallet.
+ */
+export const walletsJob = (intervalMs: number): Job => ({
+  name: "wallets",
+  intervalMs,
+  enabled: true,
+  async run(ctx) {
+    if (!ctx.wallets) throw new Error("wallet watch is not configured");
+    return ctx.wallets.tick();
+  },
+});
+
 const HEDGING_OFF = "hedging is not available on devnet (the vault is not hedged there)";
 const off = (job: Job, disabledReason: string): Job => ({ ...job, enabled: false, disabledReason });
 
@@ -479,6 +496,7 @@ export function buildJobs(cfg: KeeperConfig): Job[] {
       refreshNavJob(cfg.intervals.refreshNavMs),
       ...hedging.map((j) => off(j, HEDGING_OFF)),
       settleJob(cfg.intervals.settleMs),
+      walletsJob(cfg.intervals.walletsMs),
     ];
   }
   return [

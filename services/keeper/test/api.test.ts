@@ -61,11 +61,18 @@ describe("api", () => {
       info: { programId: "Prog", cluster: "devnet", lookupTable: () => table, keeper: "K", riskAuthority: "R" },
     });
     expect((await get(a, "/config")).body).toEqual({
-      programId: "Prog", cluster: "devnet", lookupTable: null, keeper: "K", riskAuthority: "R", demo: null, maxLiveSeries: 24, network: "mainnet",
+      programId: "Prog", cluster: "devnet", lookupTable: null, keeper: "K", riskAuthority: "R", demo: null, demoTrade: null, maxLiveSeries: 24, network: "mainnet",
     });
     table = "ALT1"; // the keeper creates the table after start
     expect((await get(a, "/config")).body).toMatchObject({ lookupTable: "ALT1" });
     expect((await get(app().app, "/config")).status).toBe(404);
+  });
+
+  it("serves what one demo trade spends and its caps in /config, so the app never hardcodes them", async () => {
+    const { app: a } = app({
+      info: { programId: "P", cluster: "devnet", lookupTable: () => undefined, keeper: "K", demo: "D", demoTrade: { marginUsdc: 15_000_000n, perIpPerDay: 3, globalPerDay: 40 } },
+    });
+    expect((await get(a, "/config")).body).toMatchObject({ demo: "D", demoTrade: { marginUsdc: "15000000", perIpPerDay: 3, globalPerDay: 40 } });
   });
 
   it("answers 503 while the chain state is loading", async () => {

@@ -33,8 +33,12 @@ import { sanitizeError } from "./sanitize.js";
 export const MAX_READ_LAG_SLOTS = 40n;
 /** Fewer mainnet slots than this behind the highest one ever seen is a node going backwards. */
 const MAX_SLOT_REGRESSION = 10n;
-const BACKOFF_MIN_MS = 16_000;
-const BACKOFF_MAX_MS = 300_000;
+/**
+ * A 429 backs off 4 s at first (under one 8 s relay interval, so the next tick reads again), doubling to 30 s.
+ * The program's mark window is 50 slots, about 20 s: a longer pause would let every mark lapse.
+ */
+export const BACKOFF_MIN_MS = 4_000;
+export const BACKOFF_MAX_MS = 30_000;
 /** An entry the program keeps refusing is left out for 30 s, doubling per refusal up to 10 min, so it does not cost a round of simulations every tick. */
 const COOLDOWN_MIN_MS = 30_000;
 const COOLDOWN_MAX_MS = 600_000;
@@ -66,6 +70,8 @@ export interface RelayStatus {
   idleTicks: number;
   rateLimited: number;
   backoffUntil?: number;
+  /** Which rpc answered the 429 behind the current backoff. */
+  rateLimitedBy?: "mainnet" | "devnet";
   lastError?: string;
 }
 
@@ -118,10 +124,23 @@ export class MarkRelay {
     return msg;
   }
 
-  private backOff(): void {
+  /** Back off after a 429 from `rpc`: doubles while the same rpc keeps answering 429, starts over for the other one. */
+  private backOff(rpc: "mainnet" | "devnet"): string {
+    if (this.status.rateLimitedBy !== rpc) this.backoffMs = 0;
     this.backoffMs = Math.min(BACKOFF_MAX_MS, Math.max(BACKOFF_MIN_MS, this.backoffMs * 2));
     this.status.backoffUntil = this.now() + this.backoffMs;
+    this.status.rateLimitedBy = rpc;
     this.status.rateLimited++;
+    this.status.lastError = `${rpc} rpc answered 429`;
+    return this.idle(`${rpc} rpc answered 429, backing off ${Math.round(this.backoffMs / 1000)} s`);
+  }
+
+  /** A good read from `rpc` ends a backoff that rpc caused. */
+  private recovered(rpc: "mainnet" | "devnet"): void {
+    if (this.status.rateLimitedBy !== rpc) return;
+    this.backoffMs = 0;
+    this.status.backoffUntil = undefined;
+    this.status.rateLimitedBy = undefined;
   }
 
   /**
@@ -136,9 +155,8 @@ export class MarkRelay {
         this.status.lastError = sanitizeError((e as Error).message);
         throw new Error(this.status.lastError);
       }
-      this.backOff();
-      this.status.lastError = "devnet rpc answered 429";
-      return this.idle(`devnet rpc answered 429, backing off ${Math.round(this.backoffMs / 1000)} s`);
+      // mainnet reads catch their own 429 in `pass`: anything rate-limited that gets here came from the devnet rpc
+      return this.backOff("devnet");
     }
   }
 
@@ -146,7 +164,7 @@ export class MarkRelay {
     const now = this.now();
     this.status.at = now;
     if (this.backoffMs > 0 && this.status.backoffUntil !== undefined && now < this.status.backoffUntil) {
-      return this.idle(`mainnet rpc rate limited, waiting ${Math.ceil((this.status.backoffUntil - now) / 1000)} s`);
+      return this.idle(`${this.status.rateLimitedBy ?? "rpc"} rpc rate limited, waiting ${Math.ceil((this.status.backoffUntil - now) / 1000)} s`);
     }
     if (markets.length === 0) return this.idle("no markets registered");
 
@@ -161,15 +179,10 @@ export class MarkRelay {
       mainnetSlot = (await this.d.mainnetRpc.getSlot({ commitment: "confirmed" }).send()) as bigint;
     } catch (e) {
       this.markStatus(markets, "unread", "mainnet read failed");
-      if (isRateLimited(e)) {
-        this.backOff();
-        this.status.lastError = "mainnet rpc answered 429";
-        return this.idle(`mainnet rpc answered 429, backing off ${Math.round(this.backoffMs / 1000)} s`);
-      }
+      if (isRateLimited(e)) return this.backOff("mainnet");
       throw new Error(`mainnet read: ${(e as Error).message}`);
     }
-    this.backoffMs = 0;
-    this.status.backoffUntil = undefined;
+    this.recovered("mainnet");
 
     if (mainnetSlot + MAX_SLOT_REGRESSION < this.highestMainnetSlot) {
       this.markStatus(markets, "unread", "mainnet node went backwards");
@@ -242,6 +255,7 @@ export class MarkRelay {
       note = sent.note;
     }
     const posted = new Set(posts.map((p) => p.symbol));
+    this.recovered("devnet"); // every devnet call of this pass answered
 
     // ---- status
     this.status.markets = markets.map(({ market }): RelayMarketStatus => {

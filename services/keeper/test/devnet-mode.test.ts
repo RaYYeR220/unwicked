@@ -50,12 +50,22 @@ describe("config", () => {
     expect(f).toMatchObject({
       usdcAmount: 1_000_000_000n, solTopUpLamports: 20_000_000n, solBelowLamports: 10_000_000n, perWalletPerDay: 1, perIpPerDay: 3, globalPerDay: 200,
     });
+    // the faucet stops at 1.5 SOL: the keeper also pays every relay post, and an empty keeper halts every sale
+    expect(f.minKeeperLamports).toBe(1_500_000_000n);
     expect(loadConfig({ NETWORK: "devnet", FAUCET_GLOBAL_PER_DAY: "50", FAUCET_ENABLED: "0" }).faucet).toMatchObject({ globalPerDay: 50, enabled: false });
   });
 
   it("parses FAUCET_* amounts as base-unit integers", () => {
     const f = loadConfig({ NETWORK: "devnet", FAUCET_USDC_AMOUNT: "500000000", FAUCET_SOL_LAMPORTS: "1000", FAUCET_SOL_BELOW_LAMPORTS: "0", FAUCET_MIN_KEEPER_LAMPORTS: "42" }).faucet;
     expect(f).toMatchObject({ usdcAmount: 500_000_000n, solTopUpLamports: 1000n, solBelowLamports: 0n, minKeeperLamports: 42n });
+  });
+
+  it("a demo trade is $15 of margin (enough to open a new strike at 2x), and the demo wallet is refilled under $200", () => {
+    const d = loadConfig({ NETWORK: "devnet" }).demo;
+    expect(d).toMatchObject({ marginUsdc: 15_000_000n, perIpPerDay: 3, globalPerDay: 40, refillBelowUsdc: 200_000_000n, refillUsdc: 1_000_000_000n });
+    expect(loadConfig({}).demo.marginUsdc).toBe(15_000_000n);
+    expect(loadConfig({ DEMO_MARGIN_USDC: "20000000" }).demo.marginUsdc).toBe(20_000_000n);
+    expect(() => loadConfig({ DEMO_MARGIN_USDC: "15e6" })).toThrow(/not a non-negative integer/);
   });
 
   it("refuses an unknown NETWORK and a malformed amount", () => {
@@ -74,12 +84,13 @@ describe("jobs per network", () => {
       expect(j.get(n), n).toMatchObject({ enabled: false });
       expect(j.get(n)!.disabledReason).toMatch(/devnet/);
     }
-    for (const n of ["oracle", "scheduler", "update_series", "refresh_nav", "settle"]) expect(j.get(n)?.enabled, n).toBe(true);
+    for (const n of ["oracle", "scheduler", "update_series", "refresh_nav", "settle", "wallets"]) expect(j.get(n)?.enabled, n).toBe(true);
   });
 
   it("mainnet: no relay, the hedging jobs run", () => {
     const j = byName("mainnet");
     expect(j.has("relay")).toBe(false);
+    expect(j.has("wallets")).toBe(false);
     for (const n of ["hedge", "sync_hedge", "move_collateral", "sweep_collateral", "oracle", "scheduler", "update_series", "refresh_nav", "settle"]) {
       expect(j.get(n)?.enabled, n).toBe(true);
     }
@@ -183,6 +194,14 @@ describe("api: network, relay, faucet", () => {
     expect(m.body.network).toBe("mainnet");
     expect(m.body).not.toHaveProperty("relay");
     expect(m.body).not.toHaveProperty("faucet");
+  });
+
+  it("/health shows the keeper's SOL and the demo wallet's test USDC on devnet", async () => {
+    const wallets = { at: 1, keeper: "K", keeperLamports: "4500000000", faucetMinKeeperLamports: "1500000000", demo: "D", demoUsdc: "984880000", refills: 0 };
+    const d = await json(await createApp(deps({ network: "devnet", wallets: () => wallets }) as never).request("/health"));
+    expect(d.body.wallets).toEqual(wallets);
+    expect((await json(await createApp(deps({ network: "devnet" }) as never).request("/health"))).body.wallets).toBeNull();
+    expect((await json(await createApp(deps() as never).request("/health"))).body).not.toHaveProperty("wallets");
   });
 
   it("/health says why the faucet is off", async () => {

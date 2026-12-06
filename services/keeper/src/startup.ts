@@ -34,6 +34,8 @@ export interface DeploymentRecord {
   testUsdcMint?: string | null;
   markMirror?: string | null;
   lookupTable?: string | null;
+  /** Devnet: the demo wallet the keeper refills with test USDC. */
+  demoWallet?: string | null;
 }
 
 export function readDeploymentRecord(path: string): DeploymentRecord {

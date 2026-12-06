@@ -22,6 +22,7 @@ import {
 } from "@unwicked/sdk";
 import type { Chain } from "./chain.js";
 import type { FaucetConfig } from "./config.js";
+import { sanitizeError } from "./sanitize.js";
 import type { Store } from "./store.js";
 
 export const FAUCET_WINDOW_MS = 24 * 3_600_000;
@@ -162,7 +163,7 @@ export class FaucetService {
       this.store.faucetRelease(r.id);
       if (e instanceof FaucetError) throw e;
       this.failed++;
-      this.log(`[faucet] ${wallet}: ${(e as Error).message}`);
+      this.log(`[faucet] ${wallet}: ${sanitizeError((e as Error).message)}`);
       throw new FaucetError(502, "the faucet transaction failed; try again shortly", "FaucetFailed");
     }
   }
@@ -210,7 +211,7 @@ export class FaucetService {
     const sim = await this.chain.simulate(ixs, this.payer.address);
     if (!sim.ok) {
       this.failed++;
-      this.log(`[faucet] ${wallet}: simulation failed (${sim.errorName ?? sim.error})`);
+      this.log(`[faucet] ${wallet}: simulation failed (${sim.errorName ?? sanitizeError(sim.error ?? "")})`);
       throw new FaucetError(502, "the faucet transaction would fail; try again shortly", "FaucetFailed");
     }
     let signature: string | undefined;
@@ -227,7 +228,7 @@ export class FaucetService {
       });
     } catch (e) {
       if (!signature) throw e; // failed before it was signed (blockhash, build): nothing can land
-      this.log(`[faucet] ${wallet}: ${signature} not confirmed (${(e as Error).message}); watching it`);
+      this.log(`[faucet] ${wallet}: ${signature} not confirmed (${sanitizeError((e as Error).message)}); watching it`);
       void this.watchPending(claimId, signature, validUntil);
       throw new FaucetError(502, "the faucet transaction was sent but is not confirmed yet; check your wallet in a few minutes before claiming again", "FaucetPending", { signature });
     }
@@ -240,5 +241,105 @@ export class FaucetService {
       explorer: this.explorer(res.signature),
       nextClaimAt: new Date(now + FAUCET_WINDOW_MS).toISOString(),
     };
+  }
+}
+
+// ------------------------------------------------------------------ wallet watch (devnet)
+
+export interface WalletStatus {
+  at: number;
+  /** The keeper pays every relay post, crank and faucet claim: when this runs out, marks stop and sales halt. */
+  keeper: string;
+  keeperLamports: string;
+  /** Below this the faucet stops serving claims (`FAUCET_MIN_KEEPER_LAMPORTS`). */
+  faucetMinKeeperLamports: string;
+  demo?: string;
+  /** Test USDC in the demo wallet, base units (6 decimals). */
+  demoUsdc?: string;
+  /** The keeper refills the demo wallet with `refillUsdc` test USDC when it holds less than this. */
+  refillBelowUsdc?: string;
+  refills: number;
+  lastRefill?: { at: number; signature: string; usdc: string };
+}
+
+export interface WalletWatchOptions {
+  keeper: TransactionSigner;
+  minKeeperLamports: bigint;
+  /** The demo wallet and, with the faucet key (the test USDC mint authority), its refill. */
+  demo?: { wallet: Address; mint: Address; authority?: TransactionSigner; belowUsdc: bigint; refillUsdc: bigint };
+}
+
+/**
+ * Devnet: reads the keeper's SOL and the demo wallet's test USDC for `/health`, and when the demo wallet holds less
+ * than `belowUsdc` mints it `refillUsdc` more (the keeper pays the fee, the faucet key signs the mint). One demo
+ * trade spends about $15, so 1,000 test USDC is about 65 trades: without a refill the demo would run dry.
+ */
+export class WalletWatch {
+  status?: WalletStatus;
+  private refills = 0;
+  private lastRefill?: WalletStatus["lastRefill"];
+
+  constructor(
+    private readonly chain: Pick<Chain, "rpc" | "send" | "simulate">,
+    private readonly o: WalletWatchOptions,
+    private readonly log: (msg: string) => void = () => {},
+    private readonly now: () => number = Date.now,
+  ) {}
+
+  private async demoUsdc(ata: Address): Promise<bigint> {
+    try {
+      const acc = await this.chain.rpc.getTokenAccountBalance(ata, { commitment: "confirmed" }).send();
+      return BigInt(acc.value.amount);
+    } catch (e) {
+      // a wallet that never held test USDC has no token account yet: that is a zero balance, not an error
+      if (/could not find account|Invalid param/i.test(String((e as Error)?.message))) return 0n;
+      throw e;
+    }
+  }
+
+  async tick(): Promise<string> {
+    const keeperLamports = (await this.chain.rpc.getBalance(this.o.keeper.address, { commitment: "confirmed" }).send()).value;
+    const d = this.o.demo;
+    const status: WalletStatus = {
+      at: this.now(),
+      keeper: this.o.keeper.address,
+      keeperLamports: keeperLamports.toString(),
+      faucetMinKeeperLamports: this.o.minKeeperLamports.toString(),
+      refills: this.refills,
+      lastRefill: this.lastRefill,
+    };
+    let note = `keeper ${(Number(keeperLamports) / 1e9).toFixed(3)} SOL`;
+    if (d) {
+      const [ata] = await associatedTokenPda(d.wallet, d.mint, TOKEN_PROGRAM);
+      let usdc = await this.demoUsdc(ata);
+      Object.assign(status, { demo: d.wallet, refillBelowUsdc: d.belowUsdc.toString() });
+      if (usdc < d.belowUsdc) {
+        if (!d.authority) note += `, demo wallet low (${usdc} micro test USDC) and no faucet key to refill it`;
+        else {
+          const signature = await this.refill(ata, d.wallet, d.mint, d.authority, d.refillUsdc);
+          usdc += d.refillUsdc;
+          this.refills++;
+          this.lastRefill = { at: this.now(), signature, usdc: d.refillUsdc.toString() };
+          Object.assign(status, { refills: this.refills, lastRefill: this.lastRefill });
+          this.log(`[wallets] demo wallet refilled with ${d.refillUsdc} micro test USDC ${signature}`);
+          note += `, demo wallet refilled ${signature}`;
+        }
+      }
+      status.demoUsdc = usdc.toString();
+      note += `, demo ${(Number(usdc) / 1e6).toFixed(2)} test USDC`;
+    }
+    this.status = status;
+    return note;
+  }
+
+  private async refill(ata: Address, wallet: Address, mint: Address, authority: TransactionSigner, amount: bigint): Promise<string> {
+    const ixs = [
+      setComputeUnitLimitIx(FAUCET_TX_CU),
+      createAtaIdempotentIx(this.o.keeper, ata, wallet, mint),
+      mintToCheckedIx(mint, ata, authority, amount, TEST_USDC_DECIMALS),
+    ];
+    const sim = await this.chain.simulate(ixs, this.o.keeper.address);
+    if (!sim.ok) throw new Error(`demo refill would fail (${sim.errorName ?? sanitizeError(sim.error ?? "")})`);
+    return (await this.chain.send(ixs, this.o.keeper)).signature;
   }
 }
