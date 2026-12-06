@@ -161,6 +161,10 @@ describe("mirror builders", () => {
     expect(new DataView(enc.buffer).getInt8(4 + 64)).toBe(-3);
     expect(() => encodeMarkPosts([{ ...BTC, symbol: "A".repeat(17) }])).toThrow(/longer than 16/);
     expect(() => encodeMarkPosts([{ ...BTC, markTicks: 1n << 64n }])).toThrow(/out of range/);
+    for (const bad of [{ assetIndex: 2 ** 32 }, { assetIndex: -1 }, { assetId: 2 ** 32 }, { assetId: 1.5 }, { baseLotDecimals: 128 }, { baseLotDecimals: -129 }, { baseLotDecimals: 0.5 }]) {
+      expect(() => encodeMarkPosts([{ ...BTC, ...bad }]), JSON.stringify(bad)).toThrow(/out of range/);
+    }
+    expect(() => encodeMarkPosts([{ ...BTC, assetIndex: 2 ** 32 - 1, assetId: 2 ** 32 - 1, baseLotDecimals: -128 }])).not.toThrow();
     await expect(postMarksIx(relayer, [])).rejects.toThrow(/1\.\.12/);
     await expect(postMarksIx(relayer, posts(12).concat(posts(1)))).rejects.toThrow(/1\.\.12/);
   });

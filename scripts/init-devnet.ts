@@ -85,13 +85,14 @@ import {
   TEST_USDC_DECIMALS,
   clusterProblems,
   configProblems,
+  isBenignSkip,
   mirrorBySymbol,
   selectPostable,
 } from "./lib/devnet.ts";
 import { type MarksAvailability, planDevnetSteps } from "./lib/devnet-plan.ts";
 import { type DevnetState, readDevnet } from "./lib/devnet-state.ts";
 import { MINT_ACCOUNT_LEN, addMarketIx, createAccountIx, initConfigIx, initVaultIx, initializeMint2Ix, mintToCheckedIx, setComputeUnitPriceIx, systemTransferIx } from "./lib/ixs.ts";
-import { validateAuthorities } from "./lib/keys.ts";
+import { generateKeypairFile, validateAuthorities } from "./lib/keys.ts";
 import { DEFAULTS, buildAddMarketValues, launchSymbols, parsePhoenixMarkets, stepLots, validateAddMarket, validateTable } from "./lib/markets.ts";
 import { type LocatedMarks, assertMainnetReader, locateMarks, readMarks } from "./lib/mainnet-marks.ts";
 import { type LookupTableStatus, type PlannedStep } from "./lib/plan.ts";
@@ -160,17 +161,6 @@ async function keypairAddress(path: string): Promise<Address | undefined> {
   } catch {
     return undefined;
   }
-}
-
-/** New keypair file, mode 600, written once (`wx`). The secret is never printed. */
-async function generateKeypairFile(path: string): Promise<TransactionSigner> {
-  const seed = new Uint8Array(randomBytes(32));
-  const signer = await createKeyPairSignerFromPrivateKeyBytes(seed);
-  const file = [...seed, ...new Uint8Array(addrEnc.encode(signer.address))];
-  const p = expandHome(path);
-  mkdirSync(dirname(p), { recursive: true });
-  writeFileSync(p, JSON.stringify(file), { mode: 0o600, flag: "wx" });
-  return signer;
 }
 
 /** Existing key: its address (and signer in a send). Missing key: a throwaway address for planning (a send creates the file first). */
@@ -603,7 +593,7 @@ async function main() {
   if (toCreate.length) {
     const created: string[] = [];
     for (const k of toCreate) {
-      const signer = await generateKeypairFile(k.path);
+      const { signer } = await generateKeypairFile(expandHome(k.path));
       k.address = signer.address;
       k.signer = signer;
       k.existed = true;
@@ -648,10 +638,17 @@ async function main() {
       break;
     }
     if ("skip" in built) {
-      rec.status = "skipped";
       rec.reason = built.skip;
-      out(`skipped  ${p.label}: ${built.skip}`);
-      continue;
+      if (isBenignSkip(built.skip)) {
+        rec.status = "skipped";
+        out(`skipped  ${p.label}: ${built.skip}`);
+        continue;
+      }
+      // a step that could not be built is a failed launch, not a finished one
+      rec.status = "failed";
+      out(`FAILED   ${p.label}: ${built.skip}`);
+      failed = true;
+      break;
     }
     try {
       for (const tx of built.txs) {

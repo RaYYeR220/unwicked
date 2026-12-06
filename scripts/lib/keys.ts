@@ -37,3 +37,17 @@ export function validateAuthorities(i: AuthorityInput): string[] {
   }
   return p;
 }
+
+/** New keypair file (64-byte JSON array), mode 600, written once (`wx`: an existing file is never overwritten). The secret is never printed. */
+export async function generateKeypairFile(path: string): Promise<{ address: string; signer: import("@solana/kit").KeyPairSigner }> {
+  const { randomBytes } = await import("node:crypto");
+  const { mkdirSync, writeFileSync } = await import("node:fs");
+  const { dirname } = await import("node:path");
+  const { createKeyPairSignerFromPrivateKeyBytes, getAddressEncoder } = await import("@solana/kit");
+  const seed = new Uint8Array(randomBytes(32));
+  const signer = await createKeyPairSignerFromPrivateKeyBytes(seed);
+  const file = [...seed, ...new Uint8Array(getAddressEncoder().encode(signer.address))];
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, JSON.stringify(file), { mode: 0o600, flag: "wx" });
+  return { address: signer.address, signer };
+}

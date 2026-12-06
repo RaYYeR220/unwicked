@@ -9,7 +9,7 @@
  * deployments/mainnet.json; flags and env (RPC_URL, PROGRAM_HASH, KEEPER_PUBKEY, RISK_AUTHORITY_PUBKEY, PHOENIX_API_BASE)
  * override it. A missing hash, key or signature list is a FAIL, not a skip.
  * `--expect-undeployed` is the pre-launch mode: a missing program passes, a present one fails.
- * It sends nothing and works against any cluster.
+ * It sends nothing. Each cluster mode refuses an rpc of the other cluster (genesis hash); devnet reads DEVNET_RPC_URL, mainnet RPC_URL.
  *
  * `--cluster devnet` verifies the devnet build against deployments/devnet.json instead (mark mirror, test USDC mint,
  * relayer, no Phoenix hedger): same rigor, same PASS / FAIL / SKIP lines. The rpc must really be devnet (genesis hash).
@@ -28,7 +28,7 @@ import { LAUNCH_MARKETS, type PhoenixMarketInfo, isolatedSubsOf, launchSymbols }
 import { fetchPhoenixMarkets } from "./lib/phoenix.ts";
 import { readOnchain } from "./lib/state.ts";
 import { type TxCheck, evaluate, exitCode, formatLine, summarize } from "./lib/verify-lines.ts";
-import { DEVNET_MARKETS, DEVNET_RPC } from "./lib/devnet.ts";
+import { DEVNET_MARKETS, DEVNET_RPC, clusterProblems } from "./lib/devnet.ts";
 import { readDevnet } from "./lib/devnet-state.ts";
 import { evaluateDevnet } from "./lib/verify-devnet-lines.ts";
 import type { DevnetDeploymentsFile } from "./lib/deployments.ts";
@@ -69,7 +69,7 @@ async function signatureChecks(rpc: ReturnType<typeof createRpc>, recorded: stri
 }
 
 async function mainDevnet() {
-  const rpcUrl = str(args, "rpc", "RPC_URL", DEVNET_RPC)!;
+  const rpcUrl = str(args, "rpc", "DEVNET_RPC_URL", DEVNET_RPC)!;
   const rpc = createRpc(rpcUrl);
   const depPath = resolve(str(args, "deployments") ?? join(here, "..", "deployments", "devnet.json"));
   const dep = JSON.parse(readFileSync(depPath, "utf8")) as DevnetDeploymentsFile;
@@ -99,6 +99,7 @@ async function mainDevnet() {
     faucet: dep.faucet ?? undefined,
     testUsdcMint: dep.testUsdcMint ?? undefined,
     markMirror: dep.markMirror,
+    demoWallet: dep.demoWallet ?? undefined,
     markets: DEVNET_MARKETS,
     txs: await signatureChecks(rpc, recorded),
     lookupTable,
@@ -121,6 +122,8 @@ async function main() {
   if (cluster !== "mainnet") throw new Error(`--cluster must be mainnet or devnet, got "${cluster}"`);
   const rpcUrl = str(args, "rpc", "RPC_URL", DEFAULT_RPC)!;
   const rpc = createRpc(rpcUrl);
+  const wrong = clusterProblems(await rpc.getGenesisHash().send(), "mainnet");
+  if (wrong.length) throw new Error(`--cluster mainnet: ${wrong.join("; ")}`);
   const expectUndeployed = has(args, "expect-undeployed");
   const depPath = resolve(str(args, "deployments") ?? join(here, "..", "deployments", "mainnet.json"));
   const dep = JSON.parse(readFileSync(depPath, "utf8")) as Deployments;

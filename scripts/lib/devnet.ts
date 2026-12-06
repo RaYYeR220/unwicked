@@ -143,6 +143,9 @@ export function selectPostable(i: PostableInput): Postable {
   return out;
 }
 
+/** The only builder skip that is not a failure: the calendar has no series to create right now. Anything else means the step could not be built. */
+export const isBenignSkip = (reason: string): boolean => /nothing to create/.test(reason);
+
 /** A mirror entry's symbol, or undefined. */
 export const mirrorBySymbol = (mirror: readonly MirrorEntry[], symbol: string): MirrorEntry | undefined => mirror.find((e) => mirrorSymbol(e) === symbol);
 

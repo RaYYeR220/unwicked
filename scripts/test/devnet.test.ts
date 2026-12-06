@@ -1,4 +1,7 @@
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, statSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { createKeyPairSignerFromBytes } from "@solana/kit";
+import { generateKeypairFile } from "../lib/keys.ts";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { Address } from "@solana/kit";
@@ -9,6 +12,7 @@ import {
   DEVNET_SEED_USDC,
   clusterProblems,
   configProblems,
+  isBenignSkip,
   selectPostable,
 } from "../lib/devnet.ts";
 import { type DevnetPlanOptions, planDevnetSteps } from "../lib/devnet-plan.ts";
@@ -210,6 +214,10 @@ describe("planDevnetSteps", () => {
       expect(status(plan, id)).toMatchObject({ status: "blocked", reason: "program not deployed on this cluster" });
     }
   });
+  it("a Token-2022 or freezable mint is never adopted", () => {
+    expect(status(planDevnetSteps(state({ testMint: { ...goodMint, owner: A("TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb") } }), opts()), "test_usdc").status).toBe("blocked");
+    expect(status(planDevnetSteps(state({ testMint: { ...goodMint, freezeAuthority: A("Frz") } }), opts()), "test_usdc").status).toBe("blocked");
+  });
   it("a mint with another authority or decimals is never adopted", () => {
     expect(status(planDevnetSteps(state({ testMint: goodMint }), opts()), "test_usdc").status).toBe("done");
     expect(status(planDevnetSteps(state({ testMint: { ...goodMint, mintAuthority: A("x") } }), opts()), "test_usdc").status).toBe("blocked");
@@ -315,6 +323,25 @@ describe("devnet deployments file", () => {
   });
 });
 
+describe("send path helpers", () => {
+  it("only 'nothing to create' is a benign skip; every other unbuilt step fails the run", () => {
+    expect(isBenignSkip("BTC daily: nothing to create (slots full or calendar says no)")).toBe(true);
+    for (const r of ["needs Config and Vault on chain", "BTC: no mirror entry yet (post_marks first)", "BTC: symbol must be 1-16 chars of A-Z0-9", "nothing postable: BTC (stale)"]) expect(isBenignSkip(r), r).toBe(false);
+  });
+  it("generateKeypairFile writes a 64-byte keypair once, mode 600, and never overwrites", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "keys-"));
+    const p = join(dir, "sub", "faucet.json");
+    const k = await generateKeypairFile(p);
+    const bytes = JSON.parse(readFileSync(p, "utf8")) as number[];
+    expect(bytes).toHaveLength(64);
+    expect((await createKeyPairSignerFromBytes(Uint8Array.from(bytes))).address).toBe(k.address);
+    if (process.platform !== "win32") expect(statSync(p).mode & 0o777).toBe(0o600);
+    const before = readFileSync(p, "utf8");
+    await expect(generateKeypairFile(p)).rejects.toThrow(/EEXIST/);
+    expect(readFileSync(p, "utf8")).toBe(before);
+  });
+});
+
 describe("evaluateDevnet", () => {
   const rows = DEVNET_MARKETS;
   const mirrorEntryFor = (r: (typeof rows)[number], i: number, over: Partial<MirrorEntry> = {}): MirrorEntry => ({
@@ -345,7 +372,7 @@ describe("evaluateDevnet", () => {
   });
   const expectOk = (over: Partial<DevnetExpect> = {}): DevnetExpect => ({
     genesisHash: GENESIS_HASH.devnet, deployer: DEPLOYER, programHash: "ab".repeat(32), programId: UNWICKED_PROGRAM_ID, keeper: KEEPER, riskAuthority: RISK, relayer: KEEPER,
-    faucet: FAUCET, testUsdcMint: MINT, markMirror: MARK_MIRROR_ADDRESS, markets: rows, txs: [{ signature: "sig1111", status: "ok" }],
+    faucet: FAUCET, testUsdcMint: MINT, markMirror: MARK_MIRROR_ADDRESS, demoWallet: "Demo1111", markets: rows, txs: [{ signature: "sig1111", status: "ok" }],
     lookupTable: { address: "LUT", exists: true, addressCount: 60 }, ...over,
   });
   const fails = (lines: ReturnType<typeof evaluateDevnet>) => lines.filter((l) => l.status === "FAIL").map((l) => l.text);
@@ -362,7 +389,7 @@ describe("evaluateDevnet", () => {
     expect(fails(evaluateDevnet(good(), expectOk({ genesisHash: undefined }))).join()).toMatch(/cluster identity not checked/);
   });
   it("a missing recorded fact is a FAIL, never a skip", () => {
-    for (const k of ["programHash", "keeper", "riskAuthority", "relayer", "faucet", "testUsdcMint", "markMirror"] as const) {
+    for (const k of ["programHash", "keeper", "riskAuthority", "relayer", "faucet", "testUsdcMint", "markMirror", "demoWallet"] as const) {
       expect(fails(evaluateDevnet(good(), expectOk({ [k]: undefined }))).length, k).toBeGreaterThan(0);
     }
     expect(fails(evaluateDevnet(good(), expectOk({ txs: [] }))).join()).toMatch(/no transaction signatures/);
@@ -413,6 +440,16 @@ describe("evaluateDevnet", () => {
     expect(fails(evaluateDevnet({ ...s, series: [] }, expectOk())).join()).toMatch(/no live open series/);
     const stale = s.markets.map((m) => ({ ...m, market: { ...m.market!, paramsTs: BigInt(NOW - 20_000) } }));
     expect(fails(evaluateDevnet({ ...s, markets: stale as never }, expectOk())).join()).toMatch(/risk params are 20000 s old/);
+  });
+  it("checks N9: seed deposit, $50,000 caps, demo wallet funds, and that the record is not the mainnet build", () => {
+    const s = good();
+    expect(fails(evaluateDevnet({ ...s, deployerShares: 1n }, expectOk())).join()).toMatch(/seed deposit/);
+    expect(fails(evaluateDevnet({ ...s, demo: { sol: 1n, usdc: 999_999_999n } }, expectOk())).join()).toMatch(/demo wallet .* holds 999999999/);
+    expect(fails(evaluateDevnet(s, expectOk({ demoWallet: undefined }))).join()).toMatch(/no demo wallet recorded/);
+    const lowCap = rows.map((r) => ({ ...r, maxOpenNotionalUsd: 5_000 }));
+    expect(fails(evaluateDevnet(s, expectOk({ markets: lowCap }))).join()).toMatch(/max open notional/);
+    const mainnetHash = "394616601db30a39aba6572e76bd69a8cd4002a5004d21bfe19509a3261f437d";
+    expect(fails(evaluateDevnet({ ...s, program: { ...s.program, hash: mainnetHash } }, expectOk({ programHash: mainnetHash }))).join()).toMatch(/MAINNET build's hash/);
   });
   it("has no Phoenix hedger or isolated-subaccount lines", () => {
     const text = evaluateDevnet(good(), expectOk()).map((l) => l.text).join("\n");

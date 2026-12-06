@@ -1078,6 +1078,8 @@ export function encodeMarkPosts(marks: MarkPost[]): Uint8Array {
     const raw = typeof m.symbol === "string" ? new TextEncoder().encode(m.symbol) : m.symbol;
     if (raw.length > 16) throw new Error(`symbol longer than 16 bytes: ${m.symbol}`);
     for (const v of [m.markTicks, m.sourceSlot, m.tickSize]) if (v < 0n || v > U64_MAX) throw new Error("mark post: u64 out of range");
+    for (const v of [m.assetIndex, m.assetId]) if (!Number.isInteger(v) || v < 0 || v > 0xffff_ffff) throw new Error(`mark post: u32 out of range: ${v}`);
+    if (!Number.isInteger(m.baseLotDecimals) || m.baseLotDecimals < -128 || m.baseLotDecimals > 127) throw new Error(`mark post: i8 out of range: ${m.baseLotDecimals}`);
     dv.setUint32(o, m.assetIndex, true);
     out.set(raw, o + 4);
     out.set(addrEnc.encode(m.marketAccount), o + 20);

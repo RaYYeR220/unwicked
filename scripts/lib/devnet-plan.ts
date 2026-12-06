@@ -8,7 +8,7 @@
  * There is no Phoenix hedger, no collateral move and no risk push here: the devnet build does not hedge
  * (N4) and the keeper pushes risk params from its first tick.
  */
-import { UNWICKED_PROGRAM_ID, liveSeriesOf } from "@unwicked/sdk";
+import { TOKEN_PROGRAM, UNWICKED_PROGRAM_ID, liveSeriesOf } from "@unwicked/sdk";
 import type { Series } from "@unwicked/sdk";
 import { mirrorBySymbol } from "./devnet.ts";
 import type { DevnetState } from "./devnet-state.ts";
@@ -59,8 +59,8 @@ export function planDevnetSteps(s: DevnetState, o: DevnetPlanOptions): PlannedSt
 
   // test USDC mint
   if (!o.faucet) add("test_usdc", "test USDC mint", "blocked", "faucet key unavailable");
-  else if (mint.exists && mint.owner !== undefined && mint.mintAuthority === o.faucet && mint.decimals === 6) add("test_usdc", "test USDC mint", "done", "mint exists, 6 decimals, authority is the faucet");
-  else if (mint.exists) add("test_usdc", "test USDC mint", "blocked", `mint account exists but is not a 6-decimal mint with the faucet as authority (authority ${mint.mintAuthority ?? "none"}, decimals ${mint.decimals ?? "?"})`);
+  else if (mint.exists && mint.owner === TOKEN_PROGRAM && mint.mintAuthority === o.faucet && mint.decimals === 6 && mint.freezeAuthority === null) add("test_usdc", "test USDC mint", "done", "classic Token mint, 6 decimals, authority is the faucet, no freeze authority");
+  else if (mint.exists) add("test_usdc", "test USDC mint", "blocked", `mint account exists but is not a classic SPL Token mint with 6 decimals, the faucet as authority and no freeze authority (owner ${mint.owner ?? "?"}, authority ${mint.mintAuthority ?? "none"}, decimals ${mint.decimals ?? "?"}, freeze ${mint.freezeAuthority ?? "none"})`);
   else add("test_usdc", "test USDC mint", "todo");
 
   // config

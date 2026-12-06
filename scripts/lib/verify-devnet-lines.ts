@@ -7,11 +7,13 @@
  * the expected values come from the record, not from the chain being checked.
  */
 import { MARK_MIRROR_ADDRESS, TOKEN_PROGRAM, liveSeriesOf, mirrorMarkFp, mirrorSymbol } from "@unwicked/sdk";
-import { clusterProblems } from "./devnet.ts";
+import { DEVNET_DEMO_USDC, DEVNET_MAX_OPEN_NOTIONAL_USD, DEVNET_SEED_USDC, clusterProblems } from "./devnet.ts";
 import type { DevnetState } from "./devnet-state.ts";
 import { DEFAULTS, type LaunchMarket } from "./markets.ts";
 import { type Line, type TxCheck, check, fail, marketDiffs, pass, short, skip, txLine } from "./verify-lines.ts";
 
+/** The mainnet build's executable hash: a devnet record must never carry it. */
+export const MAINNET_EXECUTABLE_HASH = "394616601db30a39aba6572e76bd69a8cd4002a5004d21bfe19509a3261f437d";
 const TOKEN_2022 = "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb";
 
 export interface DevnetExpect {
@@ -32,6 +34,8 @@ export interface DevnetExpect {
   testUsdcMint?: string;
   /** Recorded MarkMirror address. */
   markMirror?: string;
+  /** Recorded demo wallet (its test USDC balance is read into `DevnetState.demo`). */
+  demoWallet?: string;
   markets: readonly LaunchMarket[];
   txs?: TxCheck[];
   lookupTable?: { address?: string; exists: boolean; addressCount: number };
@@ -63,6 +67,7 @@ export function evaluateDevnet(s: DevnetState, e: DevnetExpect): Line[] {
   if (e.programHash)
     L.push(check(p.hash === e.programHash.toLowerCase(), `executable hash ${short(p.hash ?? "")} matches the recorded devnet build`, `executable hash ${p.hash} does not match the recorded devnet build ${e.programHash}`));
   else L.push(fail(`no devnet build hash recorded (deployments/devnet.json executableHash or --program-hash); on chain: ${p.hash ?? "unreadable"}`));
+  if (e.programHash) L.push(check(e.programHash.toLowerCase() !== MAINNET_EXECUTABLE_HASH, "recorded hash is not the mainnet build's", "recorded devnet hash is the MAINNET build's hash: the record is for the wrong build"));
 
   // ---- test USDC
   const m = s.testMint;
@@ -122,6 +127,14 @@ export function evaluateDevnet(s: DevnetState, e: DevnetExpect): Line[] {
     L.push(check(v.shareMint === s.derived.shareMint, "share mint is the share-mint PDA", `share mint is ${v.shareMint}`));
     L.push(check(s.shareMintOwner === TOKEN_2022, "share mint is owned by Token-2022", `share mint owner is ${s.shareMintOwner ?? "missing"}, expected Token-2022`));
     L.push(check(s.shareSupply > 0n, `vault is seeded (${s.shareSupply} share units minted)`, "vault is not seeded: no shares minted"));
+    // N9: the seed deposit is 100,000 test USDC, minted 1:1 into shares at the first deposit (deposit floor 99%, as init sends it)
+    L.push(
+      check(
+        s.deployerShares >= (DEVNET_SEED_USDC * 99n) / 100n,
+        `seed deposit: the deployer holds ${s.deployerShares} share units (seed ${DEVNET_SEED_USDC} micro test USDC)`,
+        `seed deposit: the deployer holds ${s.deployerShares} share units, below the ${(DEVNET_SEED_USDC * 99n) / 100n} a ${DEVNET_SEED_USDC} micro test USDC seed gives`,
+      ),
+    );
     L.push(check(s.vaultUsdcBalance > 0n, `vault holds ${s.vaultUsdcBalance} micro test USDC`, "vault holds no test USDC"));
   }
 
@@ -135,6 +148,13 @@ export function evaluateDevnet(s: DevnetState, e: DevnetExpect): Line[] {
       continue;
     }
     if (c && !c.markets.slice(0, c.marketCount).includes(ms.address)) L.push(fail(`${row.symbol}: market ${ms.address} is not registered in Config`));
+    L.push(
+      check(
+        row.maxOpenNotionalUsd === DEVNET_MAX_OPEN_NOTIONAL_USD && mk.maxOpenNotionalUsdc === BigInt(DEVNET_MAX_OPEN_NOTIONAL_USD) * 1_000_000n,
+        `${row.symbol}: max open notional is $${DEVNET_MAX_OPEN_NOTIONAL_USD} (N9)`,
+        `${row.symbol}: max open notional is ${mk.maxOpenNotionalUsdc} micro-USDC, N9 says $${DEVNET_MAX_OPEN_NOTIONAL_USD}`,
+      ),
+    );
     const diffs = marketDiffs(mk, row);
     L.push(
       check(
@@ -176,6 +196,17 @@ export function evaluateDevnet(s: DevnetState, e: DevnetExpect): Line[] {
     const kinds = open.map((x) => ["daily", "weekly", "event"][x.kind] ?? `kind${x.kind}`).join(", ");
     L.push(check(open.length > 0, `${row.symbol}: ${open.length} live open series (${kinds})`, `${row.symbol}: no live open series (${liveAddrs.length} slots used)`));
   }
+
+  // ---- demo wallet (N9): recorded, and still holding at least its 1,000 test USDC (it may spend nothing; the faucet tops it up elsewhere)
+  if (!e.demoWallet) L.push(fail("no demo wallet recorded"));
+  else
+    L.push(
+      check(
+        s.demo.usdc >= DEVNET_DEMO_USDC,
+        `demo wallet ${short(e.demoWallet)} holds ${s.demo.usdc} micro test USDC (at least ${DEVNET_DEMO_USDC})`,
+        `demo wallet ${e.demoWallet} holds ${s.demo.usdc} micro test USDC, below the ${DEVNET_DEMO_USDC} it was funded with`,
+      ),
+    );
 
   // ---- hedging is off, not misconfigured: nothing to check for Phoenix accounts on devnet (N4)
 
