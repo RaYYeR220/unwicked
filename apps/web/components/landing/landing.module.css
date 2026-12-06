@@ -103,6 +103,50 @@
   background: var(--hover);
 }
 
+/* the compact menu: shown where the nav links are hidden (see .hideM) */
+.menuWrap {
+  position: relative;
+  display: none;
+}
+.menuBtn {
+  display: inline-flex;
+  align-items: center;
+  height: 34px;
+  padding: 0 12px;
+  border: 0;
+  background: none;
+  color: var(--ink-2);
+  font: inherit;
+  font-size: 14px;
+  cursor: pointer;
+}
+.menuBtn:hover,
+.menuBtn[aria-expanded="true"] {
+  color: var(--ink);
+}
+.menuPanel {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  z-index: 20;
+  display: grid;
+  min-width: 190px;
+  padding: 6px;
+  border: 1px solid var(--hairline-strong);
+  border-radius: var(--radius-l);
+  background: var(--ground-raised);
+}
+.menuPanel a {
+  padding: 11px 12px;
+  border-radius: var(--radius-s);
+  color: var(--ink-2);
+  font-size: 15px;
+}
+.menuPanel a:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+
 /* hero */
 .hero {
   position: relative;
@@ -583,7 +627,8 @@
   background: var(--pick-ground);
 }
 .cOff {
-  color: var(--ink-4);
+  /* not offered: dimmer than the others and dashed, but still readable (ink-3 is AA on the ground) */
+  color: var(--ink-3);
   border-style: dashed;
 }
 .cMono {
@@ -1147,6 +1192,9 @@
 @media (max-width: 1080px) {
   .hideM {
     display: none;
+  }
+  .menuWrap {
+    display: block;
   }
   .split,
   .howHead {

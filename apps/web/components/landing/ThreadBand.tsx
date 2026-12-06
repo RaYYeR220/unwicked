@@ -125,7 +125,9 @@ export function ThreadBand() {
     const zx = zc.getContext("2d");
     if (!sx || !zx) return;
 
-    const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const motionQuery = matchMedia("(prefers-reduced-motion: reduce)");
+    // read live: the preference can change while the page is open (see onMotionPreference)
+    let reduce = motionQuery.matches;
     setTouch(!matchMedia("(hover: hover) and (pointer: fine)").matches);
 
     const st = getComputedStyle(band);
@@ -573,9 +575,12 @@ export function ThreadBand() {
     ro.observe(band);
 
     let alive = true;
+    let goTimer = 0;
     const go = () => {
       if (started || !alive) return;
       started = true;
+      // whichever of the two starters (faces loaded, or the 1.2 s fallback) came second has nothing left to do
+      window.clearTimeout(goTimer);
       layout();
       if (reduce) {
         // a still, resolved frame: both beats at once
@@ -593,12 +598,35 @@ export function ThreadBand() {
     };
     // start once the faces are in (the figure is placed by its measured height), or after 1.2 s regardless
     void document.fonts?.ready.then(go);
-    const goTimer = window.setTimeout(go, 1200);
+    goTimer = window.setTimeout(go, 1200);
+
+    // the reduced-motion preference flips while the page is open: settle to the resolved still frame, or start moving again
+    const onMotionPreference = () => {
+      if (motionQuery.matches === reduce) return;
+      reduce = motionQuery.matches;
+      if (!started) return; // go() reads the preference when it runs
+      if (reduce) {
+        select(null);
+        vt = TR + 0.01;
+        commitAll();
+        setFigTo(true, true);
+        setCapTo(3, true);
+        setCountTo(N);
+        setSaid("");
+      } else {
+        reset();
+        setCapTo(0, true);
+      }
+      render();
+      sync();
+    };
+    motionQuery.addEventListener("change", onMotionPreference);
 
     return () => {
       alive = false;
       if (raf) cancelAnimationFrame(raf);
       window.clearTimeout(goTimer);
+      motionQuery.removeEventListener("change", onMotionPreference);
       window.clearTimeout(capTimer);
       window.clearTimeout(rz);
       io.disconnect();

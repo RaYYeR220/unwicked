@@ -4,8 +4,9 @@
  * cites for mean PnL), under the same rule (a missing key throws, so the build fails instead of printing a
  * stale or empty figure).
  *
- * Import it from server components only: it bundles the JSON files.
+ * Import it from server components only: it bundles the JSON files, and `server-only` makes a client import a build error.
  */
+import "server-only";
 import byMarketJson from "../../../../backtest/results/by_market.json";
 import headlineJson from "../../../../backtest/results/headline.json";
 import underwriterJson from "../../../../backtest/results/underwriter.json";

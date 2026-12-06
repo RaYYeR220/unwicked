@@ -11,6 +11,8 @@ import { HOLD_HOURS, RANGE, UNDERWRITER, closedAboveLiq, meanPnl, pct1, perpLiqu
 import { COUNTS, FLOOR_PCT, HERO, HOURS, LEVERAGE, SPAN, fmtDate, fmtPrice } from "@/lib/landing/threads";
 import { SITE, repoFile } from "@/lib/site";
 import { LEVERAGES, ticketFigures } from "@/lib/ticket";
+import { EventCardLine, EventChip, EventInSentence } from "./EventHorizon";
+import { MobileMenu } from "./MobileMenu";
 import { RevealRoot } from "./RevealRoot";
 import { ThreadBand } from "./ThreadBand";
 import s from "./landing.module.css";
@@ -143,6 +145,7 @@ function Nav() {
           <Link className={`${s.link} ${s.hideM}`} href="/proof">
             Verify
           </Link>
+          <MobileMenu />
           <span className={s.net} data-testid="network-tag">
             <i aria-hidden="true" />
             {SITE.networkLabel}
@@ -211,7 +214,7 @@ function How() {
             <span className={s.n}>01</span>
             <h3 className={s.h3}>Pick</h3>
             <p>
-              A market, long or short, {lev(MIN_LEV)} to {lev(MAX_LEV)}, and a horizon: today, this week, the weekend, or through FOMC.
+              A market, long or short, {lev(MIN_LEV)} to {lev(MAX_LEV)}, and a horizon: today, this week, the weekend, or through <EventInSentence />.
             </p>
           </div>
           <div className={s.step} data-io="">
@@ -318,7 +321,9 @@ function Ticket() {
                 <span className={s.c}>Daily</span>
                 <span className={`${s.c} ${s.cOn}`}>Weekly</span>
                 <span className={s.c}>Weekend</span>
-                <span className={s.c}>FOMC</span>
+                <span className={s.c}>
+                  <EventChip />
+                </span>
               </div>
             </div>
             <div className={s.tkF}>
@@ -331,6 +336,7 @@ function Ticket() {
                     title={offered ? undefined : `${lev(l)} is daily only`}
                   >
                     {lev(l)}
+                    {offered ? null : <span className="sr-only"> (daily only)</span>}
                   </span>
                 ))}
               </div>
@@ -519,7 +525,7 @@ function Markets() {
           <div data-io="">
             <HorizonGlyph end={96} event={84} />
             <h3 className={s.h3}>Through an event</h3>
-            <p>Through FOMC on Wednesday 9 December 2026, expiry 20:00 UTC.</p>
+            <EventCardLine />
             <p className={s.lev}>
               {lev(MIN_LEV)} to {lev(LONG_SERIES_CAP)}
             </p>

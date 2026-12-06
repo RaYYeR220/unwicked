@@ -1,8 +1,10 @@
 "use client";
 /**
- * The landing's root. Sections marked `data-io` rise in as they reach the viewport; two failsafes make sure
- * nothing stays hidden: the hero's entrance is forced visible after 1.6 s, and every section 2.6 s after load.
- * Without a script nothing is hidden in the first place (the CSS hides `data-io` only under `scripting: enabled`).
+ * The landing's root. Sections marked `data-io` rise in as they reach the viewport. Two failsafes make sure nothing
+ * stays hidden: 1.6 s after mount `data-shown` is set, and the stylesheet then shows the hero's entrance and every
+ * `data-io` section at once; 2.6 s after load each section is also marked `data-io="in"` directly. So the scroll
+ * reveal only plays for what the reader reaches in the first seconds.
+ * Without a script nothing is hidden for good: the CSS hides `data-io` only under `scripting: enabled` and rises it in by itself after 3 s.
  */
 import { type ReactNode, useEffect, useRef } from "react";
 import s from "./landing.module.css";

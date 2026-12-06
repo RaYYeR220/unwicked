@@ -15,6 +15,12 @@ const EVENT_NAMES: Record<string, string> = {
   ERN: "earnings",
 };
 
+/** The release an event series is held through, from its label ("E-FOMC-20261209T20" gives "FOMC"); "the event" when it is not one we name. */
+export const eventName = (label: string): string => {
+  const tag = /^E-([A-Z]+)/.exec(label)?.[1] ?? "";
+  return EVENT_NAMES[tag] ?? (tag || "the event");
+};
+
 const kindName = (k: HorizonInput["kind"]) => (typeof k === "number" ? (["daily", "weekly", "event"][k] ?? "daily") : k);
 
 /** The short name on a horizon chip. */
@@ -31,6 +37,26 @@ export function horizonTitle(s: HorizonInput, now: number): string {
   if (day === today) return `Today ${utcHm(s.expiryTs)} UTC`;
   if (day === today + 1) return `Tomorrow ${utcHm(s.expiryTs)} UTC`;
   return `${utcDow(s.expiryTs)} ${utcHm(s.expiryTs)} UTC`;
+}
+
+const DAY_LONG = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+const MONTH_LONG = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+
+/** "Wednesday 9 December 2026" (UTC). */
+export function fmtLongDay(ts: number): string {
+  const d = new Date(ts * 1000);
+  return `${DAY_LONG[d.getUTCDay()]} ${d.getUTCDate()} ${MONTH_LONG[d.getUTCMonth()]} ${d.getUTCFullYear()}`;
+}
+
+/** The next event series that can still be bought: open, with its sale cutoff ahead. Earliest expiry first. */
+export function nextEventSeries<T extends { kind: string; status: string; label: string; expiryTs: number; eventTs: number; saleCutoffSecs: number }>(
+  series: readonly T[] | undefined,
+  now: number | null,
+): T | undefined {
+  if (!series || now === null) return undefined;
+  return series
+    .filter((x) => x.kind === "event" && x.status === "open" && now < x.expiryTs - x.saleCutoffSecs)
+    .sort((a, b) => a.expiryTs - b.expiryTs)[0];
 }
 
 /** "Settles Thu 3 Dec, 21:00 UTC". */
