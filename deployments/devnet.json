@@ -95,6 +95,8 @@
     "seedDeposit": "4whUfXkSW2dSxD5YCLE5erVkq1bMrhbftz9qcLHWTfCdkV1j2aNZ6beyG5MzXykG4CPRPyBX9W224TqcAnqXXDmH",
     "demoFund": "TvEP4jAZkEVb6E4bPcYyL1LQ11beBtxvjSFtsnhxxFvkg6e1aY5MbKMkNWUuYetACUe7NTWPTDJR7RfGDxwxF1z",
     "demoBuy": "55ukZXSCXR5RHSxSRDcLHhdECG8ZFLULEEWSjamN6muEaDP5Gob6sWSQk1DDePDip6tYyZCWcVAuUUCNGLCEGGCm",
+    "settle": "4Z3MiS7dZGNhhDsFsjkwF2J4R6ksDkKJinnB2yqogtxsCm8SAVWAyw6J5VpbkCZNhoRCJoB7SkyYM9mkapWkAXiB",
+    "redeem": "3kvbVT2wqhXnj8MSZVkRba5GrXP2HyMwNQJkUiVsgjtijhHA8EYg7stVbmujQqhb5ydKnfcSW7n2XSWxAK3Pyz8E",
     "refusal": "4yu4kxdVCFbXvZwDpnMADZsCnRPi31jHDpiHT3yZmHsxUTBQxzDJ3cDM7Rre1CPTupZHC9jsKVX16A4gnspR94wy"
   },
   "notes": "Launch record of the live devnet deployment. executableHash is the sha256 of the devnet build's program data with trailing zero padding removed (solana-verify get-executable-hash), from `anchor build -- --features devnet` (platform-tools v1.57, SBPF v3: devnet refuses v0-v2 deployments). It belongs to the commit that was built: rebuild and re-record it after any change under programs/unwicked. signatures.smoke holds the demo buy that must exist and succeed; signatures.refusal is the deliberate over-leveraged buy (LeverageOutOfBounds, 6006), which fails on purpose and is therefore not in smoke. signatures.seedDeposit (the vault's test USDC account +100,000 test USDC) and signatures.demoFund (the demo wallet's test USDC account +1,000) are the launch transfers verify:devnet re-reads, so the launch amounts stay provable after trades move the live balances. pnpm verify:onchain --cluster devnet reads this file.",
